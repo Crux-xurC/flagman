@@ -18,6 +18,13 @@
         fileset = pkgs.lib.fileset.unions
           (map (f: ./haskell + "/${f}") [ "flagman.cabal" "src" "app" "test" ]);
       }) { };
+
+      # What the Rust window (window/) links to, mirrored from tezcatlipoca's
+      # proven set (librsvg and vte are themselves crates of it).
+      windowLibs = [
+        pkgs.gtk4 pkgs.vte-gtk4 pkgs.cairo pkgs.pango
+        pkgs.libxml2 pkgs.freetype pkgs.harfbuzz pkgs.librsvg
+      ];
     in
     {
       packages.${system} = {
@@ -25,10 +32,21 @@
         default = pkgs.haskell.lib.justStaticExecutables flagmanHs;
       };
 
-      # nix develop: cabal build / cabal test, deps (aeson, text …) from nixpkgs.
-      devShells.${system}.default = hp.shellFor {
-        packages = _: [ flagmanHs ];
-        nativeBuildInputs = [ pkgs.cabal-install hp.haskell-language-server ];
+      devShells.${system} = {
+        # nix develop: cabal build / cabal test, deps (aeson, text …) from nixpkgs.
+        default = hp.shellFor {
+          packages = _: [ flagmanHs ];
+          nativeBuildInputs = [ pkgs.cabal-install hp.haskell-language-server ];
+        };
+
+        # nix develop .#window -c cargo run — the GTK4 window (window/).
+        # cargo fetches the gtk4-rs crates from crates.io; the C libraries and
+        # the GApps runtime (schemas, pixbuf loaders) come from here.
+        window = pkgs.mkShell {
+          nativeBuildInputs = [ pkgs.pkg-config pkgs.wrapGAppsHook4 ];
+          buildInputs = windowLibs;
+          packages = [ pkgs.cargo pkgs.rustc pkgs.clippy pkgs.rust-analyzer ];
+        };
       };
     };
 }

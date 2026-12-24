@@ -99,7 +99,18 @@ guard) and renders to SVG.
 The guide part (lattice) is acquired or generated and composed (`ptopmap.md#d-lattices`); grid is
 first. Then the hub and live reflection; then mouse editing.
 
-State: flagman is its own git repo with the Haskell engine scaffold (`haskell/`, a `flake.nix`
-pinned to `~/my_app`'s nixpkgs rev so the GHC toolchain is shared, no fresh download), and steps 1–2
-done: `flag-import` (mermaid → L0) and `flag-direct` (L0 → directed L0). The Elixir hub, the Rust
-window, and `place` / `fit` are still to come.
+State: flagman is its own git repo with
+
+- the **Haskell engine** (`haskell/`): steps 1–2 done — `flag-import` (mermaid → L0) and
+  `flag-direct` (L0 → directed L0);
+- the **Rust window skeleton** (`window/`, `flagman-window`, gtk4-rs): one GTK4 window with the
+  five panes laid out by the skin's split tree (nested `gtk::Paned`), each pane a tagged
+  placeholder. Run it with `nix develop .#window -c cargo run`. A static preview of the same
+  layout is `mock/layout.html`;
+- a `flake.nix` pinned to `~/my_app`'s nixpkgs rev (shared GHC toolchain, no fresh download) with
+  two dev shells: `default` (Haskell: cabal, HLS) and `window` (Rust + the GTK4 stack mirrored
+  from tezcatlipoca). There is no `nix build` of the window yet (a crane/vendored build comes
+  when it is packaged); the dev shell's `cargo` is how it is built for now.
+
+Still to come: the pane content (SVG map, VisiData table, dictionary, commandlet, palette), the
+Elixir hub and live reflection, `place` / `fit`, then mouse editing.

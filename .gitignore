@@ -9,6 +9,7 @@ image/
 
 # Build artifacts
 /target/
+**/target/
 **/result
 **/dist-newstyle/
 _build/

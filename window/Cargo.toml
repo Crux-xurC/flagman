@@ -1,0 +1,15 @@
+[package]
+name = "flagman-window"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+# Same gtk4-rs as tezcatlipoca's window. vte / librsvg / serde_json are added
+# when the terminal and map panes are wired; the skeleton needs only gtk.
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+
+[profile.release]
+lto = "thin"
+strip = true
