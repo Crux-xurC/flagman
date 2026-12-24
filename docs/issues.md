@@ -54,9 +54,10 @@ guard) and renders to SVG.
 
 **(a) Copy into flagman, and the procedure**
 
-1. **Import mermaid → L0 (JSON).** A flowchart-subset converter (`subgraph` → `within`, colour by
-   kind). No literal mermaid→JSON converter exists to copy (tezcatl's precedent is structural:
-   source → a JSON graph table → a drawing), so flagman writes a small one.
+1. **Import mermaid → L0 (JSON).** — **done**: `haskell/` (`flag-import`, `Flagman.Mermaid`),
+   test green. Flowchart subset, `subgraph` → `within`, labels kept, edges as arcs; every node
+   grey for now (colour by kind later). Written here, as no literal mermaid→JSON converter
+   existed to copy (tezcatl's precedent is structural).
 2. **The procedure — add the intermediate and containment objects** (`direct`): reify each edge
    into a relation node, insert merge nodes where arcs converge (all `derived`), resolve `within`.
 
@@ -68,4 +69,6 @@ guard) and renders to SVG.
 The guide part (lattice) is acquired or generated and composed (`ptopmap.md#d-lattices`); grid is
 first. Then the hub and live reflection; then mouse editing.
 
-Not started: flagman has no code, no build and no git yet (its own repo to come).
+State: flagman is its own git repo with the Haskell engine scaffold (`haskell/`, a `flake.nix`)
+and `flag-import` (step 1). The Elixir hub, the Rust window, and `direct` / `place` / `fit` are
+still to come.
