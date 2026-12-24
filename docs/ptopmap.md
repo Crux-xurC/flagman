@@ -91,7 +91,12 @@ Each step is a transform from one form to the next; the picture is the last.
    none, the ticks. These are the arc's *answers* (as in `self_tools`' `fire`); the arc's
    path is recomputed from them, never stored.
 3. **`place`** — put each node on the map's **lattice** (`#d-lattices`); split each node's ring
-   into N for its N arcs (computed here, lazily, never stored) → **L1**.
+   into N for its N arcs (computed here, lazily, never stored) → **L1**. The ring split is a Rust
+   primitive — a counter and a point-on-circle calculation (`structure.md#d-circle-primitive`).
+   By default a node's `within` arcs (its children) seat **inside** the circle and every other arc
+   **outside**, so containment radiates inward and relation outward. `place` runs in stages: the
+   mermaid-known nodes (`derived: false`) are seated first, the reified relation and merge nodes
+   after, from where those landed (`issues.md`).
 4. **`fit`** — choose the cell size so the label fits, and turn each arc into an arrow along
    the grid → **L2**, a placed map ready to draw.
 

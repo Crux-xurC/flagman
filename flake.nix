@@ -1,7 +1,10 @@
 {
   description = "flagman — a PtoPmap editor (the Haskell engine; Elixir hub and Rust window to come)";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+  # Pinned to the same nixpkgs rev as ~/my_app's flake, so flagman reuses the
+  # GHC toolchain and Haskell deps already in the nix store (no fresh ~5GB
+  # download). Bump both together when updating.
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/6201e203d09599479a3b3450ed24fa81537ebc4e";
 
   outputs = { self, nixpkgs, ... }:
     let

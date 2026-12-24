@@ -1,13 +1,17 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | A tiny mermaid → L0 check for the importer.
+-- | Checks for the importer (mermaid → L0) and for @direct@ (L0 → directed L0).
 module Main (main) where
 
-import           Data.Text      (Text)
-import qualified Data.Text      as T
-import           Flagman.L0     (L0 (..), Node (..))
+import           Data.List       (sort)
+import           Data.Text       (Text)
+import qualified Data.Text       as T
+import           Flagman.Direct  (direct)
+import           Flagman.L0      (L0 (..), Node (..))
 import           Flagman.Mermaid (fromMermaid)
-import           System.Exit    (exitFailure)
+import           System.Exit     (exitFailure)
+
+-- --- the importer ---------------------------------------------------------
 
 sample :: Text
 sample =
@@ -21,26 +25,83 @@ sample =
     , "  end"
     ]
 
+importChecks :: Either String L0 -> [(String, Bool)]
+importChecks (Left e) = [("import parses (" <> e <> ")", False)]
+importChecks (Right l0) =
+  let ids      = map nodeId (l0Nodes l0)
+      labelOf i = lookup i [(nodeId n, nodeLabel n) | n <- l0Nodes l0]
+      withinOf i = lookup i [(nodeId n, nodeWithin n) | n <- l0Nodes l0]
+  in [ ("map name", l0Map l0 == "orders")
+     , ("node order", ids == ["acc", "place", "ord", "svc"])
+     , ("arcs", l0Arcs l0 == [("acc", "place"), ("place", "ord")])
+     , ("acc label", labelOf "acc" == Just (Just "Account"))
+     , ("ord within svc", withinOf "ord" == Just (Just "svc"))
+     , ("svc has no parent", withinOf "svc" == Just Nothing)
+     , ("nothing derived at import", not (any nodeDerived (l0Nodes l0)))
+     ]
+
+-- --- direct ---------------------------------------------------------------
+
+-- Two relations converge on @c@, so @direct@ should reify both and insert a
+-- merge node in front of @c@.
+converge :: Text
+converge =
+  T.unlines
+    [ "%% map: conv"
+    , "flowchart TD"
+    , "  a --> c"
+    , "  b --> c"
+    ]
+
+directChecks :: Either String L0 -> [(String, Bool)]
+directChecks (Left e) = [("direct runs (" <> e <> ")", False)]
+directChecks (Right l0) =
+  let ids      = sort (map nodeId (l0Nodes l0))
+      derived  = sort [nodeId n | n <- l0Nodes l0, nodeDerived n]
+      arcs     = sort (l0Arcs l0)
+      intoC    = sort [x | (x, t) <- l0Arcs l0, t == "c"]
+      derivedOf i = lookup i [(nodeId n, nodeDerived n) | n <- l0Nodes l0]
+  in [ ("source nodes kept", all (`elem` ids) ["a", "b", "c"])
+     , ("relations reified", all (`elem` ids) ["a_c", "b_c"])
+     , ("merge inserted", "c_merge" `elem` ids)
+     , ("the three new nodes are derived", derived == ["a_c", "b_c", "c_merge"])
+     , ("sources not derived", all (\i -> derivedOf i == Just False) ["a", "b", "c"])
+     , ("c fed only by its merge", intoC == ["c_merge"])
+     , ( "arcs rewired"
+       , arcs
+           == sort
+                [ ("a", "a_c")
+                , ("a_c", "c_merge")
+                , ("b", "b_c")
+                , ("b_c", "c_merge")
+                , ("c_merge", "c")
+                ]
+       )
+     ]
+
+-- --- runner ---------------------------------------------------------------
+
+-- @direct@ turns a source node's @within@ into a parent→child containment arc,
+-- kept bare (never reified, never merged).
+containChecks :: Either String L0 -> [(String, Bool)]
+containChecks (Left e) = [("direct runs on the orders map (" <> e <> ")", False)]
+containChecks (Right l0) =
+  let arcs = l0Arcs l0
+      ids  = map nodeId (l0Nodes l0)
+  in [ ("containment is an arc svc->ord", ("svc", "ord") `elem` arcs)
+     , ("svc gained no merge (one child)", "svc_merge" `notElem` ids)
+     , ("containment arc is bare (svc not reified)", "svc_ord" `notElem` ids)
+     ]
+
 main :: IO ()
-main =
-  case fromMermaid sample of
-    Left e -> putStrLn ("parse failed: " <> e) >> exitFailure
-    Right l0 -> do
-      let ids = map nodeId (l0Nodes l0)
-          labelOf i = lookup i [(nodeId n, nodeLabel n) | n <- l0Nodes l0]
-          withinOf i = lookup i [(nodeId n, nodeWithin n) | n <- l0Nodes l0]
-          checks =
-            [ ("map name", l0Map l0 == "orders")
-            , ("node order", ids == ["acc", "place", "ord", "svc"])
-            , ("arcs", l0Arcs l0 == [("acc", "place"), ("place", "ord")])
-            , ("acc label", labelOf "acc" == Just (Just "Account"))
-            , ("ord within svc", withinOf "ord" == Just (Just "svc"))
-            , ("svc has no parent", withinOf "svc" == Just Nothing)
-            ]
-          bad = [name | (name, ok) <- checks, not ok]
-      if null bad
-        then putStrLn "ok"
-        else do
-          putStrLn ("failed: " <> show bad)
-          print (ids, l0Arcs l0)
-          exitFailure
+main = do
+  let imported = fromMermaid sample
+      directed = fromMermaid converge >>= direct
+      contained = fromMermaid sample >>= direct
+      checks   = importChecks imported ++ directChecks directed ++ containChecks contained
+      bad      = [name | (name, ok) <- checks, not ok]
+  if null bad
+    then putStrLn "ok"
+    else do
+      putStrLn ("failed: " <> show bad)
+      exitFailure

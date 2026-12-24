@@ -17,9 +17,9 @@
 
 | Language | Job | What already exists |
 |---|---|---|
-| **Haskell** | the drawing/transform engine: import, `direct`, `place`, `fit`, emit SVG; exposed as the interactive execution screen | `self_tools`' `Tzp.Tool` (a resident line protocol). `cell` (grid maths) and `fire` (staged drawing; arcs keep their *answers*, not coordinates). |
+| **Haskell** | the drawing/transform engine: import, `direct`, `place`, `fit`, emit SVG; exposed as the interactive execution screen. The circle/ring geometry it calls out to Rust (`#d-circle-primitive`) | `self_tools`' `Tzp.Tool` (a resident line protocol). `cell` (grid maths) and `fire` (staged drawing; arcs keep their *answers*, not coordinates). |
 | **Elixir** | the routing/comms hub: carry changes between the SVG, the table and the dictionary; be the seam to tezcatlipoca | tezcatlipoca's bus. `tools.ex` calls tools by `resident`/`oneshot`/`server`, expanding a `path` parameter whole. |
-| **Rust** | the window (option A: one window, panes as widgets): `map` is flagman's own interactive drawing, `table`/`dictionary`/`command` are widgets, `dialogue` is a VTE on the engine; live reflection | GTK4 + librsvg + VTE; the split layout is borrowed from tezcatlipoca, the rendering is new (`ui.md`). **The genuinely new part.** |
+| **Rust** | the window (option A: one window, panes as widgets): `map` is flagman's own interactive drawing, `table`/`dictionary`/`command` are widgets, `dialogue` is a VTE on the engine; live reflection. Also the **circle/ring geometry primitive** (`#d-circle-primitive`), a foundational SVG-facing calculation | GTK4 + librsvg + VTE; the split layout is borrowed from tezcatlipoca, the rendering is new (`ui.md`). **The genuinely new part.** |
 
 The map has a single writer — the hub; views follow it, as `grid.ex` is the one writer of a
 canvas's objects in tezcatlipoca.
@@ -77,6 +77,7 @@ canvas's objects in tezcatlipoca.
 | `D-map-table-link` | a click in the map sends the node id over the bus to VisiData, which moves its cursor to that row | `ui.md`, `bus.md` |
 | `D-lattices` | nodes placed on one of three lattices — grid (square, reuses tezcatlipoca's cell) / honeycomb / concentric; background tiled the tezcatlipoca way | `ptopmap.md#d-lattices` |
 | `D-guide-parts` | a lattice is a guide part, acquired (user JSON) or generated, composed and run | `ptopmap.md#d-lattices` |
+| `D-circle-primitive` | equidistant-on-circle placement = a counter + a point calculation, written in Rust (SVG-direct); `within` arcs inside the circle, other arcs outside | this file, below |
 
 ### D-new-project  {#d-new-project}
 
@@ -85,3 +86,26 @@ pattern and `fire` in `self_tools`, more in `tezcatl netlist`. flagman is still 
 program: its concern (one live, mouse-driven map), its model (PtoPmap) and its new part (the
 Rust interactive window) are its own, and it would distort the others to fold them in. It
 reaches them through the bus instead, by a path and a command.
+
+### D-circle-primitive  {#d-circle-primitive}
+
+Seating a node's arcs around its circle is split into two small pieces:
+
+- a **counter** — how many arcs the ring carries and which slot each takes, counted separately
+  for the two sides (see the default below);
+- a **point calculation** — from a centre, a radius and a slot `k` of `N`, the `(x, y)` on the
+  circle (equidistant, angle `2π·k/N` with an offset). Provisional, so equidistant is enough.
+
+Both are written in **Rust**, not Haskell: the ring is foundational and maps straight onto what
+the renderer draws (SVG coordinates), so it belongs next to the drawing. The cost is that the
+pipeline (`place`, in the Haskell engine) has to call across to it — through the bus's tool
+protocol (a path + a command, `#d-interop-path-command`) or a plain binary call; which, settled
+when `place` is built (`issues.md`).
+
+**The default sides.** A node's `within` arcs — its containment of children — seat **inside** the
+circle (children nested within the parent's disk); every other arc — its relations to peers —
+seats **outside**. So containment radiates inward and relation outward, and the two never fight
+for the same slots. This is the default a map can later override.
+
+This is why `direct` emits containment as a bare arc (`ptopmap.md#d-containment-morphism`): it is
+one of the parent's arcs, so the counter can place it — on the inside.

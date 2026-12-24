@@ -49,7 +49,7 @@ fromMermaid src = do
         , not (isHeader s)
         ]
   st <- foldM line emptySt body
-  let nodeFor i = fromMaybe (Node i Nothing "grey" Nothing) (lookup i (stNodes st))
+  let nodeFor i = fromMaybe (Node i Nothing "grey" Nothing False) (lookup i (stNodes st))
       nodes = [nodeFor i | i <- reverse (stOrder st)]
   pure (L0 mapName nodes (reverse (stArcs st)))
 
@@ -104,7 +104,7 @@ addNode st i lbl
                   }
           in pure st {stNodes = replaceAt i n' (stNodes st)}
         Nothing ->
-          let n = Node i lbl "grey" (listToMaybe (stStack st))
+          let n = Node i lbl "grey" (listToMaybe (stStack st)) False
           in pure st {stNodes = (i, n) : stNodes st, stOrder = i : stOrder st}
   where
     keep (Just x) _ = Just x

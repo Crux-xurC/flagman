@@ -45,6 +45,15 @@ Nothing is built yet; everything here is a decision still to make or a task not 
 - **Reuse vs duplicate.** Fix the boundary between flagman's new code and the reuse of
   `self_tools`' `fire`/`cell` + the bus, before the first slice.
 - **Node size.** The inspiration varies it; flagman keeps it uniform — confirm nothing is lost.
+- **`direct`: coordinates & answers (deferred).** `d-pipeline` has `direct` also seed rough
+  coordinates (`at`, or random) and give each arc its route **answers** (bulge, avoid, dash,
+  head, ticks; as in `self_tools`' `fire`). Both are left out of this slice — `direct` settles the
+  graph, and `place` / `fit` bring the picture, in stages (see `place` below). `at` is not yet on
+  `Node`.
+- **The grid lattice vs the containment circle.** `place`'s first lattice is `grid`
+  (`d-lattices`), but a parent's children seed equidistant on its *circle* (below). These are a
+  provisional seed and a final snap; settle how the circle seed meets the grid snap when `place`
+  is built.
 
 ## The plan (order agreed with taro)
 
@@ -58,17 +67,39 @@ guard) and renders to SVG.
    test green. Flowchart subset, `subgraph` → `within`, labels kept, edges as arcs; every node
    grey for now (colour by kind later). Written here, as no literal mermaid→JSON converter
    existed to copy (tezcatl's precedent is structural).
-2. **The procedure — add the intermediate and containment objects** (`direct`): reify each edge
-   into a relation node, insert merge nodes where arcs converge (all `derived`), resolve `within`.
+2. **The procedure — add the intermediate objects** (`direct`) — **done**: `haskell/`
+   (`flag-direct`, `Flagman.Direct`), test green. L0 JSON → directed L0 JSON. It **reifies**
+   each arc `(A,B)` into a derived relation node `r` (`A→r→B`), **merges** relations that
+   converge on a node behind a derived merge node, and marks every node it makes `derived`. Ids
+   are minted from the endpoints (`A_B`, `B_merge`, with a numeric suffix on a clash), so it is a
+   pure function of its input. `Node` gained a `derived` field and L0 gained `FromJSON`/`decodeL0`
+   so `flag-import | flag-direct` is a JSON pipeline.
+   - **Containment is a connection** (decided with taro): a source node's `within: P` is emitted
+     as a bare arc `P → child` (the parent's inclusion morphism, `d-containment-morphism`), kept
+     unreified and unmerged. As one of `P`'s arcs it takes a ring slot, so `place` can seat the
+     children around `P` by the same ring-split-into-N. The `within` field stays the source of
+     truth for write-back. References are **validated** (a dangling `within` errors); a derived
+     node **inherits** a parent only when its two neighbours agree, as a drawing hint (no arc).
 
 **(b) The table → SVG command**
 
 3. `place` (grid lattice first) + `fit` → the map's SVG `def` (`ui.md`), driven as a command on
    the table, under the `base` guard. The renderer is flagman's Haskell engine.
+   - **`place` is staged** (agreed with taro). First seat only the **mermaid-known** nodes
+     (`derived = false`): a parent's children go **equidistant on its circle** (the
+     ring-split-into-N, `ptopmap.md#d-uniform-node`) — a provisional seed, so equidistant is
+     enough. **Then**, in a following stage, seat the **derived connection objects** (the relation
+     and merge nodes, which the table alone does not show) from where the source nodes landed. The
+     `derived` flag `direct` sets is what separates the two stages.
+   - **The circle is a Rust primitive** (`structure.md#d-circle-primitive`): a counter and a
+     point-on-circle calculation, SVG-direct, so `place` (Haskell) calls across to it — by the
+     bus's path + command or a binary call, settled here when `place` is built. Default sides:
+     `within` arcs **inside** the circle, other arcs **outside**.
 
 The guide part (lattice) is acquired or generated and composed (`ptopmap.md#d-lattices`); grid is
 first. Then the hub and live reflection; then mouse editing.
 
-State: flagman is its own git repo with the Haskell engine scaffold (`haskell/`, a `flake.nix`)
-and `flag-import` (step 1). The Elixir hub, the Rust window, and `direct` / `place` / `fit` are
-still to come.
+State: flagman is its own git repo with the Haskell engine scaffold (`haskell/`, a `flake.nix`
+pinned to `~/my_app`'s nixpkgs rev so the GHC toolchain is shared, no fresh download), and steps 1–2
+done: `flag-import` (mermaid → L0) and `flag-direct` (L0 → directed L0). The Elixir hub, the Rust
+window, and `place` / `fit` are still to come.
