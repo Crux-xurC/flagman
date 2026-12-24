@@ -1,0 +1,17 @@
+# flagman — for flagman's own repo, once it is initialised
+
+# Local-only, not committed
+*.ja.md
+CLAUDE.md
+
+# Inspiration art (third-party: "SUBSPACE COM NET", BASILL 2011), not source
+image/
+
+# Build artifacts
+/target/
+**/result
+**/dist-newstyle/
+_build/
+deps/
+__pycache__/
+*~

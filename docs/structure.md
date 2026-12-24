@@ -1,0 +1,87 @@
+# Structure — principles, what exists, division, decisions
+
+## Principles
+
+- **One kind of thing** (`ptopmap.md#d-uniform-node`): a node, all one size.
+- **Connection is the invariant** (`ptopmap.md#d-connection-invariant`): nothing floats, so
+  nothing needs a type.
+- **Data is the source, the SVG a view**: a map is JSON; the picture is derived and re-derived.
+- **Lazy where it pays**: ports and arc paths are computed when drawn, not stored.
+- **Meet tezcatlipoca at a seam, not inside it**: interop goes through the bus, by a path and
+  a command.
+- **JSON throughout**: L0 / L1 / L2, the table's rows, the import's output — all JSON.
+- **The hub is the model, each pane a view**: Elixir defines a pane, Rust renders it, and a
+  user action is a message back to the hub (`bus.md`, `ui.md`).
+
+## Who does what  {#d-three-languages}
+
+| Language | Job | What already exists |
+|---|---|---|
+| **Haskell** | the drawing/transform engine: import, `direct`, `place`, `fit`, emit SVG; exposed as the interactive execution screen | `self_tools`' `Tzp.Tool` (a resident line protocol). `cell` (grid maths) and `fire` (staged drawing; arcs keep their *answers*, not coordinates). |
+| **Elixir** | the routing/comms hub: carry changes between the SVG, the table and the dictionary; be the seam to tezcatlipoca | tezcatlipoca's bus. `tools.ex` calls tools by `resident`/`oneshot`/`server`, expanding a `path` parameter whole. |
+| **Rust** | the window (option A: one window, panes as widgets): `map` is flagman's own interactive drawing, `table`/`dictionary`/`command` are widgets, `dialogue` is a VTE on the engine; live reflection | GTK4 + librsvg + VTE; the split layout is borrowed from tezcatlipoca, the rendering is new (`ui.md`). **The genuinely new part.** |
+
+The map has a single writer — the hub; views follow it, as `grid.ex` is the one writer of a
+canvas's objects in tezcatlipoca.
+
+## What already exists — build on it, not from nothing  {#existing}
+
+- **The Elixir call definition** is `tezcatlipoca/app/bus/lib/tools.ex`. Declare a tool in
+  `~/.config/tezcatlipoca/tools/NAME.json` (`mode`, `cmd`, `verbs`) and its verbs become the
+  bus's. Three modes:
+  - `resident` — kept running; a request a line on stdin, its answer a line on stdout, matched
+    by id (idle timeout 600 s);
+  - `oneshot` — `cmd ++ ["--once", VERB, PARAMS-JSON]`, the answer the JSON on stdout;
+  - `server` — a WebSocket the tool listens on (`ws://127.0.0.1:PORT/PATH`), the same messages
+    as resident.
+  - A `path`-typed parameter is expanded whole from where it was asked — this **is** the
+    "path and command" interop.
+- **The Haskell engine** is `self_tools`' `Tzp.Tool`: `cell` (cell.of / cell.at), and the
+  staged drawing `fire` (a JSONL table: `at` / `from`-`to` / `size` / `arrow`+`answers` /
+  `look`). Still **missing** there: `arrow` and the line-drawing tools, table → SVG,
+  canvas-rectangle → table.
+- **The arrow is already designed** in `self_tools/haskell/docs/fire.md` (`arrow <tool>
+  <row>`; the tool asks the questions, the row keeps `answers`, the path `d` is not stored).
+  The parameters flagman's `direct` hands each arc are those `answers`.
+- **A table edited into a drawing already exists**: tezcatl's netlist / matrix
+  (`tezcatl …#d-netlist`, `#d-matrix-edit`). A graph is a table, edited (pure: set a cell, add /
+  delete a row), saved by another command under a sha256 `base` guard, and rendered to SVG.
+  flagman reuses this *pattern* for `table` → SVG; the renderer is flagman's Haskell engine
+  (netlist_server stays for circuits).
+- **The table and the dictionary already have their mechanisms.** tezcatlipoca's VisiData
+  (`tzp_sheets.py`): a `Said` cell edit is *said* to the bus, the sheet reloads on a topic
+  (the `grid:FILE` pattern) — flagman's `table` is that over the map's rows, under tmux.
+  tezcatl's suggestion shell (`tezcatl …#d-suggestions`, `#d-dictionary`): pure candidates a
+  person chooses, the shell not resolving the Shift keys (the layout does) — flagman's
+  `dictionary` is that, bound to the table's current cell.
+
+## Decisions
+
+| `D-` | What | Where |
+|---|---|---|
+| `D-new-project` | a separate program, not a mode of tezcatlipoca | this file, below |
+| `D-uniform-node` | one node kind, one size; relations and merges are nodes | `ptopmap.md#d-uniform-node` |
+| `D-connection-invariant` | every node wired; no type needed | `ptopmap.md#d-connection-invariant` |
+| `D-containment-morphism` | `within` is an inclusion morphism = a connection | `ptopmap.md#d-containment-morphism` |
+| `D-provenance` | a node carries source/derived, not a type | `ptopmap.md#d-provenance` |
+| `D-pipeline` | import → direct → place → fit | `ptopmap.md#d-pipeline` |
+| `D-three-languages` | Haskell engine / Elixir hub / Rust window | this file, above |
+| `D-reuse-substrate` | the engine and hub reuse self_tools and the tezcatlipoca bus | `#existing` |
+| `D-interop-path-command` | interop is the bus's path + command, not direct file writes | `#existing` |
+| `D-window-one` | one Rust window (option A), the five panes as widgets | `ui.md` |
+| `D-pane-view` | the hub is the model; each pane a view it defines and Rust renders; a pane action is a message to the hub | `ui.md`, `bus.md` |
+| `D-table-visidata` | the table is VisiData over the map's rows, under tmux (reusing `tzp_sheets.py`), not a new widget | `ui.md` |
+| `D-dictionary-cell` | the dictionary is tezcatl's suggestion shell bound to the table's current cell; its source switches by the cell's column | `ui.md` |
+| `D-node-glyph` | the node glyph is a circle + id + colour (colour carries kind); icons are deferred, not in the base | `ptopmap.md#d-uniform-node` |
+| `D-command-palette` | `command` is a one-line commandlet, a shortcut to the `palette`; both emit `run`; the dialogue swaps into the palette's slot | `ui.md` |
+| `D-map-table-link` | a click in the map sends the node id over the bus to VisiData, which moves its cursor to that row | `ui.md`, `bus.md` |
+| `D-lattices` | nodes placed on one of three lattices — grid (square, reuses tezcatlipoca's cell) / honeycomb / concentric; background tiled the tezcatlipoca way | `ptopmap.md#d-lattices` |
+| `D-guide-parts` | a lattice is a guide part, acquired (user JSON) or generated, composed and run | `ptopmap.md#d-lattices` |
+
+### D-new-project  {#d-new-project}
+
+The tools exist already — a canvas, objects and a bus in tezcatlipoca, the Haskell tool
+pattern and `fire` in `self_tools`, more in `tezcatl netlist`. flagman is still its own
+program: its concern (one live, mouse-driven map), its model (PtoPmap) and its new part (the
+Rust interactive window) are its own, and it would distort the others to fold them in. It
+reaches them through the bus instead, by a path and a command.

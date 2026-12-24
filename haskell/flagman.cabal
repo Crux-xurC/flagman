@@ -1,0 +1,31 @@
+cabal-version:      3.0
+name:               flagman
+version:            0.1.0
+synopsis:           PtoPmap engine: mermaid/JSON to L0, and the transforms toward an SVG
+build-type:         Simple
+
+common base
+  default-language:   GHC2021
+  default-extensions: OverloadedStrings
+  ghc-options:        -Wall
+  build-depends:      base >=4.18 && <5, aeson >=2.1, bytestring, text, containers
+
+library
+  import:           base
+  hs-source-dirs:   src
+  exposed-modules:  Flagman.L0
+                    Flagman.Mermaid
+
+-- flag-import: read mermaid (flowchart subset) on stdin, write L0 JSON on stdout
+executable flag-import
+  import:           base
+  hs-source-dirs:   app
+  main-is:          Import.hs
+  build-depends:    flagman
+
+test-suite spec
+  import:           base
+  type:             exitcode-stdio-1.0
+  hs-source-dirs:   test
+  main-is:          Spec.hs
+  build-depends:    flagman

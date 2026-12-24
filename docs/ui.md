@@ -1,0 +1,167 @@
+# The window — layout and panes
+
+One Rust window (option A): the panes are widgets in it, laid out by a three-level split,
+each pane defined by the Elixir hub and rendered by Rust (`bus.md`).
+
+## Layout
+
+In tezcatlipoca's split coordinates (primary.secondary.tertiary):
+
+| pane | coord | where |
+|---|---|---|
+| **map** (SVG) | 1.1.1 | left, top |
+| **table** | 1.2.1 | left, bottom-left |
+| **dictionary** | 1.2.2 | left, bottom-right |
+| **command** | 2.1.1 | right, top (a one-line commandlet) |
+| **palette** | 2.2.1 | right, bottom (the dialogue swaps in here) |
+
+```
+primary (axis h): [ 1 = left | 2 = right ]
+  1 left  (v):  1.1 map
+                1.2 (h): 1.2.1 table | 1.2.2 dictionary
+  2 right (v):  2.1 command (commandlet)
+                2.2 palette  (dialogue swaps in)
+```
+
+The same as a skin (ratios provisional):
+
+```json
+{
+  "name": "flagman",
+  "axis": "h",
+  "ratio": [3, 2],
+  "columns": [
+    [
+      { "id": "map", "ratio": 3 },
+      { "ratio": 2, "parts": [
+        { "id": "table",      "ratio": 2 },
+        { "id": "dictionary", "ratio": 1 }
+      ] }
+    ],
+    [
+      { "id": "command", "ratio": 1 },
+      { "id": "palette", "ratio": 4 }
+    ]
+  ]
+}
+```
+
+## The panes (five slots, six surfaces)
+
+Panes come in two kinds. **Declarative** panes (map, dictionary, command, palette) are flagman
+widgets the hub defines and Rust renders. **Terminal** panes (table, dialogue) are a VTE running
+an existing program, defined by a path and a command and kept in step by a topic, not by a JSON
+definition. The dialogue shares the palette's slot (six surfaces in five slots).
+
+| pane | kind | what it is | the hub ↔ it |
+|---|---|---|---|
+| **map** | declarative | the placed map (L2) as SVG + grid, with draggable node ids | def → pane; events `node.move {id, at}`, `select {id}` (zoom / pan local) |
+| **table** | terminal | **VisiData over the map's rows, under tmux** | a path + a topic; events are VisiData's bus lines (`cell.edit`, `row.add` / `row.del`) |
+| **dictionary** | declarative | candidates for the table's current cell | def → pane; events `pick`, `leave` |
+| **command** | declarative | a one-line **commandlet**: ratio changes, import / direct / place / fit, overlay / open, launch Haskell … | def → pane; event `run {line}` |
+| **palette** | declarative | the full command list (searchable); `command` is its shortcut | def → pane; events `run {verb, args}`, `pick` |
+| **dialogue** | terminal | a VTE running the Haskell engine's interactive mode; it **swaps into the palette's slot** when launched | a path + a command |
+
+The **dictionary is a fixed pane** (chosen over a floating window for simpler state); a
+floating candidate over the map can be added later as an overlay.
+
+Why VisiData for the table, not a flagman widget: the sheet, its editing, its reload-on-topic
+and its cell-edit-to-the-bus already exist in tezcatlipoca (`tzp_sheets.py`: a `Said` cell is
+*said* to the hub, the sheet reloads on the map's topic — the `grid:FILE` pattern). tmux keeps
+the session so the hub can drive it (send-keys) and it survives a redraw. The hub stays the
+single writer: a `Said` edit is an *event*, not a write — the hub writes the JSONL and the
+sheet reloads.
+
+## The dictionary, bound to the table's cell
+
+The dictionary is tezcatl's suggestion shell applied to the table (`tezcatl …#d-suggestions`,
+`#d-dictionary`): pure candidates, chosen by a person, never run; it does not resolve the Shift
+keys itself — the hub, which knows the layout, does.
+
+- **The source switches by the cell's column**: a `color` cell offers a colour palette;
+  `from` / `to` / `within` offer the existing node ids; `label` / `note` offer the dictionary's
+  words. One source is shown at a time, named.
+- **The flow**:
+  - `Shift+→` — a VisiData key binding carries the current cell (row, column, value) to the hub
+    and moves focus to the dictionary; the hub remembers the origin cell and seeds the filter;
+  - cursor / filter narrow the candidates (as in tezcatl: `hjkl` / arrows, a digit picks, the
+    chosen one is only shown, not run);
+  - `Enter` — the hub inserts the chosen value into the origin cell (the hub writes, the topic
+    reloads VisiData);
+  - `Shift+←` — leave the dictionary with nothing chosen; focus returns to the table.
+
+## The map pane's definition
+
+What the hub sends the map pane (the view of L2; the circle + id + colour glyph is `ptopmap`'s):
+
+```json
+{ "pane": "map", "rev": 7,
+  "def": {
+    "lattice": "grid",                  // grid | honeycomb | concentric (ptopmap#d-lattices)
+    "cell": [16, 16],                   // the cell, as tzp grid make
+    "grid": "<path to the tiled grid svg, overlaid>",
+    "nodes": [
+      { "id": "acc", "at": [8, 5], "color": "blue", "label": "Account", "drag": true }
+    ],
+    "arcs": [
+      { "from": "acc", "to": "place", "d": "M…", "dash": false, "head": true, "ticks": [[x, y]] }
+    ]
+  },
+  "can": ["node.move", "select"]
+}
+```
+
+- `at` is the lattice coordinate (grid: col, row; hex: axial; concentric: ring, angle) — the
+  renderer knows the lattice.
+- a node draws as its circle filled with `color`, the `id` beside it, draggable when `drag`.
+- an arc's `d` is computed fresh from its answers (`ptopmap#d-pipeline`), never stored in L0;
+  `dash` / `head` / `ticks` are the look `direct` chose.
+- the **grid** background is tezcatlipoca's tiled cell, overlaid (`tezcatlipoca …#d-grid-cell`).
+
+## Map and table, linked by the bus
+
+A click on a node in the map is a `select {id}` event; the hub routes the id to VisiData, which
+moves its cursor to that node's row (through tmux, bus-mediated). So picking in the picture and
+editing in the table meet: click a node and its row is there to recolour — edit the `color` cell,
+or `Shift+→` to the colour candidates. The dictionary's `Shift+→` (table → dictionary → back to
+the cell) and this (map → table) are the two directions of the one link.
+
+## The pane contract
+
+```json
+// hub → pane (a definition; rev lets the pane drop a stale draw)
+{ "pane": "map", "rev": 7, "def": { ... pane-specific ... }, "can": ["node.move", "select"] }
+
+// pane → hub (an event)
+{ "pane": "map", "on": "node.move", "id": "ord", "at": [8, 5] }
+```
+
+Rust is then a generic renderer — receive the envelope, draw `def`, pick up only the actions
+in `can`, send the event — with one drawing routine per pane kind. Because each pane is
+defined on its own, a pane can later be moved to its own window or embedded in a tezcatlipoca
+panel without changing the contract. **Terminal panes (table, dialogue) are the exception**:
+the hub gives them a path and a command and keeps them in step by a topic, not a `def`.
+
+## How it is rendered (option A)
+
+One GTK4 window; the panes are widgets. The split layout is borrowed from tezcatlipoca; the
+rendering is flagman's:
+
+- **map** — flagman's own interactive Rust drawing (tezcatlipoca's picture panel is still and
+  non-interactive, `tezcatlipoca …#d-still-svg`, so it cannot drag a node);
+- **command**, **palette**, **dictionary** — flagman widgets;
+- **table** — a VTE running VisiData under tmux;
+- **dialogue** — a VTE running the engine, shown in the palette's slot when launched.
+
+## The image it is after — `image/image.jpg`
+
+The inspiration (a sci-fi "SUBSPACE COM NET", BASILL 2011). What reads across to flagman:
+
+- nodes on a grid, with labels beside them (there, in green);
+- arrows (directed), **ticks** along a line (one per cell crossed), **dashed** arcs, and
+  colour by kind;
+- a panel of numbers along the bottom — the table / dictionary — inside a rounded frame;
+- shaded cell regions — a candidate for how containment or a selection shows.
+
+One difference: there the node size varies. flagman keeps nodes one size and lets size carry
+no meaning (`structure.md#d-uniform-node`).
