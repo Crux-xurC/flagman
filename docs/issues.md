@@ -141,6 +141,9 @@ State: flagman is its own git repo with
   three dev shells: `default` (Haskell: cabal, HLS), `window` (Rust + the GTK4 stack mirrored from
   tezcatlipoca, plus visidata and tmux for the table) and `hub` (Elixir). There is no `nix build`
   of the window or hub yet (packaging comes later); the dev shells' `cargo` / `mix` build them.
+  A **`run/flagman`** launcher starts the hub and window together (hub mode); an optional
+  `~/.local/share/applications/flagman.desktop` (not in git) registers it in the menu. Deps are
+  **pinned**: `flake.lock` + `window/Cargo.lock` are committed, the hub has none.
 
 Both directions are live now (through the hub, in hub mode): a map move writes the rows and the
 table's `at` follows; a table cell edit shows on the map at once (VisiData auto-saves each edit,

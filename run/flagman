@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# flagman — start the hub and the window together (hub mode), so a change is
+# live both ways. The window alone (file mode) is: nix develop .#window -c cargo run
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+sock="${FLAGMAN_HUB:-/tmp/flagman.sock}"
+export FLAGMAN_HUB="$sock"
+
+# the hub, in the background; its socket appears at $sock
+( cd "$root/hub" && exec nix develop "$root#hub" -c mix run --no-halt ) &
+hub=$!
+cleanup() { kill "$hub" 2>/dev/null || true; }
+trap cleanup EXIT INT TERM
+
+# wait (up to ~30s) for the hub's socket before the window connects
+for _ in $(seq 1 60); do [ -S "$sock" ] && break; sleep 0.5; done
+
+# the window, in the foreground; when it closes, cleanup stops the hub
+( cd "$root/window" && exec nix develop "$root#window" -c cargo run )

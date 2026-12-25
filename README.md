@@ -1,65 +1,82 @@
 # flagman
 
-An interactive editor for **PtoPmap** (a *point-to-point map*): maps whose every element
-is a node of one size — data types, implementation units, the relations between them,
-their merges and their containments are all nodes, wired to one another. A map is generated
-mechanically from mermaid or JSON, drawn as a mouse-operable SVG you can zoom and
-rearrange, with a table and a dictionary of icons and candidate words beside it.
+flagman turns a **mermaid diagram (or JSON) into a readable point-to-point map** — an SVG you
+can zoom, rearrange and edit — kept beside the **source JSON it is generated from**. Every
+element is a node of one size: data, the relations between them, their junctions and their
+containments are all nodes, wired to one another.
 
-The name is from the *flag manifold*; `flag` keeps a fresh initial (only `forbidden` has
-used `f` so far).
+Early and under construction, but the pipeline (import → direct → place → fit), an interactive
+GTK window, an Elixir hub and a VisiData table already work end to end. See **Status**.
+
+The name is from the *flag manifold*; `flag` keeps a fresh initial.
+
+## Run
+
+Needs [Nix](https://nixos.org) with flakes.
+
+- **Everything together** (the window and the hub, live both ways): `./run/flagman`
+- **The window alone** (reads the files directly, no hub): `nix develop .#window -c cargo run`
+- **The engine's tests**: `nix develop .#default -c bash -c 'cd haskell && cabal test'`
+
+An optional desktop entry can register it in your application menu (`Exec` pointing at
+`run/flagman`).
+
+## What it does today
+
+- **import** — mermaid (a flowchart subset) → L0 JSON (`flag-import`).
+- **direct** — reify every edge into a relation node, insert a merge node where relations
+  converge, keep containment as an arc (`flag-direct`).
+- **place** — lay the nodes on a lattice (a grid, or a concentric guide sized to the map);
+  coordinates are computed, not stored.
+- **the window** — a mouse-operable map (click to select, `m` to move, `c` to snap to the
+  nearest lattice point, wheel to zoom, middle-drag to pan), a VisiData table over the same
+  rows, and map-command buttons (`direct`, `grid` / `concentric`, `reflect`).
+- **live, both ways** — a move on the map shows in the table; an edit in the table shows on
+  the map; through the hub, the single writer.
+- **reflect** — snapshot the current map as a versioned `JSON + SVG` pair.
 
 ## The idea
 
-- **One kind of thing: a node, all the same size.** A relation `f : A → B` is not an edge
-  but a node, drawn `A → (f) → B`. A junction where arcs meet is a node too. Containment of
-  a child in a parent is a node's *inclusion morphism*. Nothing is a special case; drawing
-  stays regular. (`docs/ptopmap.md`)
+- **One kind of thing: a node, all the same size.** A relation `f : A → B` is not an edge but
+  a node, drawn `A → (f) → B`. A junction where arcs meet is a node too, and containment of a
+  child in a parent is the parent's *inclusion morphism* — a node's connection. Nothing is a
+  special case; the drawing stays regular. (`docs/ptopmap.md`)
 - **Connection is the invariant.** Every node is wired to at least one other — so there is
-  nothing to distinguish by type. The only non-visual thing a node carries is its
-  *provenance*: was it in the source diagram, or did a transform create it.
-- **Data is the source; the SVG is a view.** A map is JSON; coordinates, ports and the
-  picture are derived from it, and derived again when it changes.
+  nothing to tell them apart by type. The one non-visual thing a node carries is its
+  *provenance*: was it in the source diagram, or did a transform create it. The diagram (the
+  node ids and the arcs) is what a reflection keeps invariant; the geometry is one realization.
+- **Data is the source; the SVG is a view.** A map is JSON; coordinates, ports and the picture
+  are derived from it, and derived again when it changes.
 - **Lazy where it pays.** A node's attachment ring is split into N only when its N arcs are
   known; an arc's path is recomputed from its answers, never stored.
 
-## Three languages, three jobs — and much already exists
+## Three languages, three jobs
 
-- **Haskell** — the drawing/transform engine. Pure and lazy. This is the `Tzp.Tool` pattern
-  of `~/my_app/self_tools`, which already has the grid-cell maths (`cell`) and the
-  staged-drawing design (`fire`): a table settled stage by stage, arcs routed by a tool that
-  stores its *answers*, not its coordinates. flagman's `direct`/`place`/`fit` are of that kind.
-- **Elixir** — the routing and communication hub. This is tezcatlipoca's **bus**: its
-  `tools.ex` already calls a tool by a path and a command (modes `resident`, `oneshot`,
-  `server`; a `path` parameter is expanded whole). The hub connects the SVG, the table and
-  the dictionary, and is the seam to tezcatlipoca.
-- **Rust** — the window. Area A is the mouse-operable SVG (zoom, overlay); area B is the
-  table and the dictionary; it carries the command bar and the Haskell screen, and reflects
-  every change live. (`docs/ui.md`) This is the genuinely new part.
+- **Haskell** — the transform engine up to the graph: `import` and `direct`. The `Tzp.Tool`
+  pattern of `self_tools`, whose grid-cell maths (`cell`) and staged drawing (`fire`) it builds
+  on. (`haskell/`)
+- **Elixir** — the routing and communication hub: the single writer of the map, the seam
+  between the window's panes, and where the pipeline is orchestrated. (`hub/`)
+- **Rust** — the window (GTK4): the interactive map, the table and the panes, drawn fresh and
+  reflected live. It also does `place` / `fit` — the geometry, where it is drawn. (`window/`)
 
-See `docs/structure.md` for what already exists and what flagman has to add.
-
-## Relation to tezcatlipoca and self_tools
-
-A canvas of cells, named objects and the bus live in `tezcatlipoca`; the Haskell tool
-pattern and the staged-drawing `fire` live in `self_tools`; more in `tezcatl netlist`.
-flagman is its own program all the same — one interactive, mouse-driven map, its model its
-own — and it meets the rest through the bus, by a path and a command, rather than writing
-their files directly. (`docs/structure.md#d-new-project`)
+`place` / `fit` live in the window because placement is interactive and SVG-facing; the data
+pipeline runs through the hub.
 
 ## Status
 
-Day 0 — nothing of flagman is built yet, and its git is not set up (it will be its own repo;
-today it sits outside `~/my_app`'s git). These documents are the design.
+Early. The pipeline, the window, the hub and the table work end to end, both directions live.
+Still to come: version overlay and a movement log, the full command palette, the dictionary,
+the honeycomb lattice, and packaging (an installable app). See `docs/issues.md`.
 
 ## Read in this order
 
-1. this README — what it is
+1. this README — what it is and how to run it
 2. `docs/ptopmap.md` — the map: its one node, the connection invariant, the JSON, the pipeline
 3. `docs/structure.md` — the principles, what already exists, the three-language division, the decisions (`D-…`)
-4. `docs/ui.md` — the window's five panes, their layout and contract, and the image it is after
+4. `docs/ui.md` — the window's panes, their layout and contract, the commands, the image it is after
 5. `docs/bus.md` — the hub and the pane ↔ hub messages
-6. `docs/issues.md` — what is not yet decided, and the next steps
+6. `docs/issues.md` — the current state, what is not yet decided, and the next steps
 
-Conversation is in Japanese; these documents are in English, following tezcatlipoca. A
+The conversation is in Japanese; these documents are in English, following tezcatlipoca. A
 Japanese companion sits beside each (`*.ja.md`, kept out of git).
