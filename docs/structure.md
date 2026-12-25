@@ -78,6 +78,7 @@ canvas's objects in tezcatlipoca.
 | `D-lattices` | nodes placed on one of three lattices — grid (square, reuses tezcatlipoca's cell) / honeycomb / concentric; background tiled the tezcatlipoca way | `ptopmap.md#d-lattices` |
 | `D-guide-parts` | a lattice is a guide part, acquired (user JSON) or generated, composed and run | `ptopmap.md#d-lattices` |
 | `D-circle-primitive` | equidistant-on-circle placement = a counter + a point calculation, written in Rust (SVG-direct); `within` arcs inside the circle, other arcs outside | this file, below |
+| `D-map-interaction` | the map is edited select-then-verb (`m` move, `c` snap-to-nearest); verbs are read only while the map holds the selection, so they never clash with the terminal panes; pan / zoom are local view transforms | `ui.md#map-interaction` |
 
 ### D-new-project  {#d-new-project}
 

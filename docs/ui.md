@@ -126,6 +126,30 @@ editing in the table meet: click a node and its row is there to recolour — edi
 or `Shift+→` to the colour candidates. The dictionary's `Shift+→` (table → dictionary → back to
 the cell) and this (map → table) are the two directions of the one link.
 
+## Map interaction — select, then a verb  {#map-interaction}
+
+The map is edited by **selecting a node, then pressing a one-letter verb that acts on the
+selection** — not by a persistent, window-wide mode. A click selects a node (and sends
+`select {id}`, so the table follows). With a node selected, the map pane reads:
+
+- `m` — **move**: the node follows the pointer; a click or `Enter` commits `node.move {id, at}`,
+  `Esc` cancels (live locally while dragging; the hub is written on commit);
+- `c` — **closest**: snap the node to the nearest lattice point — one `node.move {id, at}`;
+- later: `x` delete, `a` add, `r` relate (draw an arc) … the same way.
+
+The verbs are read **only while the map holds the selection / focus**, so they never collide with
+the terminal panes' own typing (VisiData, the dialogue). That is why it is select-then-verb and
+not a global mode.
+
+Pan and zoom are **view transforms, not tied to a selection**: the wheel zooms, a drag on empty
+space (or the middle button) pans; both are local to the pane and send nothing to the hub.
+
+Immediacy: the pane keeps the transient state (the selection, the node being dragged, pan / zoom)
+and draws it at once; only the **result** of a verb (`node.move`, `select`) is an event to the hub,
+the single writer. So the picture is fast locally and the model stays consistent — a move updates
+the table's `at`, and a colour edit in the table reflects back into the picture: the two ways of
+the one link.
+
 ## The pane contract
 
 ```json
