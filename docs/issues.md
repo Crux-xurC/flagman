@@ -103,14 +103,21 @@ State: flagman is its own git repo with
 
 - the **Haskell engine** (`haskell/`): steps 1–2 done — `flag-import` (mermaid → L0) and
   `flag-direct` (L0 → directed L0);
-- the **Rust window skeleton** (`window/`, `flagman-window`, gtk4-rs): one GTK4 window with the
-  five panes laid out by the skin's split tree (nested `gtk::Paned`), each pane a tagged
-  placeholder. Run it with `nix develop .#window -c cargo run`. A static preview of the same
-  layout is `mock/layout.html`;
+- the **Rust window** (`window/`, `flagman-window`, gtk4-rs): one GTK4 window with the five panes
+  laid out by the skin's split tree (nested `gtk::Paned`). The **map** pane draws the scene with
+  cairo (grid, containment regions, directed arcs with ticks, node glyphs); the **table** pane is
+  VisiData under tmux (a VTE), on the same file the map draws from. The other three panes are
+  tagged placeholders. Run it with `nix develop .#window -c cargo run`; a static preview is
+  `mock/layout.html`. No map mouse / key interaction yet (`D-map-interaction` is still to build);
+- the **canonical store** both views share: `window/examples/orders.nodes.jsonl` (node rows, the
+  editable surface) + `orders.map.json` (name, lattice, cell, arcs). Paths and the font are
+  overridable with `$FLAGMAN_NODES`, `$FLAGMAN_MAP`, `$FLAGMAN_FONT`; nothing is hard-coded;
 - a `flake.nix` pinned to `~/my_app`'s nixpkgs rev (shared GHC toolchain, no fresh download) with
   two dev shells: `default` (Haskell: cabal, HLS) and `window` (Rust + the GTK4 stack mirrored
-  from tezcatlipoca). There is no `nix build` of the window yet (a crane/vendored build comes
-  when it is packaged); the dev shell's `cargo` is how it is built for now.
+  from tezcatlipoca, plus visidata and tmux for the table). There is no `nix build` of the window
+  yet (a crane/vendored build comes when it is packaged); the dev shell's `cargo` builds it.
 
-Still to come: the pane content (SVG map, VisiData table, dictionary, commandlet, palette), the
-Elixir hub and live reflection, `place` / `fit`, then mouse editing.
+Still to come: the **hub** — a small flagman Elixir hub, the single writer, so a VisiData edit and
+a map move reflect each way (chosen with taro over reusing tezcatlipoca's bus now); then the map's
+select-then-verb interaction (`D-map-interaction`); the dictionary, commandlet and palette; and
+`place` / `fit`.

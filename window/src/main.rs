@@ -7,15 +7,20 @@
 //!       bottom (h, 2:1) = [ table | dictionary ]
 //!     right (v, 1:4) = [ command | palette ]
 //!
-//! The map pane draws a fixed `def` (window/examples/orders.def.json, or the
-//! file in $FLAGMAN_DEF): the grid, containment regions, directed arcs with
-//! ticks, and the node glyphs (circle + id, label beside). The nodes and arcs
-//! are drawn with cairo — not librsvg — so the pane can hit-test and, next,
-//! drag them (docs/ui.md#map-interaction). The other four panes are tagged
-//! placeholders; their hub-defined content is wired later.
+//! The map is drawn from the **canonical store** that the table will share:
+//!   - `<map>.nodes.jsonl` — one node per line (id, label, color, within, at),
+//!     the editable rows (the table's view of them comes next);
+//!   - `<map>.map.json`    — map-level config: name, lattice, cell, arcs.
+//! Defaults are window/examples/orders.*; override with $FLAGMAN_NODES and
+//! $FLAGMAN_MAP. Nodes and arcs are drawn with cairo (not librsvg) so the pane
+//! can hit-test and, next, drag them (docs/ui.md#map-interaction). The other
+//! four panes are tagged placeholders; their content is wired later.
 
 use std::collections::HashSet;
 use std::f64::consts::PI;
+use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::rc::Rc;
 
 use gtk::cairo::{Context, FontSlant, FontWeight};
@@ -24,6 +29,7 @@ use gtk::{
     glib, Application, ApplicationWindow, Box as GtkBox, CssProvider, DrawingArea, Label,
     Orientation, Paned,
 };
+use vte::prelude::*;
 
 const APP_ID: &str = "org.flagman.Window";
 const MARGIN: f64 = 36.0;
@@ -43,22 +49,19 @@ window            { font-family: \"Senobi Gothic Mono\"; background-color: #0a10
 paned > separator { background-color: #16241d; min-width: 3px; min-height: 3px; }
 ";
 
-const EMBEDDED_DEF: &str = include_str!("../examples/orders.def.json");
+const EMBEDDED_MAP: &str = include_str!("../examples/orders.map.json");
+const EMBEDDED_NODES: &str = include_str!("../examples/orders.nodes.jsonl");
 
-// --- the map def (a subset of docs/ui.md's map pane definition) -------------
-
-#[derive(serde::Deserialize)]
-struct Envelope {
-    def: Def,
-}
+// --- the canonical store (docs/ui.md's map def, split for editing) ----------
 
 #[derive(serde::Deserialize)]
-struct Def {
+struct MapConfig {
+    #[serde(default = "unnamed")]
+    name: String,
     #[serde(default)]
     #[allow(dead_code)]
     lattice: String,
     cell: [f64; 2],
-    nodes: Vec<Node>,
     #[serde(default)]
     arcs: Vec<ArcDef>,
 }
@@ -85,6 +88,9 @@ struct ArcDef {
     dash: bool,
 }
 
+fn unnamed() -> String {
+    "map".into()
+}
 fn grey() -> String {
     "grey".into()
 }
@@ -93,32 +99,43 @@ fn yes() -> bool {
 }
 
 struct Scene {
-    def: Def,
+    cfg: MapConfig,
+    nodes: Vec<Node>,
     font: String,
 }
 
 impl Scene {
     /// The pixel centre of a node, from its lattice coordinate.
     fn center(&self, id: &str) -> Option<(f64, f64)> {
-        self.def.nodes.iter().find(|n| n.id == id).map(|n| {
+        self.nodes.iter().find(|n| n.id == id).map(|n| {
             (
-                MARGIN + n.at[0] * self.def.cell[0],
-                MARGIN + n.at[1] * self.def.cell[1],
+                MARGIN + n.at[0] * self.cfg.cell[0],
+                MARGIN + n.at[1] * self.cfg.cell[1],
             )
         })
     }
 
     /// Ids that some node names in `within` — the containers.
     fn parents(&self) -> HashSet<String> {
-        self.def.nodes.iter().filter_map(|n| n.within.clone()).collect()
+        self.nodes.iter().filter_map(|n| n.within.clone()).collect()
     }
 
     fn children_of(&self, p: &str) -> Vec<&Node> {
-        self.def
-            .nodes
+        self.nodes
             .iter()
             .filter(|n| n.within.as_deref() == Some(p))
             .collect()
+    }
+}
+
+/// Lets the pty be used between fork and exec (one thread there), as in
+/// tezcatlipoca's term.rs.
+struct Between(vte::Pty);
+unsafe impl Send for Between {}
+unsafe impl Sync for Between {}
+impl Between {
+    fn setup(&self) {
+        self.0.child_setup();
     }
 }
 
@@ -142,7 +159,7 @@ fn draw(scene: &Scene, cr: &Context, w: i32, h: i32) {
     let _ = cr.paint();
     cr.set_source_rgb(0.078, 0.125, 0.106);
     cr.set_line_width(1.0);
-    let (cw, ch) = (scene.def.cell[0].max(8.0), scene.def.cell[1].max(8.0));
+    let (cw, ch) = (scene.cfg.cell[0].max(8.0), scene.cfg.cell[1].max(8.0));
     let mut x = MARGIN % cw;
     while x < w {
         cr.move_to(x + 0.5, 0.0);
@@ -190,14 +207,14 @@ fn draw(scene: &Scene, cr: &Context, w: i32, h: i32) {
     }
 
     // arcs
-    for a in &scene.def.arcs {
+    for a in &scene.cfg.arcs {
         if let (Some(from), Some(to)) = (scene.center(&a.from), scene.center(&a.to)) {
-            draw_arc(cr, from, to, a.head, a.dash, scene.def.cell[0].max(16.0));
+            draw_arc(cr, from, to, a.head, a.dash, scene.cfg.cell[0].max(16.0));
         }
     }
 
     // nodes (a container is drawn as its region above, not as a circle)
-    for n in &scene.def.nodes {
+    for n in &scene.nodes {
         if parents.contains(&n.id) {
             continue;
         }
@@ -309,6 +326,53 @@ fn pane(name: &str, coord: &str, kind: &str) -> GtkBox {
     b
 }
 
+/// The table pane: a tag over a VTE running VisiData on the node rows, under
+/// tmux (docs/ui.md D-table-visidata). It shows the same file the map draws
+/// from; the hub becomes its single writer in the next slice.
+fn table_pane(nodes_path: &Path) -> GtkBox {
+    let b = GtkBox::new(Orientation::Vertical, 0);
+    b.add_css_class("pane");
+    b.set_hexpand(true);
+    b.set_vexpand(true);
+    b.append(&tag("table", "1.2.1", "terminal · VisiData / tmux"));
+
+    let term = vte::Terminal::builder()
+        .hexpand(true)
+        .vexpand(true)
+        .scrollback_lines(10000)
+        .build();
+    term.set_font(Some(&gtk::pango::FontDescription::from_string(&format!(
+        "{FONT} 11"
+    ))));
+    if let Err(e) = spawn_visidata(&term, nodes_path) {
+        term.feed(format!("flagman: could not start VisiData: {e}\r\n").as_bytes());
+    }
+    b.append(&term);
+    b
+}
+
+/// Run `tmux new-session -A -s flagman-table visidata <nodes>` in the terminal.
+fn spawn_visidata(term: &vte::Terminal, nodes_path: &Path) -> Result<(), String> {
+    let pty = vte::Pty::new_sync(vte::PtyFlags::DEFAULT, gtk::gio::Cancellable::NONE)
+        .map_err(|e| e.to_string())?;
+    let between = Between(pty.clone());
+    let path = nodes_path.to_string_lossy().into_owned();
+
+    let mut c = Command::new("tmux");
+    c.args(["new-session", "-A", "-s", "flagman-table", "visidata", &path]);
+    c.env("TERM", "xterm-256color").env("COLORTERM", "truecolor");
+    unsafe {
+        c.pre_exec(move || {
+            between.setup();
+            Ok(())
+        });
+    }
+    term.set_pty(Some(&pty));
+    let pid = c.spawn().map_err(|e| e.to_string())?.id() as i32;
+    term.watch_child(glib::Pid(pid));
+    Ok(())
+}
+
 /// The map pane: a tag over a cairo DrawingArea drawing the scene.
 fn map_pane(scene: Rc<Scene>) -> GtkBox {
     let b = GtkBox::new(Orientation::Vertical, 0);
@@ -355,26 +419,68 @@ fn load_css() {
     }
 }
 
-fn load_scene() -> Scene {
-    let src = std::env::var("FLAGMAN_DEF")
+/// Read a store file from an env-named path, or fall back to the embedded copy.
+fn source(env: &str, embedded: &str) -> String {
+    std::env::var(env)
         .ok()
         .and_then(|p| std::fs::read_to_string(p).ok())
-        .unwrap_or_else(|| EMBEDDED_DEF.to_string());
-    let font = std::env::var("FLAGMAN_FONT").unwrap_or_else(|_| FONT.to_string());
-    match serde_json::from_str::<Envelope>(&src) {
-        Ok(env) => Scene { def: env.def, font },
-        Err(e) => {
-            eprintln!("flagman-window: bad map def: {e}");
-            std::process::exit(2);
+        .unwrap_or_else(|| embedded.to_string())
+}
+
+/// The real on-disk node rows, so the map and VisiData share one file: the
+/// $FLAGMAN_NODES path, else the examples copy, else the embedded copy written
+/// to a temp file.
+fn resolve_nodes_path() -> PathBuf {
+    if let Ok(p) = std::env::var("FLAGMAN_NODES") {
+        return PathBuf::from(p);
+    }
+    for c in ["examples/orders.nodes.jsonl", "window/examples/orders.nodes.jsonl"] {
+        let pb = PathBuf::from(c);
+        if pb.exists() {
+            return pb;
         }
     }
+    let tmp = std::env::temp_dir().join("flagman-orders.nodes.jsonl");
+    let _ = std::fs::write(&tmp, EMBEDDED_NODES);
+    tmp
+}
+
+fn load_scene(nodes_path: &Path) -> Scene {
+    let cfg: MapConfig = match serde_json::from_str(&source("FLAGMAN_MAP", EMBEDDED_MAP)) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("flagman-window: bad map config: {e}");
+            std::process::exit(2);
+        }
+    };
+
+    let nodes_src =
+        std::fs::read_to_string(nodes_path).unwrap_or_else(|_| EMBEDDED_NODES.to_string());
+    let mut nodes = Vec::new();
+    for (i, line) in nodes_src.lines().enumerate() {
+        let t = line.trim();
+        if t.is_empty() || t.starts_with("//") {
+            continue;
+        }
+        match serde_json::from_str::<Node>(t) {
+            Ok(n) => nodes.push(n),
+            Err(e) => {
+                eprintln!("flagman-window: bad node row (line {}): {e}", i + 1);
+                std::process::exit(2);
+            }
+        }
+    }
+
+    let font = std::env::var("FLAGMAN_FONT").unwrap_or_else(|_| FONT.to_string());
+    Scene { cfg, nodes, font }
 }
 
 fn build_ui(app: &Application) {
-    let scene = Rc::new(load_scene());
+    let nodes_path = resolve_nodes_path();
+    let scene = Rc::new(load_scene(&nodes_path));
 
-    let map = map_pane(scene);
-    let table = pane("table", "1.2.1", "terminal · VisiData / tmux");
+    let map = map_pane(scene.clone());
+    let table = table_pane(&nodes_path);
     let dictionary = pane("dictionary", "1.2.2", "declarative");
     let command = pane("command", "2.1.1", "declarative · commandlet");
     let palette = pane("palette", "2.2.1", "declarative · dialogue swaps in");
@@ -387,7 +493,7 @@ fn build_ui(app: &Application) {
 
     let window = ApplicationWindow::builder()
         .application(app)
-        .title("flagman")
+        .title(&format!("flagman — {}", scene.cfg.name))
         .default_width(1280)
         .default_height(820)
         .child(&outer)

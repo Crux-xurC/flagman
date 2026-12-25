@@ -45,7 +45,11 @@
         window = pkgs.mkShell {
           nativeBuildInputs = [ pkgs.pkg-config pkgs.wrapGAppsHook4 ];
           buildInputs = windowLibs;
-          packages = [ pkgs.cargo pkgs.rustc pkgs.clippy pkgs.rust-analyzer ];
+          # cargo/rustc build it; visidata + tmux are the table pane's program.
+          packages = [
+            pkgs.cargo pkgs.rustc pkgs.clippy pkgs.rust-analyzer
+            pkgs.visidata pkgs.tmux
+          ];
         };
       };
     };
