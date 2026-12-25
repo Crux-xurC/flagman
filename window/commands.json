@@ -1,0 +1,6 @@
+[
+  { "verb": "reflect", "label": "reflect", "local": true },
+  { "verb": "direct",  "label": "direct" },
+  { "verb": "guide",   "label": "guide: grid",       "args": { "lattice": "grid" } },
+  { "verb": "guide",   "label": "guide: concentric", "args": { "lattice": "concentric" } }
+]

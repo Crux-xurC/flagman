@@ -183,6 +183,11 @@ A **button** is a composed, pinned command (its verb and args fixed); pressing i
 target and sends `run {verb, args}` over the bus. The **palette** is the full list; a button is a
 simplified form of it.
 
+The button pane is built as a **dropdown** (a `MenuButton` holding the list) from a **command
+catalog** (`commands.json`: `verb`, `label`, optional `args`, and `local` for a verb the window
+runs itself, like `reflect`). The catalog provider and the dropdown widget are kept apart, so each
+is reused — the palette will show the same catalog, and the dropdown can hold any list.
+
 **The pipeline runs through Elixir.** A `run` reaches the hub, which orchestrates: it runs the
 Haskell binaries (`flag-import`, `flag-direct`) over the model, triggers `place` / `fit` in the
 window, writes the store and broadcasts the new `def`. The window and table only send commands and

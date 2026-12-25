@@ -57,6 +57,7 @@ paned > separator { background-color: #16241d; min-width: 3px; min-height: 3px; 
 const EMBEDDED_MAP: &str = include_str!("../examples/orders.map.json");
 const EMBEDDED_NODES: &str = include_str!("../examples/orders.nodes.jsonl");
 const EMBEDDED_VD: &str = include_str!("../visidata/flagman_vd.py");
+const EMBEDDED_COMMANDS: &str = include_str!("../commands.json");
 
 // --- the canonical store (docs/ui.md's map def, split for editing) ----------
 
@@ -94,6 +95,19 @@ struct ArcDef {
     head: bool,
     #[serde(default)]
     dash: bool,
+}
+
+/// One entry of the command catalog (`commands.json`): the dropdown lists these
+/// and sends a `run`, or runs a `local` verb in the window (e.g. `reflect`).
+/// (Named `Cmd` to avoid `std::process::Command`.)
+#[derive(serde::Deserialize, Clone)]
+struct Cmd {
+    verb: String,
+    label: String,
+    #[serde(default)]
+    args: Option<serde_json::Value>,
+    #[serde(default)]
+    local: bool,
 }
 
 /// The hub's `{ "pane":"map", "def": {...}, ... }` message (docs/ui.md). The
@@ -581,9 +595,68 @@ fn spawn_visidata(term: &vte::Terminal, nodes_path: &Path) -> Result<(), String>
     Ok(())
 }
 
-/// The button pane: map-level commands (run the pipeline, change the guide) as
-/// buttons that emit `run` over the bus — the hub executes them (per-element
-/// edits stay in the table and the map; docs/ui.md). A simplified palette.
+/// The command catalog, fetched from `$FLAGMAN_COMMANDS` or the embedded
+/// `commands.json` — the list the dropdown (and later the palette) shows.
+/// Kept apart from the widget so both can be reused.
+fn commands() -> Vec<Cmd> {
+    let src = std::env::var("FLAGMAN_COMMANDS")
+        .ok()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .unwrap_or_else(|| EMBEDDED_COMMANDS.to_string());
+    serde_json::from_str(&src).unwrap_or_else(|e| {
+        eprintln!("flagman-window: bad commands.json: {e}");
+        Vec::new()
+    })
+}
+
+/// Run a command: a `local` verb here (e.g. `reflect`), else `run` to the hub.
+fn dispatch(ui: &Rc<RefCell<Ui>>, cmd: &Cmd) {
+    if cmd.local {
+        match cmd.verb.as_str() {
+            "reflect" => match reflect(&mut ui.borrow_mut()) {
+                Ok(p) => eprintln!("flagman-window: reflected -> {}", p.display()),
+                Err(e) => eprintln!("flagman-window: reflect failed: {e}"),
+            },
+            other => eprintln!("flagman-window: no local verb {other}"),
+        }
+        return;
+    }
+    let mut msg = serde_json::Map::new();
+    msg.insert("pane".into(), json!("button"));
+    msg.insert("on".into(), json!("run"));
+    msg.insert("verb".into(), json!(cmd.verb));
+    if let Some(args) = &cmd.args {
+        msg.insert("args".into(), args.clone());
+    }
+    ui.borrow().emit(serde_json::Value::Object(msg));
+}
+
+/// A reusable dropdown: a button holding a list; each item runs its callback.
+fn dropdown(title: &str, items: Vec<(String, Box<dyn Fn()>)>) -> gtk::MenuButton {
+    let popover = gtk::Popover::new();
+    let list = GtkBox::new(Orientation::Vertical, 2);
+    for (label, act) in items {
+        let item = gtk::Button::with_label(&label);
+        item.add_css_class("flat");
+        let popover = popover.clone();
+        item.connect_clicked(move |_| {
+            act();
+            popover.popdown();
+        });
+        list.append(&item);
+    }
+    popover.set_child(Some(&list));
+
+    let mb = gtk::MenuButton::new();
+    mb.set_label(title);
+    mb.set_popover(Some(&popover));
+    mb.set_valign(gtk::Align::Start);
+    mb
+}
+
+/// The button pane: map-level commands as a dropdown (a compact palette) — the
+/// hub runs them, or a `local` verb runs here. Per-element edits stay in the
+/// table and the map (docs/ui.md#commands).
 fn button_pane(ui: Rc<RefCell<Ui>>) -> GtkBox {
     let b = GtkBox::new(Orientation::Vertical, 0);
     b.add_css_class("pane");
@@ -600,40 +673,16 @@ fn button_pane(ui: Rc<RefCell<Ui>>) -> GtkBox {
     body.set_margin_start(8);
     body.set_margin_end(8);
 
-    // reflect: snapshot the current realization as a JSON + SVG version (local)
-    let reflect_btn = gtk::Button::with_label("reflect");
-    reflect_btn.set_valign(gtk::Align::Start);
-    {
-        let ui = ui.clone();
-        reflect_btn.connect_clicked(move |_| match reflect(&mut ui.borrow_mut()) {
-            Ok(p) => eprintln!("flagman-window: reflected -> {}", p.display()),
-            Err(e) => eprintln!("flagman-window: reflect failed: {e}"),
-        });
-    }
-    body.append(&reflect_btn);
-
-    let direct = gtk::Button::with_label("direct");
-    direct.set_valign(gtk::Align::Start);
-    {
-        let ui = ui.clone();
-        direct.connect_clicked(move |_| {
-            ui.borrow().emit(json!({"pane": "button", "on": "run", "verb": "direct"}));
-        });
-    }
-    body.append(&direct);
-
-    // guide (lattice) buttons
-    for lattice in ["grid", "concentric"] {
-        let gbtn = gtk::Button::with_label(lattice);
-        gbtn.set_valign(gtk::Align::Start);
-        let ui = ui.clone();
-        gbtn.connect_clicked(move |_| {
-            ui.borrow().emit(
-                json!({"pane": "button", "on": "run", "verb": "guide", "args": {"lattice": lattice}}),
-            );
-        });
-        body.append(&gbtn);
-    }
+    let items: Vec<(String, Box<dyn Fn()>)> = commands()
+        .into_iter()
+        .map(|cmd| {
+            let ui = ui.clone();
+            let label = cmd.label.clone();
+            let act: Box<dyn Fn()> = Box::new(move || dispatch(&ui, &cmd));
+            (label, act)
+        })
+        .collect();
+    body.append(&dropdown("commands", items));
 
     b.append(&body);
     b
