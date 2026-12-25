@@ -108,7 +108,9 @@ State: flagman is its own git repo with
   cairo (grid, containment regions, directed arcs with ticks, node glyphs); the **table** pane is
   VisiData under tmux (a VTE), on the same file the map draws from. The other three panes are
   tagged placeholders. Run it with `nix develop .#window -c cargo run`; a static preview is
-  `mock/layout.html`. No map mouse / key interaction yet (`D-map-interaction` is still to build);
+  `mock/layout.html`. When `$FLAGMAN_HUB` names the hub's socket it renders the hub's `def`;
+  otherwise it reads the files. No map mouse / key interaction yet (`D-map-interaction` is still
+  to build);
 - the **canonical store** both views share: `window/examples/orders.nodes.jsonl` (node rows, the
   editable surface) + `orders.map.json` (name, lattice, cell, arcs). Paths and the font are
   overridable with `$FLAGMAN_NODES`, `$FLAGMAN_MAP`, `$FLAGMAN_FONT`; nothing is hard-coded;
@@ -123,7 +125,6 @@ State: flagman is its own git repo with
   tezcatlipoca, plus visidata and tmux for the table) and `hub` (Elixir). There is no `nix build`
   of the window or hub yet (packaging comes later); the dev shells' `cargo` / `mix` build them.
 
-Still to come: the window **connecting to the hub** (render the hub's `def` instead of the file);
-the hub as the **single writer** so a VisiData edit and a map move reflect each way; then the map's
-select-then-verb interaction (`D-map-interaction`); the dictionary, commandlet and palette; and
-`place` / `fit`.
+Still to come: the hub as the **single writer** so a VisiData edit and a map move reflect each way
+(and the window taking live `def` updates, not just the first); then the map's select-then-verb
+interaction (`D-map-interaction`); the dictionary, commandlet and palette; and `place` / `fit`.

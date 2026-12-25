@@ -18,6 +18,8 @@
 
 use std::collections::HashSet;
 use std::f64::consts::PI;
+use std::io::{BufRead, BufReader};
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -86,6 +88,21 @@ struct ArcDef {
     head: bool,
     #[serde(default)]
     dash: bool,
+}
+
+/// The hub's `{ "pane":"map", "def": {...}, ... }` message (docs/ui.md). The
+/// def carries the map config and the node rows together.
+#[derive(serde::Deserialize)]
+struct HubEnvelope {
+    def: HubDef,
+}
+
+#[derive(serde::Deserialize)]
+struct HubDef {
+    #[serde(flatten)]
+    cfg: MapConfig,
+    #[serde(default)]
+    nodes: Vec<Node>,
 }
 
 fn unnamed() -> String {
@@ -445,7 +462,37 @@ fn resolve_nodes_path() -> PathBuf {
     tmp
 }
 
+/// The map `def` from the hub, if `$FLAGMAN_HUB` names a socket we can reach:
+/// connect, read the first line, parse it. On anything missing, `None` — the
+/// caller falls back to the files.
+fn scene_from_hub(font: &str) -> Option<Scene> {
+    let path = std::env::var("FLAGMAN_HUB").ok()?;
+    let stream = UnixStream::connect(&path).ok()?;
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).ok()?;
+    match serde_json::from_str::<HubEnvelope>(line.trim()) {
+        Ok(env) => {
+            eprintln!("flagman-window: map from the hub at {path}");
+            Some(Scene {
+                cfg: env.def.cfg,
+                nodes: env.def.nodes,
+                font: font.to_string(),
+            })
+        }
+        Err(e) => {
+            eprintln!("flagman-window: hub sent an unreadable def ({e}); using the files");
+            None
+        }
+    }
+}
+
 fn load_scene(nodes_path: &Path) -> Scene {
+    let font = std::env::var("FLAGMAN_FONT").unwrap_or_else(|_| FONT.to_string());
+
+    if let Some(scene) = scene_from_hub(&font) {
+        return scene;
+    }
+
     let cfg: MapConfig = match serde_json::from_str(&source("FLAGMAN_MAP", EMBEDDED_MAP)) {
         Ok(c) => c,
         Err(e) => {
@@ -471,7 +518,6 @@ fn load_scene(nodes_path: &Path) -> Scene {
         }
     }
 
-    let font = std::env::var("FLAGMAN_FONT").unwrap_or_else(|_| FONT.to_string());
     Scene { cfg, nodes, font }
 }
 
