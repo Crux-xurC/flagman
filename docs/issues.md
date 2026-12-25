@@ -114,9 +114,12 @@ State: flagman is its own git repo with
   nearest lattice point; `select` and `node.move` go to the hub (else the log). The table's
   VisiData is loaded with `window/visidata/flagman_vd.py`, which reloads the sheet when the node
   file changes, so a map move shows up in the `at` column. (Pan / zoom not yet.);
-- the **canonical store** both views share: `window/examples/orders.nodes.jsonl` (node rows, the
-  editable surface) + `orders.map.json` (name, lattice, cell, arcs). Paths and the font are
-  overridable with `$FLAGMAN_NODES`, `$FLAGMAN_MAP`, `$FLAGMAN_FONT`; nothing is hard-coded;
+- the **canonical store** both views share: node rows JSONL (the editable surface) + a map config
+  (name, lattice, cell, arcs). The committed `window/examples/orders.*` are **read-only seeds**: a
+  plain run reads/writes a working copy at `$XDG_DATA_HOME/flagman/orders.nodes.jsonl` (the window
+  and hub compute the same path; seeded from the example when missing), so running never dirties
+  the repo. Override with `$FLAGMAN_NODES` / `$FLAGMAN_MAP`; the font with `$FLAGMAN_FONT`. Delete
+  the working copy to reset it;
 - the **hub** (`hub/`, `flag_hub`, Elixir/OTP, no deps): a small flagman hub — chosen with taro
   over reusing tezcatlipoca's bus now. It listens on a Unix socket (`$FLAGMAN_HUB`, else
   `$TMPDIR/flagman.sock`), speaks newline-delimited JSON (the pane contract of `ui.md`), reads the

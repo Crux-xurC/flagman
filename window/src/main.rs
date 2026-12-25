@@ -594,22 +594,38 @@ fn source(env: &str, embedded: &str) -> String {
         .unwrap_or_else(|| embedded.to_string())
 }
 
-/// The real on-disk node rows, so the map and VisiData share one file: the
-/// $FLAGMAN_NODES path, else the examples copy, else the embedded copy written
-/// to a temp file.
+/// The default node store both the window and the hub compute, so they share
+/// one file without a flag: `$XDG_DATA_HOME/flagman/orders.nodes.jsonl` (else
+/// `~/.local/share/...`). The committed example is only a read-only seed.
+fn default_store() -> PathBuf {
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| ".".into()))
+                .join(".local/share")
+        });
+    base.join("flagman").join("orders.nodes.jsonl")
+}
+
+/// The on-disk node rows the map and VisiData share: `$FLAGMAN_NODES`, else the
+/// default store (seeded from the example, or the embedded copy, when missing),
+/// so a plain run never writes the committed example.
 fn resolve_nodes_path() -> PathBuf {
     if let Ok(p) = std::env::var("FLAGMAN_NODES") {
         return PathBuf::from(p);
     }
-    for c in ["examples/orders.nodes.jsonl", "window/examples/orders.nodes.jsonl"] {
-        let pb = PathBuf::from(c);
-        if pb.exists() {
-            return pb;
+    let store = default_store();
+    if !store.exists() {
+        if let Some(parent) = store.parent() {
+            let _ = std::fs::create_dir_all(parent);
         }
+        let seed = ["examples/orders.nodes.jsonl", "window/examples/orders.nodes.jsonl"]
+            .iter()
+            .find_map(|c| std::fs::read_to_string(c).ok())
+            .unwrap_or_else(|| EMBEDDED_NODES.to_string());
+        let _ = std::fs::write(&store, seed);
     }
-    let tmp = std::env::temp_dir().join("flagman-orders.nodes.jsonl");
-    let _ = std::fs::write(&tmp, EMBEDDED_NODES);
-    tmp
+    store
 }
 
 /// The VisiData config/plugin the table loads: $FLAGMAN_VD, else the repo copy,

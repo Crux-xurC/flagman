@@ -56,9 +56,40 @@ defmodule FlagHub.Model do
     end
   end
 
-  def nodes_path,
-    do: System.get_env("FLAGMAN_NODES") || "../window/examples/orders.nodes.jsonl"
+  @doc """
+  The node store, shared with the window: `$FLAGMAN_NODES`, else the default
+  store the window also computes (`$XDG_DATA_HOME/flagman/orders.nodes.jsonl`),
+  seeded from the committed example when missing so a plain run never writes it.
+  """
+  def nodes_path do
+    case System.get_env("FLAGMAN_NODES") do
+      nil -> ensure_store()
+      path -> path
+    end
+  end
 
   def map_path,
     do: System.get_env("FLAGMAN_MAP") || "../window/examples/orders.map.json"
+
+  defp default_store do
+    base = System.get_env("XDG_DATA_HOME") || Path.join(System.user_home!(), ".local/share")
+    Path.join([base, "flagman", "orders.nodes.jsonl"])
+  end
+
+  defp ensure_store do
+    store = default_store()
+
+    unless File.exists?(store) do
+      File.mkdir_p!(Path.dirname(store))
+      seed =
+        case File.read("../window/examples/orders.nodes.jsonl") do
+          {:ok, s} -> s
+          _ -> ""
+        end
+
+      File.write!(store, seed)
+    end
+
+    store
+  end
 end
