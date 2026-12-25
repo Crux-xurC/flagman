@@ -39,6 +39,11 @@
           nativeBuildInputs = [ pkgs.cabal-install hp.haskell-language-server ];
         };
 
+        # nix develop .#hub -c mix run --no-halt — the flagman hub (hub/).
+        hub = pkgs.mkShell {
+          packages = [ pkgs.elixir ];
+        };
+
         # nix develop .#window -c cargo run — the GTK4 window (window/).
         # cargo fetches the gtk4-rs crates from crates.io; the C libraries and
         # the GApps runtime (schemas, pixbuf loaders) come from here.

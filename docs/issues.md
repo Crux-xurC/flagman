@@ -112,12 +112,18 @@ State: flagman is its own git repo with
 - the **canonical store** both views share: `window/examples/orders.nodes.jsonl` (node rows, the
   editable surface) + `orders.map.json` (name, lattice, cell, arcs). Paths and the font are
   overridable with `$FLAGMAN_NODES`, `$FLAGMAN_MAP`, `$FLAGMAN_FONT`; nothing is hard-coded;
+- the **hub** (`hub/`, `flag_hub`, Elixir/OTP, no deps): a small flagman hub — chosen with taro
+  over reusing tezcatlipoca's bus now. It listens on a Unix socket (`$FLAGMAN_HUB`, else
+  `$TMPDIR/flagman.sock`), speaks newline-delimited JSON (the pane contract of `ui.md`), reads the
+  same canonical store, and on connect sends the map pane its `def`; events back (`node.move`,
+  `select`, a cell edit) are logged for now. Run it with `nix develop .#hub -c mix run --no-halt`.
+  Built-in `JSON` (Elixir 1.18); OTP 27;
 - a `flake.nix` pinned to `~/my_app`'s nixpkgs rev (shared GHC toolchain, no fresh download) with
-  two dev shells: `default` (Haskell: cabal, HLS) and `window` (Rust + the GTK4 stack mirrored
-  from tezcatlipoca, plus visidata and tmux for the table). There is no `nix build` of the window
-  yet (a crane/vendored build comes when it is packaged); the dev shell's `cargo` builds it.
+  three dev shells: `default` (Haskell: cabal, HLS), `window` (Rust + the GTK4 stack mirrored from
+  tezcatlipoca, plus visidata and tmux for the table) and `hub` (Elixir). There is no `nix build`
+  of the window or hub yet (packaging comes later); the dev shells' `cargo` / `mix` build them.
 
-Still to come: the **hub** — a small flagman Elixir hub, the single writer, so a VisiData edit and
-a map move reflect each way (chosen with taro over reusing tezcatlipoca's bus now); then the map's
+Still to come: the window **connecting to the hub** (render the hub's `def` instead of the file);
+the hub as the **single writer** so a VisiData edit and a map move reflect each way; then the map's
 select-then-verb interaction (`D-map-interaction`); the dictionary, commandlet and palette; and
 `place` / `fit`.
