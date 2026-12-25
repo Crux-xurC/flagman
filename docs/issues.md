@@ -111,9 +111,11 @@ State: flagman is its own git repo with
   `mock/layout.html`. When `$FLAGMAN_HUB` names the hub's socket it renders the hub's `def`;
   otherwise it reads the files. **Map interaction** (`D-map-interaction`): a click selects a node;
   with one selected, `m` moves it (drag; click/Enter commit, Esc cancel) and `c` snaps it to the
-  nearest lattice point; `select` and `node.move` go to the hub (else the log). The table's
-  VisiData is loaded with `window/visidata/flagman_vd.py`, which reloads the sheet when the node
-  file changes, so a map move shows up in the `at` column. (Pan / zoom not yet.);
+  nearest lattice point; `select` and `node.move` go to the hub (else the log). In hub mode it also
+  **takes the hub's later `def` updates** on a reader thread (an `async-channel` to the main loop)
+  and redraws, so a table edit reaches the map. The table's VisiData is loaded with
+  `window/visidata/flagman_vd.py`, which reloads the sheet when the node file changes, so a map
+  move shows up in the `at` column. (Pan / zoom not yet.);
 - the **canonical store** both views share: node rows JSONL (the editable surface) + a map config
   (name, lattice, cell, arcs). The committed `window/examples/orders.*` are **read-only seeds**: a
   plain run reads/writes a working copy at `$XDG_DATA_HOME/flagman/orders.nodes.jsonl` (the window
@@ -123,15 +125,19 @@ State: flagman is its own git repo with
 - the **hub** (`hub/`, `flag_hub`, Elixir/OTP, no deps): a small flagman hub — chosen with taro
   over reusing tezcatlipoca's bus now. It listens on a Unix socket (`$FLAGMAN_HUB`, else
   `$TMPDIR/flagman.sock`), speaks newline-delimited JSON (the pane contract of `ui.md`), reads the
-  same canonical store, and on connect sends the map pane its `def`. It is the **single writer**:
-  a `node.move` event updates its model and rewrites the node rows (other events are logged). Run
-  it with `nix develop .#hub -c mix run --no-halt`. Built-in `JSON` (Elixir 1.18); OTP 27;
+  same canonical store, and on connect sends the map pane its `def`. It keeps the connected panes
+  and **broadcasts** a fresh `def` to them on a change. It is the writer for map edits (a
+  `node.move` updates its model and rewrites the rows) and it **watches the node file**, so an
+  outside write — a VisiData save — is reloaded and broadcast too (it tells its own writes from
+  outside ones by the raw text, so no loop). Run it with `nix develop .#hub -c mix run --no-halt`.
+  Built-in `JSON` (Elixir 1.18); OTP 27;
 - a `flake.nix` pinned to `~/my_app`'s nixpkgs rev (shared GHC toolchain, no fresh download) with
   three dev shells: `default` (Haskell: cabal, HLS), `window` (Rust + the GTK4 stack mirrored from
   tezcatlipoca, plus visidata and tmux for the table) and `hub` (Elixir). There is no `nix build`
   of the window or hub yet (packaging comes later); the dev shells' `cargo` / `mix` build them.
 
-The map → table direction is now live: a map move writes the rows, VisiData reloads, the `at`
-column follows. Still to come: the **table → map** direction (a VisiData cell edit → the hub → the
-window taking a fresh `def`, which means the window listening for hub updates, not just the first);
-then map pan / zoom; the dictionary, commandlet and palette; and `place` / `fit`.
+Both directions are live now (through the hub, in hub mode): a map move writes the rows and the
+table's `at` follows; a table cell edit **saved** in VisiData (`Ctrl+S`) is picked up by the hub
+and the map redraws. (Pushing each VisiData edit without a save — the `Said` pattern — is a later
+refinement.) Still to come: map pan / zoom; the dictionary, the commandlet and the palette; and
+`place` / `fit`.

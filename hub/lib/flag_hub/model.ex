@@ -1,13 +1,13 @@
 defmodule FlagHub.Model do
   @moduledoc """
-  The map model and the operations on it. The hub holds one model (the single
-  writer, docs/structure.md D-pane-view) and writes the node rows JSONL back —
-  the file both the map and VisiData read. Pure functions over a model map:
-  `%{cfg: map-config, nodes: [row, ...]}`.
+  The map model and the operations on it. The hub holds one model and writes the
+  node rows JSONL back — the file both the map and VisiData read (the hub is the
+  writer for map-origin edits; a VisiData save is picked up by the server's file
+  watch). Pure functions over `%{cfg: map-config, nodes: [row, ...]}`.
   """
 
   @doc "Load the model from the canonical store."
-  def load, do: %{cfg: read_config(), nodes: read_nodes()}
+  def load, do: %{cfg: map_config(), nodes: parse_nodes(read_nodes_raw())}
 
   @doc "The map pane message for a client (docs/ui.md pane contract)."
   def map_message(model, rev) do
@@ -15,44 +15,54 @@ defmodule FlagHub.Model do
     %{"pane" => "map", "rev" => rev, "def" => def_, "can" => ["node.move", "select"]}
   end
 
-  @doc """
-  Apply a pane event. Returns `{model, changed?}`; only model-changing events
-  (a node move) set `changed?`, so the hub writes just when it must.
-  """
+  @doc "Apply a pane event; `{model, changed?}` — only a node move changes it."
   def apply(model, %{"on" => "node.move", "id" => id, "at" => at}) when is_binary(id) do
-    {%{model | nodes: put_at(model.nodes, id, at)}, true}
+    nodes = Enum.map(model.nodes, fn n -> if n["id"] == id, do: Map.put(n, "at", at), else: n end)
+    {%{model | nodes: nodes}, true}
   end
 
   def apply(model, _event), do: {model, false}
 
-  defp put_at(nodes, id, at) do
-    Enum.map(nodes, fn n -> if n["id"] == id, do: Map.put(n, "at", at), else: n end)
-  end
+  # --- the node rows as raw text (the shared file) --------------------------
 
-  @doc "Write the node rows back, one JSON object per line (the single writer)."
-  def write_nodes(model) do
-    body = model.nodes |> Enum.map(&JSON.encode!/1) |> Enum.join("\n")
-    File.write!(nodes_path(), body <> "\n")
-  end
-
-  defp read_config do
-    case File.read(map_path()) do
-      {:ok, s} -> JSON.decode!(s)
-      _ -> %{"name" => "map", "lattice" => "grid", "cell" => [64, 64], "arcs" => []}
+  def read_nodes_raw do
+    case File.read(nodes_path()) do
+      {:ok, s} -> s
+      _ -> ""
     end
   end
 
-  defp read_nodes do
-    case File.read(nodes_path()) do
-      {:ok, s} ->
-        s
-        |> String.split("\n", trim: true)
-        |> Enum.map(&String.trim/1)
-        |> Enum.reject(&(&1 == "" or String.starts_with?(&1, "//")))
-        |> Enum.map(&JSON.decode!/1)
+  def parse_nodes(raw) do
+    raw
+    |> String.split("\n", trim: true)
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == "" or String.starts_with?(&1, "//")))
+    |> Enum.map(&JSON.decode!/1)
+  end
 
-      _ ->
-        []
+  @doc "Try to parse; `{:ok, nodes}` or `:error` (e.g. a half-written file)."
+  def safe_parse(raw) do
+    {:ok, parse_nodes(raw)}
+  rescue
+    _ -> :error
+  end
+
+  def nodes_to_raw(nodes) do
+    (nodes |> Enum.map(&JSON.encode!/1) |> Enum.join("\n")) <> "\n"
+  end
+
+  def write_nodes(model) do
+    raw = nodes_to_raw(model.nodes)
+    File.write!(nodes_path(), raw)
+    raw
+  end
+
+  # --- the store ------------------------------------------------------------
+
+  defp map_config do
+    case File.read(map_path()) do
+      {:ok, s} -> JSON.decode!(s)
+      _ -> %{"name" => "map", "lattice" => "grid", "cell" => [64, 64], "arcs" => []}
     end
   end
 
@@ -81,6 +91,7 @@ defmodule FlagHub.Model do
 
     unless File.exists?(store) do
       File.mkdir_p!(Path.dirname(store))
+
       seed =
         case File.read("../window/examples/orders.nodes.jsonl") do
           {:ok, s} -> s

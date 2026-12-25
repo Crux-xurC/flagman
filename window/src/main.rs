@@ -432,8 +432,9 @@ fn spawn_visidata(term: &vte::Terminal, nodes_path: &Path) -> Result<(), String>
 }
 
 /// The map pane: a tag over a cairo DrawingArea that draws the scene and reads
-/// the select-then-verb interaction (docs/ui.md#d-map-interaction).
-fn map_pane(ui: Rc<RefCell<Ui>>) -> GtkBox {
+/// the select-then-verb interaction (docs/ui.md#d-map-interaction). When a hub
+/// reader is given, it also takes the hub's later `def` updates.
+fn map_pane(ui: Rc<RefCell<Ui>>, reader: Option<BufReader<UnixStream>>) -> GtkBox {
     let b = GtkBox::new(Orientation::Vertical, 0);
     b.add_css_class("pane");
     b.set_hexpand(true);
@@ -544,8 +545,56 @@ fn map_pane(ui: Rc<RefCell<Ui>>) -> GtkBox {
     }
     area.add_controller(motion);
 
+    // live updates: apply each later `def` the hub pushes, and redraw
+    if let Some(reader) = reader {
+        listen_hub(&area, ui, reader);
+    }
+
     b.append(&area);
     b
+}
+
+/// Take the hub's `def` updates on a reader thread and apply them on the main
+/// thread (a node file changed — a map move's echo, or a VisiData edit).
+fn listen_hub(area: &DrawingArea, ui: Rc<RefCell<Ui>>, mut reader: BufReader<UnixStream>) {
+    let (tx, rx) = async_channel::unbounded::<String>();
+    std::thread::spawn(move || {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    if tx.send_blocking(std::mem::take(&mut line)).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    let area = area.clone();
+    glib::spawn_future_local(async move {
+        while let Ok(line) = rx.recv().await {
+            let Ok(env) = serde_json::from_str::<HubEnvelope>(line.trim()) else {
+                continue;
+            };
+            {
+                let mut u = ui.borrow_mut();
+                // don't clobber a move the user is in the middle of
+                if u.moving.is_none() {
+                    u.cfg = env.def.cfg;
+                    u.nodes = env.def.nodes;
+                    if let Some(sel) = u.selected.clone() {
+                        if !u.nodes.iter().any(|n| n.id == sel) {
+                            u.selected = None;
+                        }
+                    }
+                }
+            }
+            area.queue_draw();
+        }
+    });
 }
 
 /// Report the selected node's new place to the hub.
@@ -645,18 +694,19 @@ fn resolve_vd_config() -> PathBuf {
     tmp
 }
 
-/// The map `def` from the hub, if `$FLAGMAN_HUB` names a socket we can reach;
-/// the open stream is kept, to report events back. `None` → use the files.
-fn from_hub() -> Option<(MapConfig, Vec<Node>, UnixStream)> {
+/// The map `def` from the hub, if `$FLAGMAN_HUB` names a socket we can reach.
+/// The write stream is kept (to report events back) and the reader is kept (to
+/// take the hub's later `def` updates). `None` → use the files.
+fn from_hub() -> Option<(MapConfig, Vec<Node>, UnixStream, BufReader<UnixStream>)> {
     let path = std::env::var("FLAGMAN_HUB").ok()?;
     let stream = UnixStream::connect(&path).ok()?;
-    let reader = stream.try_clone().ok()?;
+    let mut reader = BufReader::new(stream.try_clone().ok()?);
     let mut line = String::new();
-    BufReader::new(reader).read_line(&mut line).ok()?;
+    reader.read_line(&mut line).ok()?;
     match serde_json::from_str::<HubEnvelope>(line.trim()) {
         Ok(env) => {
             eprintln!("flagman-window: map from the hub at {path}");
-            Some((env.def.cfg, env.def.nodes, stream))
+            Some((env.def.cfg, env.def.nodes, stream, reader))
         }
         Err(e) => {
             eprintln!("flagman-window: hub sent an unreadable def ({e}); using the files");
@@ -665,11 +715,11 @@ fn from_hub() -> Option<(MapConfig, Vec<Node>, UnixStream)> {
     }
 }
 
-fn load_ui(nodes_path: &Path) -> Ui {
+fn load_ui(nodes_path: &Path) -> (Ui, Option<BufReader<UnixStream>>) {
     let font = std::env::var("FLAGMAN_FONT").unwrap_or_else(|_| FONT.to_string());
 
-    if let Some((cfg, nodes, stream)) = from_hub() {
-        return Ui {
+    if let Some((cfg, nodes, stream, reader)) = from_hub() {
+        let ui = Ui {
             cfg,
             nodes,
             font,
@@ -677,6 +727,7 @@ fn load_ui(nodes_path: &Path) -> Ui {
             selected: None,
             moving: None,
         };
+        return (ui, Some(reader));
     }
 
     let cfg: MapConfig = match serde_json::from_str(&source("FLAGMAN_MAP", EMBEDDED_MAP)) {
@@ -704,22 +755,24 @@ fn load_ui(nodes_path: &Path) -> Ui {
         }
     }
 
-    Ui {
+    let ui = Ui {
         cfg,
         nodes,
         font,
         hub: None,
         selected: None,
         moving: None,
-    }
+    };
+    (ui, None)
 }
 
 fn build_ui(app: &Application) {
     let nodes_path = resolve_nodes_path();
-    let ui = Rc::new(RefCell::new(load_ui(&nodes_path)));
+    let (ui_data, reader) = load_ui(&nodes_path);
+    let ui = Rc::new(RefCell::new(ui_data));
     let title = format!("flagman — {}", ui.borrow().cfg.name);
 
-    let map = map_pane(ui.clone());
+    let map = map_pane(ui.clone(), reader);
     let table = table_pane(&nodes_path);
     let dictionary = pane("dictionary", "1.2.2", "declarative");
     let command = pane("command", "2.1.1", "declarative · commandlet");

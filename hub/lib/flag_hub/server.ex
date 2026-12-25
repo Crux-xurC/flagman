@@ -1,14 +1,19 @@
 defmodule FlagHub.Server do
   @moduledoc """
   The hub: a Unix-socket server (newline-delimited JSON, docs/ui.md pane
-  contract) that owns the one map model. On a pane's connect it sends the map
-  `def`; on a `node.move` event it updates the model and writes the node rows
-  back (the single writer), so VisiData, reading the same file, can follow.
-  `select` and other events are logged. The window taking live `def` updates —
-  the other direction — is the next slice.
+  contract) that owns the one map model and keeps the connected panes in step.
+
+  - on a pane's connect it sends the current map `def`;
+  - on a `node.move` it updates the model, writes the rows, and broadcasts a
+    fresh `def` to every pane (the map's own echo is harmless);
+  - it watches the node file; an external change (a VisiData save) is reloaded
+    and broadcast too. The hub tells its own writes from outside ones by the raw
+    text it last knows, so there is no loop.
   """
   use GenServer
   require Logger
+
+  @poll_ms 400
 
   def start_link(_), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
@@ -28,7 +33,10 @@ defmodule FlagHub.Server do
       {:ok, lsock} ->
         Logger.info("flag-hub listening on #{path}")
         spawn_link(fn -> accept_loop(lsock) end)
-        {:ok, %{lsock: lsock, path: path, model: FlagHub.Model.load(), rev: 1}}
+        model = FlagHub.Model.load()
+        raw = FlagHub.Model.read_nodes_raw()
+        :timer.send_interval(@poll_ms, :poll)
+        {:ok, %{lsock: lsock, path: path, model: model, raw: raw, panes: [], rev: 1}}
 
       {:error, reason} ->
         {:stop, {:listen_failed, path, reason}}
@@ -38,21 +46,28 @@ defmodule FlagHub.Server do
   @impl true
   def terminate(_reason, %{path: path}), do: File.rm(path)
 
-  # --- the model, owned here (single writer) --------------------------------
+  # --- panes & the model ----------------------------------------------------
 
   @impl true
-  def handle_call(:map_message, _from, st) do
-    {:reply, FlagHub.Model.map_message(st.model, st.rev), st}
+  def handle_cast({:connect, sock}, st) do
+    :gen_tcp.send(sock, line(st.model, st.rev))
+    {:noreply, %{st | panes: [sock | st.panes]}}
+  end
+
+  @impl true
+  def handle_cast({:disconnect, sock}, st) do
+    {:noreply, %{st | panes: List.delete(st.panes, sock)}}
   end
 
   @impl true
   def handle_cast({:event, event}, st) do
     case FlagHub.Model.apply(st.model, event) do
       {model, true} ->
-        FlagHub.Model.write_nodes(model)
+        raw = FlagHub.Model.write_nodes(model)
         rev = st.rev + 1
-        Logger.info("flag-hub: #{event["on"]} #{event["id"]} -> wrote rows (rev #{rev})")
-        {:noreply, %{st | model: model, rev: rev}}
+        broadcast(st.panes, model, rev)
+        Logger.info("flag-hub: #{event["on"]} #{event["id"]} -> wrote rows, broadcast (rev #{rev})")
+        {:noreply, %{st | model: model, raw: raw, rev: rev}}
 
       {_model, false} ->
         Logger.info("flag-hub: event #{inspect(event)}")
@@ -60,14 +75,37 @@ defmodule FlagHub.Server do
     end
   end
 
+  # watch the node file: react to outside writes (a VisiData save), not our own
+  @impl true
+  def handle_info(:poll, st) do
+    current = FlagHub.Model.read_nodes_raw()
+
+    with true <- current != "" and current != st.raw,
+         {:ok, nodes} <- FlagHub.Model.safe_parse(current) do
+      model = %{st.model | nodes: nodes}
+      rev = st.rev + 1
+      broadcast(st.panes, model, rev)
+      Logger.info("flag-hub: node file changed outside -> broadcast (rev #{rev})")
+      {:noreply, %{st | model: model, raw: current, rev: rev}}
+    else
+      _ -> {:noreply, st}
+    end
+  end
+
+  defp broadcast(panes, model, rev) do
+    msg = line(model, rev)
+    Enum.each(panes, fn sock -> :gen_tcp.send(sock, msg) end)
+  end
+
+  defp line(model, rev), do: JSON.encode!(FlagHub.Model.map_message(model, rev)) <> "\n"
+
   # --- the socket -----------------------------------------------------------
 
   defp accept_loop(lsock) do
     case :gen_tcp.accept(lsock) do
       {:ok, sock} ->
         Logger.info("flag-hub: a pane connected")
-        msg = GenServer.call(__MODULE__, :map_message)
-        :gen_tcp.send(sock, JSON.encode!(msg) <> "\n")
+        GenServer.cast(__MODULE__, {:connect, sock})
         spawn(fn -> serve(sock) end)
         accept_loop(lsock)
 
@@ -84,9 +122,11 @@ defmodule FlagHub.Server do
 
       {:error, :closed} ->
         Logger.info("flag-hub: a pane disconnected")
+        GenServer.cast(__MODULE__, {:disconnect, sock})
 
       {:error, reason} ->
         Logger.warning("flag-hub: recv error #{inspect(reason)}")
+        GenServer.cast(__MODULE__, {:disconnect, sock})
     end
   end
 
