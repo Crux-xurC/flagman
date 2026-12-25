@@ -17,7 +17,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::f64::consts::PI;
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -169,6 +169,19 @@ impl Ui {
     /// Fill in a position for every node without an `at` (docs: computed, not
     /// stored). Called after the model changes.
     fn recompute_layout(&mut self) {
+        // The concentric guide seats every node on the rings (its grid `at` is
+        // not a concentric coordinate), filling `short` dots per ring outward.
+        if self.is_concentric() {
+            let short = self.short();
+            self.placed = self
+                .nodes
+                .iter()
+                .enumerate()
+                .map(|(i, n)| (n.id.clone(), [(1 + i / short) as f64, (i % short) as f64]))
+                .collect();
+            return;
+        }
+
         let ids: Vec<String> = self.nodes.iter().map(|n| n.id.clone()).collect();
         let within: HashMap<String, String> = self
             .nodes
@@ -188,11 +201,38 @@ impl Ui {
             .collect();
     }
 
-    /// A node's effective lattice coordinate: its own `at`, else what `place`
-    /// gave it.
+    fn is_concentric(&self) -> bool {
+        self.cfg.lattice == "concentric"
+    }
+
+    /// The short-side count: the objects could line up straight, plus a cell of
+    /// margin each end. The concentric guide is this many rings, with this many
+    /// dots on each (decided with taro).
+    fn short(&self) -> usize {
+        self.nodes.len() + 2
+    }
+
+    fn ring_spacing(&self) -> f64 {
+        self.cfg.cell[1].max(8.0)
+    }
+
+    /// The concentric guide's centre, placed so its outermost ring clears the
+    /// top-left margin.
+    fn concentric_center(&self) -> (f64, f64) {
+        let r = self.short() as f64 * self.ring_spacing();
+        (MARGIN + r, MARGIN + r)
+    }
+
+    /// A node's effective lattice coordinate. On the concentric guide the
+    /// coordinate is `[ring, angle-index]` and always computed; on the grid it
+    /// is `[col, row]`, the node's own `at` or what `place` gave it.
     fn eff_at(&self, id: &str) -> Option<[f64; 2]> {
         let n = self.nodes.iter().find(|n| n.id == id)?;
-        n.at.or_else(|| self.placed.get(id).copied())
+        if self.is_concentric() {
+            self.placed.get(id).copied()
+        } else {
+            n.at.or_else(|| self.placed.get(id).copied())
+        }
     }
 
     fn center(&self, id: &str) -> Option<(f64, f64)> {
@@ -200,7 +240,14 @@ impl Ui {
     }
 
     fn at_px(&self, at: [f64; 2]) -> (f64, f64) {
-        (MARGIN + at[0] * self.cfg.cell[0], MARGIN + at[1] * self.cfg.cell[1])
+        if self.is_concentric() {
+            let (cx, cy) = self.concentric_center();
+            let s = self.ring_spacing();
+            let a = TAU * at[1] / self.short() as f64 - FRAC_PI_2;
+            (cx + at[0] * s * a.cos(), cy + at[0] * s * a.sin())
+        } else {
+            (MARGIN + at[0] * self.cfg.cell[0], MARGIN + at[1] * self.cfg.cell[1])
+        }
     }
 
     /// The lattice coordinate a pixel point falls on (the inverse of `at_px`).
@@ -295,25 +342,42 @@ fn draw(ui: &Ui, cr: &Context, w: i32, h: i32) {
     cr.translate(ui.pan.0, ui.pan.1);
     cr.scale(ui.zoom, ui.zoom);
 
-    // grid: lines on the lattice, across the visible world rectangle
-    let (cw, ch) = (ui.cfg.cell[0].max(8.0), ui.cfg.cell[1].max(8.0));
-    let (wx0, wy0) = ui.to_world(0.0, 0.0);
-    let (wx1, wy1) = ui.to_world(w, h);
+    // the guide: the concentric rings + dots, or the grid lines
     cr.set_source_rgb(0.078, 0.125, 0.106);
     cr.set_line_width(1.0 / ui.zoom);
-    let mut x = MARGIN + ((wx0 - MARGIN) / cw).floor() * cw;
-    while x < wx1 {
-        cr.move_to(x, wy0);
-        cr.line_to(x, wy1);
-        x += cw;
+    if ui.is_concentric() {
+        let (cx, cy) = ui.concentric_center();
+        let s = ui.ring_spacing();
+        let short = ui.short();
+        for ring in 1..=short {
+            cr.arc(cx, cy, ring as f64 * s, 0.0, TAU);
+            let _ = cr.stroke();
+        }
+        for ring in 1..=short {
+            for k in 0..short {
+                let (dx, dy) = ui.at_px([ring as f64, k as f64]);
+                cr.arc(dx, dy, 2.0 / ui.zoom, 0.0, TAU);
+                let _ = cr.fill();
+            }
+        }
+    } else {
+        let (cw, ch) = (ui.cfg.cell[0].max(8.0), ui.cfg.cell[1].max(8.0));
+        let (wx0, wy0) = ui.to_world(0.0, 0.0);
+        let (wx1, wy1) = ui.to_world(w, h);
+        let mut x = MARGIN + ((wx0 - MARGIN) / cw).floor() * cw;
+        while x < wx1 {
+            cr.move_to(x, wy0);
+            cr.line_to(x, wy1);
+            x += cw;
+        }
+        let mut y = MARGIN + ((wy0 - MARGIN) / ch).floor() * ch;
+        while y < wy1 {
+            cr.move_to(wx0, y);
+            cr.line_to(wx1, y);
+            y += ch;
+        }
+        let _ = cr.stroke();
     }
-    let mut y = MARGIN + ((wy0 - MARGIN) / ch).floor() * ch;
-    while y < wy1 {
-        cr.move_to(wx0, y);
-        cr.line_to(wx1, y);
-        y += ch;
-    }
-    let _ = cr.stroke();
 
     // containment regions (a parent shown as a shaded box around its children)
     let parents = ui.parents();
@@ -546,6 +610,19 @@ fn button_pane(ui: Rc<RefCell<Ui>>) -> GtkBox {
     }
     body.append(&direct);
 
+    // guide (lattice) buttons
+    for lattice in ["grid", "concentric"] {
+        let gbtn = gtk::Button::with_label(lattice);
+        gbtn.set_valign(gtk::Align::Start);
+        let ui = ui.clone();
+        gbtn.connect_clicked(move |_| {
+            ui.borrow().emit(
+                json!({"pane": "button", "on": "run", "verb": "guide", "args": {"lattice": lattice}}),
+            );
+        });
+        body.append(&gbtn);
+    }
+
     b.append(&body);
     b
 }
@@ -606,19 +683,24 @@ fn map_pane(ui: Rc<RefCell<Ui>>, reader: Option<BufReader<UnixStream>>) -> GtkBo
             let mut u = ui.borrow_mut();
             let uni = keyval.to_unicode();
             let handled = if uni == Some('m') || uni == Some('M') {
-                if let Some(id) = u.selected.clone() {
-                    if u.moving.is_none() {
-                        u.moving = Some(u.at_field(&id)); // remember the original at
+                // moving is a grid gesture; the concentric guide seats nodes itself
+                if !u.is_concentric() {
+                    if let Some(id) = u.selected.clone() {
+                        if u.moving.is_none() {
+                            u.moving = Some(u.at_field(&id)); // remember the original at
+                        }
                     }
                 }
                 true
             } else if uni == Some('c') || uni == Some('C') {
-                if let Some(id) = u.selected.clone() {
-                    if let Some([ax, ay]) = u.at_of(&id) {
-                        u.set_at(&id, [ax.round(), ay.round()]);
-                        u.moving = None;
-                        u.recompute_layout();
-                        commit_move(&u);
+                if !u.is_concentric() {
+                    if let Some(id) = u.selected.clone() {
+                        if let Some([ax, ay]) = u.at_of(&id) {
+                            u.set_at(&id, [ax.round(), ay.round()]);
+                            u.moving = None;
+                            u.recompute_layout();
+                            commit_move(&u);
+                        }
                     }
                 }
                 true

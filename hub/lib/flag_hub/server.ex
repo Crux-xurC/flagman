@@ -76,6 +76,16 @@ defmodule FlagHub.Server do
   end
 
   @impl true
+  def handle_cast({:event, %{"on" => "run", "verb" => "guide", "args" => %{"lattice" => l}}}, st)
+      when is_binary(l) do
+    model = %{st.model | cfg: Map.put(st.model.cfg, "lattice", l)}
+    rev = st.rev + 1
+    broadcast(st.panes, model, rev)
+    Logger.info("flag-hub: guide -> #{l} (rev #{rev})")
+    {:noreply, %{st | model: model, rev: rev}}
+  end
+
+  @impl true
   def handle_cast({:event, event}, st) do
     case FlagHub.Model.apply(st.model, event) do
       {model, true} ->

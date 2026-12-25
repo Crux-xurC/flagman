@@ -114,7 +114,9 @@ command** (the bus's tool protocol), not by flagman writing tezcatlipoca's files
 - **honeycomb** (hex) — up to six neighbours a node; denser, arcs at 60°, a ring split into six
   falls out. Needs hex-cell maths (a new tool beside `cell`).
 - **concentric** (radial) — a centre and rings; suits a hub and its spokes (point to point) and
-  depth: `within` can read as an inner ring. Needs polar maths.
+  depth: `within` can read as an inner ring. Sized from the object count: `short = N + 2` (the
+  objects could line up straight, with a cell of margin each end), so the guide is `short` rings
+  with `short` dots on each (`at` is `[ring, angle]`). Built in the window (`place`).
 
 The background is laid the tezcatlipoca way — a one-cell SVG tiled and overlaid
 (`tezcatlipoca …#d-grid-cell`) — square reusing it directly, honeycomb and concentric each
