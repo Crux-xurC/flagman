@@ -133,6 +133,13 @@ struct Ui {
     selected: Option<String>,
     /// while moving the selected node: its original `at`, to restore on Esc.
     moving: Option<Option<[f64; 2]>>,
+    /// view transform: a pixel pan and a zoom (screen = world * zoom + pan).
+    pan: (f64, f64),
+    zoom: f64,
+    /// the last pointer position, in screen pixels (zoom centres on it).
+    pointer: (f64, f64),
+    /// the pan at the start of a middle-button drag.
+    drag_pan: Option<(f64, f64)>,
 }
 
 impl Ui {
@@ -145,9 +152,18 @@ impl Ui {
             hub,
             selected: None,
             moving: None,
+            pan: (0.0, 0.0),
+            zoom: 1.0,
+            pointer: (0.0, 0.0),
+            drag_pan: None,
         };
         ui.recompute_layout();
         ui
+    }
+
+    /// Screen pixel → world pixel (undo the view transform).
+    fn to_world(&self, x: f64, y: f64) -> (f64, f64) {
+        ((x - self.pan.0) / self.zoom, (y - self.pan.1) / self.zoom)
     }
 
     /// Fill in a position for every node without an `at` (docs: computed, not
@@ -270,22 +286,31 @@ impl Between {
 fn draw(ui: &Ui, cr: &Context, w: i32, h: i32) {
     let (w, h) = (w as f64, h as f64);
 
-    // background + grid
+    // background fills the whole widget (screen space)
     cr.set_source_rgb(0.039, 0.059, 0.051);
     let _ = cr.paint();
-    cr.set_source_rgb(0.078, 0.125, 0.106);
-    cr.set_line_width(1.0);
+
+    // everything else is drawn in world coordinates, under the view transform
+    let _ = cr.save();
+    cr.translate(ui.pan.0, ui.pan.1);
+    cr.scale(ui.zoom, ui.zoom);
+
+    // grid: lines on the lattice, across the visible world rectangle
     let (cw, ch) = (ui.cfg.cell[0].max(8.0), ui.cfg.cell[1].max(8.0));
-    let mut x = MARGIN % cw;
-    while x < w {
-        cr.move_to(x + 0.5, 0.0);
-        cr.line_to(x + 0.5, h);
+    let (wx0, wy0) = ui.to_world(0.0, 0.0);
+    let (wx1, wy1) = ui.to_world(w, h);
+    cr.set_source_rgb(0.078, 0.125, 0.106);
+    cr.set_line_width(1.0 / ui.zoom);
+    let mut x = MARGIN + ((wx0 - MARGIN) / cw).floor() * cw;
+    while x < wx1 {
+        cr.move_to(x, wy0);
+        cr.line_to(x, wy1);
         x += cw;
     }
-    let mut y = MARGIN % ch;
-    while y < h {
-        cr.move_to(0.0, y + 0.5);
-        cr.line_to(w, y + 0.5);
+    let mut y = MARGIN + ((wy0 - MARGIN) / ch).floor() * ch;
+    while y < wy1 {
+        cr.move_to(wx0, y);
+        cr.line_to(wx1, y);
         y += ch;
     }
     let _ = cr.stroke();
@@ -334,6 +359,8 @@ fn draw(ui: &Ui, cr: &Context, w: i32, h: i32) {
         let sel = ui.selected.as_deref() == Some(n.id.as_str());
         draw_node(cr, c, &n.color, &n.id, n.label.as_deref(), &ui.font, sel);
     }
+
+    let _ = cr.restore();
 }
 
 fn draw_arc(cr: &Context, (x1, y1): (f64, f64), (x2, y2): (f64, f64), head: bool, dash: bool, cell: f64) {
@@ -524,7 +551,8 @@ fn map_pane(ui: Rc<RefCell<Ui>>, reader: Option<BufReader<UnixStream>>) -> GtkBo
                 u.recompute_layout();
                 commit_move(&u);
             } else {
-                let hit = u.hit(x, y);
+                let (wx, wy) = u.to_world(x, y);
+                let hit = u.hit(wx, wy);
                 u.selected = hit.clone();
                 if let Some(id) = hit {
                     u.emit(json!({"pane": "map", "on": "select", "id": id}));
@@ -596,9 +624,11 @@ fn map_pane(ui: Rc<RefCell<Ui>>, reader: Option<BufReader<UnixStream>>) -> GtkBo
         let area = area.clone();
         motion.connect_motion(move |_, x, y| {
             let mut u = ui.borrow_mut();
+            u.pointer = (x, y);
             if u.moving.is_some() {
                 if let Some(id) = u.selected.clone() {
-                    let at = u.px_at(x, y);
+                    let (wx, wy) = u.to_world(x, y);
+                    let at = u.px_at(wx, wy);
                     u.set_at(&id, at);
                     drop(u);
                     area.queue_draw();
@@ -607,6 +637,55 @@ fn map_pane(ui: Rc<RefCell<Ui>>, reader: Option<BufReader<UnixStream>>) -> GtkBo
         });
     }
     area.add_controller(motion);
+
+    // scroll: zoom, keeping the point under the pointer fixed
+    let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    {
+        let ui = ui.clone();
+        let area = area.clone();
+        scroll.connect_scroll(move |_, _dx, dy| {
+            let mut u = ui.borrow_mut();
+            let (px, py) = u.pointer;
+            let before = u.to_world(px, py);
+            let factor = if dy < 0.0 { 1.1 } else { 1.0 / 1.1 };
+            u.zoom = (u.zoom * factor).clamp(0.2, 5.0);
+            u.pan = (px - before.0 * u.zoom, py - before.1 * u.zoom);
+            drop(u);
+            area.queue_draw();
+            glib::Propagation::Stop
+        });
+    }
+    area.add_controller(scroll);
+
+    // middle-button drag: pan the view
+    let drag = gtk::GestureDrag::new();
+    drag.set_button(gtk::gdk::BUTTON_MIDDLE);
+    {
+        let ui = ui.clone();
+        drag.connect_drag_begin(move |_, _, _| {
+            let mut u = ui.borrow_mut();
+            u.drag_pan = Some(u.pan);
+        });
+    }
+    {
+        let ui = ui.clone();
+        let area = area.clone();
+        drag.connect_drag_update(move |_, ox, oy| {
+            let mut u = ui.borrow_mut();
+            if let Some((sx, sy)) = u.drag_pan {
+                u.pan = (sx + ox, sy + oy);
+                drop(u);
+                area.queue_draw();
+            }
+        });
+    }
+    {
+        let ui = ui.clone();
+        drag.connect_drag_end(move |_, _, _| {
+            ui.borrow_mut().drag_pan = None;
+        });
+    }
+    area.add_controller(drag);
 
     // live updates: apply each later `def` the hub pushes, and redraw
     if let Some(reader) = reader {
