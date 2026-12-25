@@ -114,8 +114,9 @@ State: flagman is its own git repo with
   nearest lattice point; `select` and `node.move` go to the hub (else the log). In hub mode it also
   **takes the hub's later `def` updates** on a reader thread (an `async-channel` to the main loop)
   and redraws, so a table edit reaches the map. The table's VisiData is loaded with
-  `window/visidata/flagman_vd.py`, which reloads the sheet when the node file changes, so a map
-  move shows up in the `at` column. **Placement** (`window/src/place.rs`, `#d-circle-primitive`):
+  `window/visidata/flagman_vd.py`, which reloads the sheet when the node file changes (a map move
+  shows in the `at` column) and saves to the file on each cell edit (a table edit reaches the map
+  with no `Ctrl+S`). **Placement** (`window/src/place.rs`, `#d-circle-primitive`):
   a node without an `at` is positioned — children on a ring around their parent, others at the
   average of their placed neighbours, isolated ones on a grid — computed when the model changes,
   not stored; `window/examples/orders-direct.*` shows it (the reified nodes carry no `at`). The
@@ -142,8 +143,7 @@ State: flagman is its own git repo with
   of the window or hub yet (packaging comes later); the dev shells' `cargo` / `mix` build them.
 
 Both directions are live now (through the hub, in hub mode): a map move writes the rows and the
-table's `at` follows; a table cell edit **saved** in VisiData (`Ctrl+S`) is picked up by the hub
-and the map redraws. (Pushing each VisiData edit without a save — the `Said` pattern — is a later
-refinement.) `place` positions nodes without an `at`, and the map pans / zooms (above). Still to
-come: `fit` proper (cell size from the labels); the `Said` pattern (push each edit, no save); and
-the dictionary, the commandlet and the palette.
+table's `at` follows; a table cell edit shows on the map at once (VisiData auto-saves each edit,
+the hub broadcasts, the window redraws). `place` positions nodes without an `at`, and the map
+pans / zooms (above). Still to come: `fit` proper (cell size from the labels); and the dictionary,
+the commandlet and the palette (pane 4 — the next checkpoint with taro).

@@ -1,11 +1,17 @@
 """flagman: the table pane's VisiData config (vd --config this FILE nodes.jsonl).
 
-It reloads a sheet when its source file changes on disk, so a map edit — the
-hub rewriting the node rows after a `node.move` — shows up here without a key.
-Decoupled on purpose: the file is the shared state, the hub is its one writer
-(docs/structure.md D-pane-view, docs/ui.md D-table-visidata).
+Two things, so the table and the map stay in step through the shared file (the
+hub is its one map-writer; docs/structure.md D-pane-view, docs/ui.md
+D-table-visidata):
 
-Imports live inside the function: @VisiData.api rebinds its globals to
+  * flagman_watch   — reload a sheet when its source file changes on disk, so a
+                      map edit (the hub rewriting the rows) shows up here;
+  * flagman_autosave — save the sheet to its source on every cell edit, so a
+                      table edit reaches the map at once (no Ctrl+S) — the hub
+                      watches the file and broadcasts. This keeps it within the
+                      table pane: no new event, no hub change.
+
+Imports live inside the functions: @VisiData.api rebinds their globals to
 VisiData's module, so module-level imports here would not be in scope."""
 
 from visidata import vd, VisiData
@@ -44,4 +50,26 @@ def flagman_watch(vd):
     threading.Thread(target=loop, daemon=True).start()
 
 
+@VisiData.api
+def flagman_autosave(vd):
+    """Save a .jsonl sheet to its source whenever a cell is set (edit, paste).
+    Uses the jsonl saver directly, so there is no overwrite prompt."""
+    from visidata import Column
+
+    original = Column.setValue
+
+    def setValue(self, row, value):
+        original(self, row, value)
+        sheet = getattr(self, "sheet", None)
+        source = getattr(sheet, "source", None)
+        if sheet is not None and source is not None and str(source).endswith(".jsonl"):
+            try:
+                vd.save_jsonl(source, sheet)
+            except Exception:
+                pass
+
+    Column.setValue = setValue
+
+
 vd.flagman_watch()
+vd.flagman_autosave()
