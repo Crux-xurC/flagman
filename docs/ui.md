@@ -160,7 +160,24 @@ cell) and in the **map** (select → verb). So the button and palette carry only
 - run the **pipeline** — `direct` (reify / merge), `place` (lay out on the guide), `fit` — one
   step, or a sequence;
 - change the **guide** — the lattice (grid / honeycomb / concentric), a guide part
-  (`ptopmap.md#d-lattices`).
+  (`ptopmap.md#d-lattices`);
+- **reflect** — snapshot the current realization as a version.
+
+**Reflect and versions.** `reflect` writes a `<project>+<name>.<seq>.{json,svg}` pair to
+`$XDG_DATA_HOME/flagman/versions/` and pushes out the oldest beyond a fixed count (FIFO, as in
+tezcatl). The JSON is the diagram with its current geometry; the SVG is cairo's render. The
+**invariant a reflection keeps is the diagram — the node ids and the arcs (the connectivity)**;
+the geometry (coordinates, arc routes, a frame) is one *realization* and may differ between
+versions. So the check is topological (same ids + arcs), not pixel-identical; adding a column with
+no visual binding is the special case that also leaves the picture unchanged. Versions are
+compared by overlay — and, later, by an `activity.json` that records what moved, drawn as arrows
+over the base (a `<g>` layer: SVG is append-safe at the end, so a layer never disturbs the one
+below). Reflect is done in the window (the SVG is cairo's, as with `place` / `fit`); the data
+pipeline stays in the hub.
+
+> Tip (for the mathematically inclined): the diagram is the invariant and each reflected SVG is a
+> non-canonical realization of it — many realizations over one diagram, identified by the shared
+> node ids.
 
 A **button** is a composed, pinned command (its verb and args fixed); pressing it resolves the
 target and sends `run {verb, args}` over the bus. The **palette** is the full list; a button is a

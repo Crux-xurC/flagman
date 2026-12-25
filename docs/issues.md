@@ -157,10 +157,18 @@ The **button** pane (`2.1.1`, was `command`) carries map-level commands (`D-butt
   broadcasts. On **concentric** the window sizes the guide from the object count — `short = N + 2`
   rings, `short` dots each (decided with taro) — draws the rings and dots, and seats the nodes on
   them (`at` becomes `[ring, angle]`; `at_px` branches on the lattice). Dragging (`m` / `c`) is a
-  grid gesture, off on the concentric guide for now.
+  grid gesture, off on the concentric guide for now;
+- `reflect` — snapshot the current realization as a version (`ui.md#commands`): a
+  `flagman+<name>.<seq>.{json,svg}` pair under `$XDG_DATA_HOME/flagman/versions/`, FIFO
+  (`KEEP_VERSIONS = 8`). The SVG is cairo's render of the map; the JSON is the diagram with its
+  geometry. Window-local (the SVG is cairo's, as with `place` / `fit`). The reflection keeps the
+  **diagram (ids + arcs) invariant**; the geometry is one realization. Unit-tested: render writes
+  an SVG, the snapshot keeps ids + arcs.
 
-Still to come: more buttons (`place`, `fit`, a sequence); concentric placement by structure (depth
-→ ring) rather than node order; honeycomb; the full **palette**; the **dictionary** (the most
-coupled — VisiData cell ↔ hub ↔ pane); and `fit` proper (cell size from the labels). `direct` is
-not yet idempotent (pressing it twice reifies again); directed arcs and the lattice live in the
-hub's memory, not persisted to `map.json` yet.
+Still to come: **overlay / compare versions**, then an `activity.json` driving movement arrows (a
+`<g>` layer over the base); the button pane as a **dropdown** (a compact palette); more buttons
+(`place`, `fit`, a sequence); concentric placement by structure (depth → ring) rather than node
+order; honeycomb; the full **palette**; the **dictionary** (the most coupled — VisiData cell ↔ hub
+↔ pane); and `fit` proper (cell size from the labels). `direct` is not yet idempotent (pressing it
+twice reifies again); directed arcs and the lattice live in the hub's memory, not persisted to
+`map.json` yet; `reflect` is window-local (the hub does not own the versions store yet).

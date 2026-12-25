@@ -86,7 +86,7 @@ struct Node {
     within: Option<String>,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
 struct ArcDef {
     from: String,
     to: String,
@@ -600,6 +600,18 @@ fn button_pane(ui: Rc<RefCell<Ui>>) -> GtkBox {
     body.set_margin_start(8);
     body.set_margin_end(8);
 
+    // reflect: snapshot the current realization as a JSON + SVG version (local)
+    let reflect_btn = gtk::Button::with_label("reflect");
+    reflect_btn.set_valign(gtk::Align::Start);
+    {
+        let ui = ui.clone();
+        reflect_btn.connect_clicked(move |_| match reflect(&mut ui.borrow_mut()) {
+            Ok(p) => eprintln!("flagman-window: reflected -> {}", p.display()),
+            Err(e) => eprintln!("flagman-window: reflect failed: {e}"),
+        });
+    }
+    body.append(&reflect_btn);
+
     let direct = gtk::Button::with_label("direct");
     direct.set_valign(gtk::Align::Start);
     {
@@ -855,6 +867,122 @@ fn listen_hub(area: &DrawingArea, ui: Rc<RefCell<Ui>>, mut reader: BufReader<Uni
     });
 }
 
+// --- reflect: snapshot the current realization as a JSON + SVG version ------
+
+/// How many version pairs to keep (FIFO, oldest pushed out), as in tezcatl.
+const KEEP_VERSIONS: usize = 8;
+
+/// Render the current map to an SVG file (cairo's SVG surface), from the
+/// identity view (not the current pan / zoom).
+fn render_svg(ui: &mut Ui, path: &Path) -> Result<(), String> {
+    let (w, h) = (1200.0, 900.0);
+    let surface =
+        gtk::cairo::SvgSurface::new(w, h, Some(path)).map_err(|e| e.to_string())?;
+    let cr = Context::new(&surface).map_err(|e| e.to_string())?;
+    let (pan, zoom) = (ui.pan, ui.zoom);
+    ui.pan = (0.0, 0.0);
+    ui.zoom = 1.0;
+    draw(ui, &cr, w as i32, h as i32);
+    ui.pan = pan;
+    ui.zoom = zoom;
+    surface.finish();
+    Ok(())
+}
+
+fn versions_dir() -> PathBuf {
+    let base = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| ".".into()))
+                .join(".local/share")
+        });
+    base.join("flagman").join("versions")
+}
+
+/// The reflected JSON: the current realization — the diagram (ids + arcs, the
+/// invariant) with its geometry (each node's effective `at`).
+fn snapshot_json(ui: &Ui) -> String {
+    let nodes: Vec<serde_json::Value> = ui
+        .nodes
+        .iter()
+        .map(|n| {
+            let mut o = serde_json::Map::new();
+            o.insert("id".into(), json!(n.id));
+            if let Some(at) = ui.eff_at(&n.id) {
+                o.insert("at".into(), json!(at));
+            }
+            o.insert("color".into(), json!(n.color));
+            if let Some(l) = &n.label {
+                o.insert("label".into(), json!(l));
+            }
+            if let Some(w) = &n.within {
+                o.insert("within".into(), json!(w));
+            }
+            serde_json::Value::Object(o)
+        })
+        .collect();
+    let doc = json!({
+        "name": ui.cfg.name,
+        "lattice": ui.cfg.lattice,
+        "cell": ui.cfg.cell,
+        "arcs": ui.cfg.arcs,
+        "nodes": nodes,
+    });
+    serde_json::to_string_pretty(&doc).unwrap_or_default()
+}
+
+/// Reflect: write a new `<project>+<name>.<seq>.{json,svg}` version pair, then
+/// push out the oldest beyond KEEP_VERSIONS. The reflection is the identity on
+/// the diagram (ids + arcs); the geometry is the current realization.
+fn reflect(ui: &mut Ui) -> Result<PathBuf, String> {
+    let dir = versions_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let safe: String = ui
+        .cfg
+        .name
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '_' })
+        .collect();
+    let base = format!("flagman+{safe}");
+
+    let seqs = version_seqs(&dir, &base);
+    let seq = seqs.last().copied().unwrap_or(0) + 1;
+    let svg = dir.join(format!("{base}.{seq}.svg"));
+    let jsonp = dir.join(format!("{base}.{seq}.json"));
+
+    render_svg(ui, &svg)?;
+    std::fs::write(&jsonp, snapshot_json(ui)).map_err(|e| e.to_string())?;
+
+    // FIFO: drop the oldest pairs beyond KEEP_VERSIONS
+    let mut seqs = version_seqs(&dir, &base);
+    seqs.push(seq);
+    seqs.sort_unstable();
+    if seqs.len() > KEEP_VERSIONS {
+        for old in &seqs[..seqs.len() - KEEP_VERSIONS] {
+            let _ = std::fs::remove_file(dir.join(format!("{base}.{old}.svg")));
+            let _ = std::fs::remove_file(dir.join(format!("{base}.{old}.json")));
+        }
+    }
+    Ok(svg)
+}
+
+/// The existing version sequence numbers for `base`, ascending.
+fn version_seqs(dir: &Path, base: &str) -> Vec<u64> {
+    let mut seqs: Vec<u64> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            let rest = name.strip_prefix(base)?.strip_prefix('.')?;
+            let num = rest.strip_suffix(".svg")?;
+            num.parse::<u64>().ok()
+        })
+        .collect();
+    seqs.sort_unstable();
+    seqs
+}
+
 /// Report the selected node's new place to the hub.
 fn commit_move(u: &Ui) {
     if let Some(id) = u.selected.clone() {
@@ -1042,4 +1170,47 @@ fn main() -> glib::ExitCode {
     app.connect_startup(|_| load_css());
     app.connect_activate(build_ui);
     app.run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reflect_writes_an_svg() {
+        let cfg: MapConfig = serde_json::from_str(
+            r#"{"name":"t","lattice":"grid","cell":[64,64],"arcs":[{"from":"a","to":"b"}]}"#,
+        )
+        .unwrap();
+        let a: Node = serde_json::from_str(r#"{"id":"a","at":[1,1],"color":"blue"}"#).unwrap();
+        let b: Node = serde_json::from_str(r#"{"id":"b","at":[3,1],"color":"green"}"#).unwrap();
+        let mut ui = Ui::new(cfg, vec![a, b], "monospace".into(), None);
+
+        let path = std::env::temp_dir().join("flagman-test-render.svg");
+        let _ = std::fs::remove_file(&path);
+        render_svg(&mut ui, &path).unwrap();
+
+        let svg = std::fs::read_to_string(&path).unwrap();
+        assert!(svg.contains("<svg"), "an svg element is written");
+        assert!(svg.len() > 200, "the svg has content");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn snapshot_keeps_ids_and_arcs() {
+        // the invariant: reflect preserves the diagram (ids + arcs)
+        let cfg: MapConfig = serde_json::from_str(
+            r#"{"name":"t","lattice":"grid","cell":[64,64],"arcs":[{"from":"a","to":"b"}]}"#,
+        )
+        .unwrap();
+        let a: Node = serde_json::from_str(r#"{"id":"a","at":[1,1],"color":"blue"}"#).unwrap();
+        let b: Node = serde_json::from_str(r#"{"id":"b","at":[3,1],"color":"green"}"#).unwrap();
+        let ui = Ui::new(cfg, vec![a, b], "monospace".into(), None);
+
+        let doc: serde_json::Value = serde_json::from_str(&snapshot_json(&ui)).unwrap();
+        let ids: Vec<&str> = doc["nodes"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["a", "b"]);
+        assert_eq!(doc["arcs"][0]["from"], "a");
+        assert_eq!(doc["arcs"][0]["to"], "b");
+    }
 }

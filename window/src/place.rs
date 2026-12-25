@@ -126,6 +126,16 @@ mod tests {
     }
 
     #[test]
+    fn a_ring_point_is_on_the_circle() {
+        let (cx, cy, r) = (10.0, 10.0, 2.0);
+        for (k, n) in [(0, 4), (1, 4), (2, 4), (3, 4)] {
+            let (x, y) = ring_point((cx, cy), r, k, n);
+            let d = ((x - cx).powi(2) + (y - cy).powi(2)).sqrt();
+            assert!((d - r).abs() < 1e-9, "point {k}/{n} is radius r from centre");
+        }
+    }
+
+    #[test]
     fn keeps_fixed_and_places_the_rest() {
         let ids = ids(&["a", "b", "svc", "ord"]);
         let within: HashMap<String, String> = [("ord".to_string(), "svc".to_string())].into();
