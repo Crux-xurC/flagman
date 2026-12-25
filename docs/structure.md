@@ -17,9 +17,9 @@
 
 | Language | Job | What already exists |
 |---|---|---|
-| **Haskell** | the drawing/transform engine: import, `direct`, `place`, `fit`, emit SVG; exposed as the interactive execution screen. The circle/ring geometry it calls out to Rust (`#d-circle-primitive`) | `self_tools`' `Tzp.Tool` (a resident line protocol). `cell` (grid maths) and `fire` (staged drawing; arcs keep their *answers*, not coordinates). |
+| **Haskell** | the transform engine up to the graph: import (mermaid/JSON → L0), `direct` (reify / merge / containment). `place` and `fit` moved to the window, where the geometry meets the drawing (`#d-circle-primitive`) | `self_tools`' `Tzp.Tool` (a resident line protocol). `cell` (grid maths) and `fire` (staged drawing; arcs keep their *answers*, not coordinates). |
 | **Elixir** | the routing/comms hub: carry changes between the SVG, the table and the dictionary; be the seam to tezcatlipoca | tezcatlipoca's bus. `tools.ex` calls tools by `resident`/`oneshot`/`server`, expanding a `path` parameter whole. |
-| **Rust** | the window (option A: one window, panes as widgets): `map` is flagman's own interactive drawing, `table`/`dictionary`/`command` are widgets, `dialogue` is a VTE on the engine; live reflection. Also the **circle/ring geometry primitive** (`#d-circle-primitive`), a foundational SVG-facing calculation | GTK4 + librsvg + VTE; the split layout is borrowed from tezcatlipoca, the rendering is new (`ui.md`). **The genuinely new part.** |
+| **Rust** | the window (option A: one window, panes as widgets): `map` is flagman's own interactive drawing, `table`/`dictionary`/`command` are widgets, `dialogue` is a VTE on the engine; live reflection. It also does **`place` / `fit`** — the circle/ring geometry primitive (`#d-circle-primitive`) and the lattice — since placement is interactive and SVG-facing, done where it is drawn | GTK4 + librsvg + VTE; the split layout is borrowed from tezcatlipoca, the rendering is new (`ui.md`). **The genuinely new part.** |
 
 The map has a single writer — the hub; views follow it, as `grid.ex` is the one writer of a
 canvas's objects in tezcatlipoca.
@@ -98,10 +98,11 @@ Seating a node's arcs around its circle is split into two small pieces:
   circle (equidistant, angle `2π·k/N` with an offset). Provisional, so equidistant is enough.
 
 Both are written in **Rust**, not Haskell: the ring is foundational and maps straight onto what
-the renderer draws (SVG coordinates), so it belongs next to the drawing. The cost is that the
-pipeline (`place`, in the Haskell engine) has to call across to it — through the bus's tool
-protocol (a path + a command, `#d-interop-path-command`) or a plain binary call; which, settled
-when `place` is built (`issues.md`).
+the renderer draws (SVG coordinates), so it belongs next to the drawing. With taro, `place` (and
+`fit`) as a whole moved to the window for the same reason — placement is interactive — so there is
+no cross-language call to make. Done in `window/src/place.rs`: nodes that carry an `at` are kept,
+the rest are placed (children on a ring around their parent, others at the average of their placed
+neighbours, isolated ones on a grid), computed each time the model changes, not stored.
 
 **The default sides.** A node's `within` arcs — its containment of children — seat **inside** the
 circle (children nested within the parent's disk); every other arc — its relations to peers —

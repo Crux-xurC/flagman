@@ -115,7 +115,11 @@ State: flagman is its own git repo with
   **takes the hub's later `def` updates** on a reader thread (an `async-channel` to the main loop)
   and redraws, so a table edit reaches the map. The table's VisiData is loaded with
   `window/visidata/flagman_vd.py`, which reloads the sheet when the node file changes, so a map
-  move shows up in the `at` column. (Pan / zoom not yet.);
+  move shows up in the `at` column. **Placement** (`window/src/place.rs`, `#d-circle-primitive`):
+  a node without an `at` is positioned — children on a ring around their parent, others at the
+  average of their placed neighbours, isolated ones on a grid — computed when the model changes,
+  not stored; `window/examples/orders-direct.*` shows it (the reified nodes carry no `at`). (Pan /
+  zoom not yet.);
 - the **canonical store** both views share: node rows JSONL (the editable surface) + a map config
   (name, lattice, cell, arcs). The committed `window/examples/orders.*` are **read-only seeds**: a
   plain run reads/writes a working copy at `$XDG_DATA_HOME/flagman/orders.nodes.jsonl` (the window
@@ -139,5 +143,6 @@ State: flagman is its own git repo with
 Both directions are live now (through the hub, in hub mode): a map move writes the rows and the
 table's `at` follows; a table cell edit **saved** in VisiData (`Ctrl+S`) is picked up by the hub
 and the map redraws. (Pushing each VisiData edit without a save — the `Said` pattern — is a later
-refinement.) Still to come: map pan / zoom; the dictionary, the commandlet and the palette; and
-`place` / `fit`.
+refinement.) `place` positions nodes without an `at` (above). Still to come: `fit` proper (cell
+size from the labels); map pan / zoom; the `Said` pattern (push each edit, no save); and the
+dictionary, the commandlet and the palette.

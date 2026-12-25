@@ -16,7 +16,7 @@
 //! log). The table pane is VisiData under tmux on the same node file.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -33,6 +33,8 @@ use gtk::{
 };
 use serde_json::json;
 use vte::prelude::*;
+
+mod place;
 
 const APP_ID: &str = "org.flagman.Window";
 const MARGIN: f64 = 36.0;
@@ -73,7 +75,9 @@ struct MapConfig {
 #[derive(serde::Deserialize)]
 struct Node {
     id: String,
-    at: [f64; 2],
+    /// The seed lattice coordinate. Absent → `place` computes one (not stored).
+    #[serde(default)]
+    at: Option<[f64; 2]>,
     #[serde(default = "grey")]
     color: String,
     #[serde(default)]
@@ -117,21 +121,66 @@ fn yes() -> bool {
     true
 }
 
-/// The window's live state: the map, what is selected, a move in progress, and
-/// the hub to report to.
+/// The window's live state: the map, the computed placement, what is selected,
+/// a move in progress, and the hub to report to.
 struct Ui {
     cfg: MapConfig,
     nodes: Vec<Node>,
+    /// Positions `place` computed for nodes without an `at` (lattice coords).
+    placed: HashMap<String, [f64; 2]>,
     font: String,
     hub: Option<UnixStream>,
     selected: Option<String>,
     /// while moving the selected node: its original `at`, to restore on Esc.
-    moving: Option<[f64; 2]>,
+    moving: Option<Option<[f64; 2]>>,
 }
 
 impl Ui {
+    fn new(cfg: MapConfig, nodes: Vec<Node>, font: String, hub: Option<UnixStream>) -> Ui {
+        let mut ui = Ui {
+            cfg,
+            nodes,
+            placed: HashMap::new(),
+            font,
+            hub,
+            selected: None,
+            moving: None,
+        };
+        ui.recompute_layout();
+        ui
+    }
+
+    /// Fill in a position for every node without an `at` (docs: computed, not
+    /// stored). Called after the model changes.
+    fn recompute_layout(&mut self) {
+        let ids: Vec<String> = self.nodes.iter().map(|n| n.id.clone()).collect();
+        let within: HashMap<String, String> = self
+            .nodes
+            .iter()
+            .filter_map(|n| n.within.clone().map(|p| (n.id.clone(), p)))
+            .collect();
+        let arcs: Vec<(String, String)> =
+            self.cfg.arcs.iter().map(|a| (a.from.clone(), a.to.clone())).collect();
+        let fixed: HashMap<String, (f64, f64)> = self
+            .nodes
+            .iter()
+            .filter_map(|n| n.at.map(|a| (n.id.clone(), (a[0], a[1]))))
+            .collect();
+        self.placed = place::place(&ids, &within, &arcs, &fixed)
+            .into_iter()
+            .map(|(k, (c, r))| (k, [c, r]))
+            .collect();
+    }
+
+    /// A node's effective lattice coordinate: its own `at`, else what `place`
+    /// gave it.
+    fn eff_at(&self, id: &str) -> Option<[f64; 2]> {
+        let n = self.nodes.iter().find(|n| n.id == id)?;
+        n.at.or_else(|| self.placed.get(id).copied())
+    }
+
     fn center(&self, id: &str) -> Option<(f64, f64)> {
-        self.nodes.iter().find(|n| n.id == id).map(|n| self.at_px(n.at))
+        self.eff_at(id).map(|at| self.at_px(at))
     }
 
     fn at_px(&self, at: [f64; 2]) -> (f64, f64) {
@@ -159,19 +208,28 @@ impl Ui {
             if parents.contains(&n.id) {
                 return None;
             }
-            let (cx, cy) = self.at_px(n.at);
+            let (cx, cy) = self.center(&n.id)?;
             ((cx - x).hypot(cy - y) <= NODE_R).then(|| n.id.clone())
         })
     }
 
     fn set_at(&mut self, id: &str, at: [f64; 2]) {
+        self.set_at_field(id, Some(at));
+    }
+
+    /// Set a node's raw `at` field (`None` = let `place` position it again).
+    fn set_at_field(&mut self, id: &str, at: Option<[f64; 2]>) {
         if let Some(n) = self.nodes.iter_mut().find(|n| n.id == id) {
             n.at = at;
         }
     }
 
+    fn at_field(&self, id: &str) -> Option<[f64; 2]> {
+        self.nodes.iter().find(|n| n.id == id).and_then(|n| n.at)
+    }
+
     fn at_of(&self, id: &str) -> Option<[f64; 2]> {
-        self.nodes.iter().find(|n| n.id == id).map(|n| n.at)
+        self.eff_at(id)
     }
 
     /// Send an event to the hub if connected, else to the log.
@@ -236,7 +294,7 @@ fn draw(ui: &Ui, cr: &Context, w: i32, h: i32) {
     let parents = ui.parents();
     for p in &parents {
         let kids = ui.children_of(p);
-        let centers: Vec<(f64, f64)> = kids.iter().map(|n| ui.at_px(n.at)).collect();
+        let centers: Vec<(f64, f64)> = kids.iter().filter_map(|n| ui.center(&n.id)).collect();
         if centers.is_empty() {
             continue;
         }
@@ -272,8 +330,9 @@ fn draw(ui: &Ui, cr: &Context, w: i32, h: i32) {
         if parents.contains(&n.id) {
             continue;
         }
+        let Some(c) = ui.center(&n.id) else { continue };
         let sel = ui.selected.as_deref() == Some(n.id.as_str());
-        draw_node(cr, ui.at_px(n.at), &n.color, &n.id, n.label.as_deref(), &ui.font, sel);
+        draw_node(cr, c, &n.color, &n.id, n.label.as_deref(), &ui.font, sel);
     }
 }
 
@@ -462,6 +521,7 @@ fn map_pane(ui: Rc<RefCell<Ui>>, reader: Option<BufReader<UnixStream>>) -> GtkBo
             area.grab_focus();
             let mut u = ui.borrow_mut();
             if u.moving.take().is_some() {
+                u.recompute_layout();
                 commit_move(&u);
             } else {
                 let hit = u.hit(x, y);
@@ -487,7 +547,7 @@ fn map_pane(ui: Rc<RefCell<Ui>>, reader: Option<BufReader<UnixStream>>) -> GtkBo
             let handled = if uni == Some('m') || uni == Some('M') {
                 if let Some(id) = u.selected.clone() {
                     if u.moving.is_none() {
-                        u.moving = u.at_of(&id);
+                        u.moving = Some(u.at_field(&id)); // remember the original at
                     }
                 }
                 true
@@ -496,6 +556,7 @@ fn map_pane(ui: Rc<RefCell<Ui>>, reader: Option<BufReader<UnixStream>>) -> GtkBo
                     if let Some([ax, ay]) = u.at_of(&id) {
                         u.set_at(&id, [ax.round(), ay.round()]);
                         u.moving = None;
+                        u.recompute_layout();
                         commit_move(&u);
                     }
                 }
@@ -503,12 +564,14 @@ fn map_pane(ui: Rc<RefCell<Ui>>, reader: Option<BufReader<UnixStream>>) -> GtkBo
             } else if keyval == gtk::gdk::Key::Escape {
                 if let Some(orig) = u.moving.take() {
                     if let Some(id) = u.selected.clone() {
-                        u.set_at(&id, orig);
+                        u.set_at_field(&id, orig);
+                        u.recompute_layout();
                     }
                 }
                 true
             } else if keyval == gtk::gdk::Key::Return {
                 if u.moving.take().is_some() {
+                    u.recompute_layout();
                     commit_move(&u);
                 }
                 true
@@ -590,6 +653,7 @@ fn listen_hub(area: &DrawingArea, ui: Rc<RefCell<Ui>>, mut reader: BufReader<Uni
                             u.selected = None;
                         }
                     }
+                    u.recompute_layout();
                 }
             }
             area.queue_draw();
@@ -719,15 +783,7 @@ fn load_ui(nodes_path: &Path) -> (Ui, Option<BufReader<UnixStream>>) {
     let font = std::env::var("FLAGMAN_FONT").unwrap_or_else(|_| FONT.to_string());
 
     if let Some((cfg, nodes, stream, reader)) = from_hub() {
-        let ui = Ui {
-            cfg,
-            nodes,
-            font,
-            hub: Some(stream),
-            selected: None,
-            moving: None,
-        };
-        return (ui, Some(reader));
+        return (Ui::new(cfg, nodes, font, Some(stream)), Some(reader));
     }
 
     let cfg: MapConfig = match serde_json::from_str(&source("FLAGMAN_MAP", EMBEDDED_MAP)) {
@@ -755,15 +811,7 @@ fn load_ui(nodes_path: &Path) -> (Ui, Option<BufReader<UnixStream>>) {
         }
     }
 
-    let ui = Ui {
-        cfg,
-        nodes,
-        font,
-        hub: None,
-        selected: None,
-        moving: None,
-    };
-    (ui, None)
+    (Ui::new(cfg, nodes, font, None), None)
 }
 
 fn build_ui(app: &Application) {

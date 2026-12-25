@@ -1,0 +1,8 @@
+{"id":"acc","label":"Account","color":"blue","at":[1,1]}
+{"id":"place","color":"green","at":[6,1]}
+{"id":"b","color":"grey","at":[1,6]}
+{"id":"ord","label":"Order","color":"blue","within":"svc","at":[9,6]}
+{"id":"svc","color":"grey","at":[9,6]}
+{"id":"acc_place","color":"grey","derived":true}
+{"id":"place_ord","color":"grey","derived":true}
+{"id":"b_place","color":"grey","derived":true}
