@@ -73,7 +73,8 @@ canvas's objects in tezcatlipoca.
 | `D-table-visidata` | the table is VisiData over the map's rows, under tmux (reusing `tzp_sheets.py`), not a new widget | `ui.md` |
 | `D-dictionary-cell` | the dictionary is tezcatl's suggestion shell bound to the table's current cell; its source switches by the cell's column | `ui.md` |
 | `D-node-glyph` | the node glyph is a circle + id + colour (colour carries kind); icons are deferred, not in the base | `ptopmap.md#d-uniform-node` |
-| `D-command-palette` | `command` is a one-line commandlet, a shortcut to the `palette`; both emit `run`; the dialogue swaps into the palette's slot | `ui.md` |
+| `D-button-palette` | the `button` pane (was `command`) holds map-level commands (bulk pipeline, guide changes); the `palette` is the full list, a button its composed, pinned form; per-element edits are not here (table / map resolve them); both emit `run` | `ui.md#commands` |
+| `D-pipeline-elixir` | every command runs through the hub (Elixir): it runs the Haskell binaries and triggers place / fit; the window and table only send `run` and render | `ui.md#commands` |
 | `D-map-table-link` | a click in the map sends the node id over the bus to VisiData, which moves its cursor to that row | `ui.md`, `bus.md` |
 | `D-lattices` | nodes placed on one of three lattices — grid (square, reuses tezcatlipoca's cell) / honeycomb / concentric; background tiled the tezcatlipoca way | `ptopmap.md#d-lattices` |
 | `D-guide-parts` | a lattice is a guide part, acquired (user JSON) or generated, composed and run | `ptopmap.md#d-lattices` |

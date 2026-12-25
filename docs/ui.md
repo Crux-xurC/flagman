@@ -12,14 +12,14 @@ In tezcatlipoca's split coordinates (primary.secondary.tertiary):
 | **map** (SVG) | 1.1.1 | left, top |
 | **table** | 1.2.1 | left, bottom-left |
 | **dictionary** | 1.2.2 | left, bottom-right |
-| **command** | 2.1.1 | right, top (a one-line commandlet) |
+| **button** | 2.1.1 | right, top (map-command buttons) |
 | **palette** | 2.2.1 | right, bottom (the dialogue swaps in here) |
 
 ```
 primary (axis h): [ 1 = left | 2 = right ]
   1 left  (v):  1.1 map
                 1.2 (h): 1.2.1 table | 1.2.2 dictionary
-  2 right (v):  2.1 command (commandlet)
+  2 right (v):  2.1 button (map-command buttons)
                 2.2 palette  (dialogue swaps in)
 ```
 
@@ -39,7 +39,7 @@ The same as a skin (ratios provisional):
       ] }
     ],
     [
-      { "id": "command", "ratio": 1 },
+      { "id": "button", "ratio": 1 },
       { "id": "palette", "ratio": 4 }
     ]
   ]
@@ -48,7 +48,7 @@ The same as a skin (ratios provisional):
 
 ## The panes (five slots, six surfaces)
 
-Panes come in two kinds. **Declarative** panes (map, dictionary, command, palette) are flagman
+Panes come in two kinds. **Declarative** panes (map, dictionary, button, palette) are flagman
 widgets the hub defines and Rust renders. **Terminal** panes (table, dialogue) are a VTE running
 an existing program, defined by a path and a command and kept in step by a topic, not by a JSON
 definition. The dialogue shares the palette's slot (six surfaces in five slots).
@@ -58,8 +58,8 @@ definition. The dialogue shares the palette's slot (six surfaces in five slots).
 | **map** | declarative | the placed map (L2) as SVG + grid, with draggable node ids | def → pane; events `node.move {id, at}`, `select {id}` (zoom / pan local) |
 | **table** | terminal | **VisiData over the map's rows, under tmux** | a path + a topic; events are VisiData's bus lines (`cell.edit`, `row.add` / `row.del`) |
 | **dictionary** | declarative | candidates for the table's current cell | def → pane; events `pick`, `leave` |
-| **command** | declarative | a one-line **commandlet**: ratio changes, import / direct / place / fit, overlay / open, launch Haskell … | def → pane; event `run {line}` |
-| **palette** | declarative | the full command list (searchable); `command` is its shortcut | def → pane; events `run {verb, args}`, `pick` |
+| **button** | declarative | **map-command buttons** — a simplified, composed form of the palette: run the pipeline (`direct` / `place` / `fit`, in bulk or in sequence) and change the guide (the lattice). Per-element edits are not here — they are resolved in the table (a cell) and the map (select → verb) | def → pane; event `run {verb, args}` |
+| **palette** | declarative | the full command list (searchable); a button is a composed, pinned command from it | def → pane; events `run {verb, args}`, `pick` |
 | **dialogue** | terminal | a VTE running the Haskell engine's interactive mode; it **swaps into the palette's slot** when launched | a path + a command |
 
 The **dictionary is a fixed pane** (chosen over a floating window for simpler state); a
@@ -150,6 +150,28 @@ the single writer. So the picture is fast locally and the model stays consistent
 the table's `at`, and a colour edit in the table reflects back into the picture: the two ways of
 the one link.
 
+## Commands — buttons, the palette, the pipeline  {#commands}
+
+A command is a **verb** on a **target**, with **args**. The target is almost always the whole
+**map**: these are the *bulk* operations, not the per-element ones. Per-element editing — a node's
+colour, a rename, delete, relate, move — is resolved where it is seen: in the **table** (edit a
+cell) and in the **map** (select → verb). So the button and palette carry only map-level work:
+
+- run the **pipeline** — `direct` (reify / merge), `place` (lay out on the guide), `fit` — one
+  step, or a sequence;
+- change the **guide** — the lattice (grid / honeycomb / concentric), a guide part
+  (`ptopmap.md#d-lattices`).
+
+A **button** is a composed, pinned command (its verb and args fixed); pressing it resolves the
+target and sends `run {verb, args}` over the bus. The **palette** is the full list; a button is a
+simplified form of it.
+
+**The pipeline runs through Elixir.** A `run` reaches the hub, which orchestrates: it runs the
+Haskell binaries (`flag-import`, `flag-direct`) over the model, triggers `place` / `fit` in the
+window, writes the store and broadcasts the new `def`. The window and table only send commands and
+render the result. (First built: a `direct` button → the hub runs `flag-direct` → the map gains
+the reified relation and merge nodes, which `place` then seats.)
+
 ## The pane contract
 
 ```json
@@ -173,7 +195,7 @@ rendering is flagman's:
 
 - **map** — flagman's own interactive Rust drawing (tezcatlipoca's picture panel is still and
   non-interactive, `tezcatlipoca …#d-still-svg`, so it cannot drag a node);
-- **command**, **palette**, **dictionary** — flagman widgets;
+- **button**, **palette**, **dictionary** — flagman widgets;
 - **table** — a VTE running VisiData under tmux;
 - **dialogue** — a VTE running the engine, shown in the palette's slot when launched.
 

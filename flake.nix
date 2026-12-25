@@ -40,8 +40,10 @@
         };
 
         # nix develop .#hub -c mix run --no-halt — the flagman hub (hub/).
+        # flag-import / flag-direct on PATH: the hub runs the pipeline (all
+        # pipeline steps go through Elixir).
         hub = pkgs.mkShell {
-          packages = [ pkgs.elixir ];
+          packages = [ pkgs.elixir self.packages.${system}.flagman ];
         };
 
         # nix develop .#window -c cargo run — the GTK4 window (window/).

@@ -145,5 +145,13 @@ State: flagman is its own git repo with
 Both directions are live now (through the hub, in hub mode): a map move writes the rows and the
 table's `at` follows; a table cell edit shows on the map at once (VisiData auto-saves each edit,
 the hub broadcasts, the window redraws). `place` positions nodes without an `at`, and the map
-pans / zooms (above). Still to come: `fit` proper (cell size from the labels); and the dictionary,
-the commandlet and the palette (pane 4 — the next checkpoint with taro).
+pans / zooms.
+
+The **button** pane (`2.1.1`, was `command`) carries map-level commands (`D-button-palette`,
+`D-pipeline-elixir`): its `direct` button sends `run {verb: "direct"}` over the bus; the hub runs
+`flag-direct` over the model, adds the reified relation / merge nodes, and broadcasts, so the map
+gains them (placed by `place`). `flag-direct` is on the hub shell's PATH (the flagman package).
+Still to come: more buttons — `place`, `fit`, guide (lattice) changes, and a sequence; the full
+**palette**; the **dictionary** (the most coupled — VisiData cell ↔ hub ↔ pane); and `fit` proper
+(cell size from the labels). `direct` is not yet idempotent (pressing it twice reifies again) and
+the directed arcs live in the hub's memory, not persisted to `map.json` yet.

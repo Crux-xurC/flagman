@@ -517,6 +517,39 @@ fn spawn_visidata(term: &vte::Terminal, nodes_path: &Path) -> Result<(), String>
     Ok(())
 }
 
+/// The button pane: map-level commands (run the pipeline, change the guide) as
+/// buttons that emit `run` over the bus — the hub executes them (per-element
+/// edits stay in the table and the map; docs/ui.md). A simplified palette.
+fn button_pane(ui: Rc<RefCell<Ui>>) -> GtkBox {
+    let b = GtkBox::new(Orientation::Vertical, 0);
+    b.add_css_class("pane");
+    b.set_hexpand(true);
+    b.set_vexpand(true);
+    b.append(&tag("button", "2.1.1", "declarative · map commands"));
+
+    let body = GtkBox::new(Orientation::Horizontal, 6);
+    body.add_css_class("body");
+    body.set_hexpand(true);
+    body.set_vexpand(true);
+    body.set_margin_top(8);
+    body.set_margin_bottom(8);
+    body.set_margin_start(8);
+    body.set_margin_end(8);
+
+    let direct = gtk::Button::with_label("direct");
+    direct.set_valign(gtk::Align::Start);
+    {
+        let ui = ui.clone();
+        direct.connect_clicked(move |_| {
+            ui.borrow().emit(json!({"pane": "button", "on": "run", "verb": "direct"}));
+        });
+    }
+    body.append(&direct);
+
+    b.append(&body);
+    b
+}
+
 /// The map pane: a tag over a cairo DrawingArea that draws the scene and reads
 /// the select-then-verb interaction (docs/ui.md#d-map-interaction). When a hub
 /// reader is given, it also takes the hub's later `def` updates.
@@ -902,13 +935,13 @@ fn build_ui(app: &Application) {
     let map = map_pane(ui.clone(), reader);
     let table = table_pane(&nodes_path);
     let dictionary = pane("dictionary", "1.2.2", "declarative");
-    let command = pane("command", "2.1.1", "declarative · commandlet");
+    let button = button_pane(ui.clone());
     let palette = pane("palette", "2.2.1", "declarative · dialogue swaps in");
 
     // Initial divider positions: default-size fractions of the skin ratios.
     let bottom = split(Orientation::Horizontal, &table, &dictionary, 500); // 2:1
     let left = split(Orientation::Vertical, &map, &bottom, 470); // 3:2
-    let right = split(Orientation::Vertical, &command, &palette, 150); // 1:4
+    let right = split(Orientation::Vertical, &button, &palette, 150); // 1:4
     let outer = split(Orientation::Horizontal, &left, &right, 760); // 3:2
 
     let window = ApplicationWindow::builder()

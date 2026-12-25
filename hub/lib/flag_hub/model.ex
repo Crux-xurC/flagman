@@ -23,6 +23,53 @@ defmodule FlagHub.Model do
 
   def apply(model, _event), do: {model, false}
 
+  # --- the pipeline, run through the hub (verbs from the button / palette) --
+
+  @doc """
+  Run `direct` over the whole map: assemble L0 from the model, pass it to the
+  `flag-direct` binary, and take the directed graph back (reified relation /
+  merge nodes, containment arcs). `{:ok, model}` with the new nodes and arcs, or
+  `{:error, output}`. Source nodes keep their `at`; the new nodes have none, so
+  the window's `place` positions them.
+  """
+  def run_direct(model) do
+    l0 = to_l0(model)
+    tmp = Path.join(System.tmp_dir!(), "flagman-l0-#{:erlang.unique_integer([:positive])}.json")
+    File.write!(tmp, JSON.encode!(l0))
+
+    try do
+      case System.cmd("flag-direct", ["direct", tmp], stderr_to_stdout: true) do
+        {out, 0} -> {:ok, apply_directed(model, JSON.decode!(out))}
+        {out, _} -> {:error, out}
+      end
+    rescue
+      e -> {:error, Exception.message(e)}
+    after
+      File.rm(tmp)
+    end
+  end
+
+  defp to_l0(model) do
+    nodes = Enum.map(model.nodes, &Map.take(&1, ["id", "label", "color", "within"]))
+    arcs = Enum.map(model.cfg["arcs"] || [], fn a -> [a["from"], a["to"]] end)
+    %{"map" => model.cfg["name"] || "map", "nodes" => nodes, "arcs" => arcs}
+  end
+
+  defp apply_directed(model, directed) do
+    at_by_id = Map.new(model.nodes, fn n -> {n["id"], n["at"]} end)
+
+    nodes =
+      Enum.map(directed["nodes"], fn n ->
+        case at_by_id[n["id"]] do
+          nil -> n
+          at -> Map.put(n, "at", at)
+        end
+      end)
+
+    arcs = Enum.map(directed["arcs"], fn [f, t] -> %{"from" => f, "to" => t} end)
+    %{model | nodes: nodes, cfg: Map.put(model.cfg, "arcs", arcs)}
+  end
+
   # --- the node rows as raw text (the shared file) --------------------------
 
   def read_nodes_raw do
