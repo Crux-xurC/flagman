@@ -1,6 +1,8 @@
 # Open questions and next steps
 
-Nothing is built yet; everything here is a decision still to make or a task not begun.
+The **"State" section near the end is the authoritative current snapshot** (what is built, how to
+run it, and what is next). Above it: the decisions taken (`Decided`), the open questions (`Open`),
+and the original plan (`The plan`), kept as the record of how we got here.
 
 ## Decided
 
@@ -83,8 +85,9 @@ guard) and renders to SVG.
 
 **(b) The table → SVG command**
 
-3. `place` (grid lattice first) + `fit` → the map's SVG `def` (`ui.md`), driven as a command on
-   the table, under the `base` guard. The renderer is flagman's Haskell engine.
+3. `place` (grid lattice first) + `fit` → the placed map — **done for `place`** (the window;
+   `fit` proper, cell-size-from-labels, still to come). The output SVG is produced by `reflect`
+   (a versioned snapshot), not a Haskell renderer.
    - **`place` is staged** (agreed with taro). First seat only the **mermaid-known** nodes
      (`derived = false`): a parent's children go **equidistant on its circle** (the
      ring-split-into-N, `ptopmap.md#d-uniform-node`) — a provisional seed, so equidistant is
@@ -92,12 +95,13 @@ guard) and renders to SVG.
      and merge nodes, which the table alone does not show) from where the source nodes landed. The
      `derived` flag `direct` sets is what separates the two stages.
    - **The circle is a Rust primitive** (`structure.md#d-circle-primitive`): a counter and a
-     point-on-circle calculation, SVG-direct, so `place` (Haskell) calls across to it — by the
-     bus's path + command or a binary call, settled here when `place` is built. Default sides:
-     `within` arcs **inside** the circle, other arcs **outside**.
+     point-on-circle calculation. `place` / `fit` ended up **in the window (Rust)** too, so there
+     is no cross-language call; it lives in `window/src/place.rs`. Default sides: `within` arcs
+     **inside** the circle, other arcs **outside**.
 
 The guide part (lattice) is acquired or generated and composed (`ptopmap.md#d-lattices`); grid is
-first. Then the hub and live reflection; then mouse editing.
+first. **(a) and (b) are done; the live progress and the next steps are in the "State" section
+below — the authoritative snapshot.**
 
 State: flagman is its own git repo with
 
