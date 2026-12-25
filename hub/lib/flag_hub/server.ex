@@ -1,9 +1,11 @@
 defmodule FlagHub.Server do
   @moduledoc """
-  A Unix-socket server the window's panes connect to (newline-delimited JSON,
-  docs/ui.md pane contract). On connect it sends the map pane its `def`; it
-  reads events back (`node.move`, `select`, a VisiData cell edit). For now the
-  events are logged — the write-back loop (the single writer) is the next slice.
+  The hub: a Unix-socket server (newline-delimited JSON, docs/ui.md pane
+  contract) that owns the one map model. On a pane's connect it sends the map
+  `def`; on a `node.move` event it updates the model and writes the node rows
+  back (the single writer), so VisiData, reading the same file, can follow.
+  `select` and other events are logged. The window taking live `def` updates —
+  the other direction — is the next slice.
   """
   use GenServer
   require Logger
@@ -26,7 +28,7 @@ defmodule FlagHub.Server do
       {:ok, lsock} ->
         Logger.info("flag-hub listening on #{path}")
         spawn_link(fn -> accept_loop(lsock) end)
-        {:ok, %{lsock: lsock, path: path}}
+        {:ok, %{lsock: lsock, path: path, model: FlagHub.Model.load(), rev: 1}}
 
       {:error, reason} ->
         {:stop, {:listen_failed, path, reason}}
@@ -36,12 +38,36 @@ defmodule FlagHub.Server do
   @impl true
   def terminate(_reason, %{path: path}), do: File.rm(path)
 
+  # --- the model, owned here (single writer) --------------------------------
+
+  @impl true
+  def handle_call(:map_message, _from, st) do
+    {:reply, FlagHub.Model.map_message(st.model, st.rev), st}
+  end
+
+  @impl true
+  def handle_cast({:event, event}, st) do
+    case FlagHub.Model.apply(st.model, event) do
+      {model, true} ->
+        FlagHub.Model.write_nodes(model)
+        rev = st.rev + 1
+        Logger.info("flag-hub: #{event["on"]} #{event["id"]} -> wrote rows (rev #{rev})")
+        {:noreply, %{st | model: model, rev: rev}}
+
+      {_model, false} ->
+        Logger.info("flag-hub: event #{inspect(event)}")
+        {:noreply, st}
+    end
+  end
+
+  # --- the socket -----------------------------------------------------------
+
   defp accept_loop(lsock) do
     case :gen_tcp.accept(lsock) do
       {:ok, sock} ->
         Logger.info("flag-hub: a pane connected")
-        line = JSON.encode!(FlagHub.Model.map_message()) <> "\n"
-        :gen_tcp.send(sock, line)
+        msg = GenServer.call(__MODULE__, :map_message)
+        :gen_tcp.send(sock, JSON.encode!(msg) <> "\n")
         spawn(fn -> serve(sock) end)
         accept_loop(lsock)
 
@@ -53,7 +79,7 @@ defmodule FlagHub.Server do
   defp serve(sock) do
     case :gen_tcp.recv(sock, 0) do
       {:ok, line} ->
-        line |> String.trim() |> handle_event()
+        line |> String.trim() |> handle_line()
         serve(sock)
 
       {:error, :closed} ->
@@ -64,11 +90,11 @@ defmodule FlagHub.Server do
     end
   end
 
-  defp handle_event(""), do: :ok
+  defp handle_line(""), do: :ok
 
-  defp handle_event(line) do
+  defp handle_line(line) do
     case JSON.decode(line) do
-      {:ok, event} -> Logger.info("flag-hub: event #{inspect(event)}")
+      {:ok, event} -> GenServer.cast(__MODULE__, {:event, event})
       _ -> Logger.warning("flag-hub: unreadable event: #{line}")
     end
   end

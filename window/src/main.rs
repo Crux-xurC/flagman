@@ -1,24 +1,24 @@
-//! flagman window — skeleton + the map pane's static draw (option A, one GTK4 window).
+//! flagman window — the five panes, the map's draw, and its select-then-verb
+//! interaction (option A, one GTK4 window; docs/ui.md).
 //!
-//! The five panes of docs/ui.md laid out by the skin's split tree:
-//!
+//! Layout by the skin's split tree:
 //!   outer (h, 3:2) = [ left | right ]
 //!     left  (v, 3:2) = [ map | bottom ]
 //!       bottom (h, 2:1) = [ table | dictionary ]
 //!     right (v, 1:4) = [ command | palette ]
 //!
-//! The map is drawn from the **canonical store** that the table will share:
-//!   - `<map>.nodes.jsonl` — one node per line (id, label, color, within, at),
-//!     the editable rows (the table's view of them comes next);
-//!   - `<map>.map.json`    — map-level config: name, lattice, cell, arcs.
-//! Defaults are window/examples/orders.*; override with $FLAGMAN_NODES and
-//! $FLAGMAN_MAP. Nodes and arcs are drawn with cairo (not librsvg) so the pane
-//! can hit-test and, next, drag them (docs/ui.md#map-interaction). The other
-//! four panes are tagged placeholders; their content is wired later.
+//! The map draws from the hub's `def` when $FLAGMAN_HUB names its socket, else
+//! from the canonical store (`<map>.nodes.jsonl` + `<map>.map.json`; defaults
+//! window/examples/orders.*, overridable with $FLAGMAN_NODES / $FLAGMAN_MAP).
+//! Interaction (docs/ui.md#d-map-interaction): click selects a node; with one
+//! selected, `m` moves it (drag; click/Enter commit, Esc cancels) and `c` snaps
+//! it to the nearest lattice point. select / node.move go to the hub (else the
+//! log). The table pane is VisiData under tmux on the same node file.
 
+use std::cell::RefCell;
 use std::collections::HashSet;
 use std::f64::consts::PI;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -31,6 +31,7 @@ use gtk::{
     glib, Application, ApplicationWindow, Box as GtkBox, CssProvider, DrawingArea, Label,
     Orientation, Paned,
 };
+use serde_json::json;
 use vte::prelude::*;
 
 const APP_ID: &str = "org.flagman.Window";
@@ -53,6 +54,7 @@ paned > separator { background-color: #16241d; min-width: 3px; min-height: 3px; 
 
 const EMBEDDED_MAP: &str = include_str!("../examples/orders.map.json");
 const EMBEDDED_NODES: &str = include_str!("../examples/orders.nodes.jsonl");
+const EMBEDDED_VD: &str = include_str!("../visidata/flagman_vd.py");
 
 // --- the canonical store (docs/ui.md's map def, split for editing) ----------
 
@@ -115,44 +117,72 @@ fn yes() -> bool {
     true
 }
 
-struct Scene {
+/// The window's live state: the map, what is selected, a move in progress, and
+/// the hub to report to.
+struct Ui {
     cfg: MapConfig,
     nodes: Vec<Node>,
     font: String,
+    hub: Option<UnixStream>,
+    selected: Option<String>,
+    /// while moving the selected node: its original `at`, to restore on Esc.
+    moving: Option<[f64; 2]>,
 }
 
-impl Scene {
-    /// The pixel centre of a node, from its lattice coordinate.
+impl Ui {
     fn center(&self, id: &str) -> Option<(f64, f64)> {
-        self.nodes.iter().find(|n| n.id == id).map(|n| {
-            (
-                MARGIN + n.at[0] * self.cfg.cell[0],
-                MARGIN + n.at[1] * self.cfg.cell[1],
-            )
-        })
+        self.nodes.iter().find(|n| n.id == id).map(|n| self.at_px(n.at))
     }
 
-    /// Ids that some node names in `within` — the containers.
+    fn at_px(&self, at: [f64; 2]) -> (f64, f64) {
+        (MARGIN + at[0] * self.cfg.cell[0], MARGIN + at[1] * self.cfg.cell[1])
+    }
+
+    /// The lattice coordinate a pixel point falls on (the inverse of `at_px`).
+    fn px_at(&self, x: f64, y: f64) -> [f64; 2] {
+        [(x - MARGIN) / self.cfg.cell[0], (y - MARGIN) / self.cfg.cell[1]]
+    }
+
     fn parents(&self) -> HashSet<String> {
         self.nodes.iter().filter_map(|n| n.within.clone()).collect()
     }
 
     fn children_of(&self, p: &str) -> Vec<&Node> {
-        self.nodes
-            .iter()
-            .filter(|n| n.within.as_deref() == Some(p))
-            .collect()
+        self.nodes.iter().filter(|n| n.within.as_deref() == Some(p)).collect()
     }
-}
 
-/// Lets the pty be used between fork and exec (one thread there), as in
-/// tezcatlipoca's term.rs.
-struct Between(vte::Pty);
-unsafe impl Send for Between {}
-unsafe impl Sync for Between {}
-impl Between {
-    fn setup(&self) {
-        self.0.child_setup();
+    /// The leaf node under a pixel point (containers, drawn as regions, are not
+    /// hit here).
+    fn hit(&self, x: f64, y: f64) -> Option<String> {
+        let parents = self.parents();
+        self.nodes.iter().rev().find_map(|n| {
+            if parents.contains(&n.id) {
+                return None;
+            }
+            let (cx, cy) = self.at_px(n.at);
+            ((cx - x).hypot(cy - y) <= NODE_R).then(|| n.id.clone())
+        })
+    }
+
+    fn set_at(&mut self, id: &str, at: [f64; 2]) {
+        if let Some(n) = self.nodes.iter_mut().find(|n| n.id == id) {
+            n.at = at;
+        }
+    }
+
+    fn at_of(&self, id: &str) -> Option<[f64; 2]> {
+        self.nodes.iter().find(|n| n.id == id).map(|n| n.at)
+    }
+
+    /// Send an event to the hub if connected, else to the log.
+    fn emit(&self, value: serde_json::Value) {
+        let line = format!("{value}\n");
+        if let Some(stream) = self.hub.as_ref() {
+            let mut w: &UnixStream = stream;
+            let _ = w.write_all(line.as_bytes());
+        } else {
+            eprint!("flagman-window: event {line}");
+        }
     }
 }
 
@@ -166,9 +196,20 @@ fn rgb(color: &str) -> (f64, f64, f64) {
     (r as f64 / 255.0, g as f64 / 255.0, b as f64 / 255.0)
 }
 
+/// Lets the pty be used between fork and exec (one thread there), as in
+/// tezcatlipoca's term.rs.
+struct Between(vte::Pty);
+unsafe impl Send for Between {}
+unsafe impl Sync for Between {}
+impl Between {
+    fn setup(&self) {
+        self.0.child_setup();
+    }
+}
+
 // --- drawing ----------------------------------------------------------------
 
-fn draw(scene: &Scene, cr: &Context, w: i32, h: i32) {
+fn draw(ui: &Ui, cr: &Context, w: i32, h: i32) {
     let (w, h) = (w as f64, h as f64);
 
     // background + grid
@@ -176,7 +217,7 @@ fn draw(scene: &Scene, cr: &Context, w: i32, h: i32) {
     let _ = cr.paint();
     cr.set_source_rgb(0.078, 0.125, 0.106);
     cr.set_line_width(1.0);
-    let (cw, ch) = (scene.cfg.cell[0].max(8.0), scene.cfg.cell[1].max(8.0));
+    let (cw, ch) = (ui.cfg.cell[0].max(8.0), ui.cfg.cell[1].max(8.0));
     let mut x = MARGIN % cw;
     while x < w {
         cr.move_to(x + 0.5, 0.0);
@@ -192,14 +233,10 @@ fn draw(scene: &Scene, cr: &Context, w: i32, h: i32) {
     let _ = cr.stroke();
 
     // containment regions (a parent shown as a shaded box around its children)
-    let parents = scene.parents();
+    let parents = ui.parents();
     for p in &parents {
-        let kids = scene.children_of(p);
-        if kids.is_empty() {
-            continue;
-        }
-        let centers: Vec<(f64, f64)> =
-            kids.iter().filter_map(|n| scene.center(&n.id)).collect();
+        let kids = ui.children_of(p);
+        let centers: Vec<(f64, f64)> = kids.iter().map(|n| ui.at_px(n.at)).collect();
         if centers.is_empty() {
             continue;
         }
@@ -216,7 +253,7 @@ fn draw(scene: &Scene, cr: &Context, w: i32, h: i32) {
         cr.set_dash(&[2.0, 4.0], 0.0);
         let _ = cr.stroke();
         cr.set_dash(&[], 0.0);
-        cr.select_font_face(&scene.font, FontSlant::Normal, FontWeight::Normal);
+        cr.select_font_face(&ui.font, FontSlant::Normal, FontWeight::Normal);
         cr.set_font_size(11.0);
         cr.set_source_rgb(0.34, 0.85, 0.55);
         cr.move_to(x0 + 6.0, y0 + 14.0);
@@ -224,20 +261,19 @@ fn draw(scene: &Scene, cr: &Context, w: i32, h: i32) {
     }
 
     // arcs
-    for a in &scene.cfg.arcs {
-        if let (Some(from), Some(to)) = (scene.center(&a.from), scene.center(&a.to)) {
-            draw_arc(cr, from, to, a.head, a.dash, scene.cfg.cell[0].max(16.0));
+    for a in &ui.cfg.arcs {
+        if let (Some(from), Some(to)) = (ui.center(&a.from), ui.center(&a.to)) {
+            draw_arc(cr, from, to, a.head, a.dash, ui.cfg.cell[0].max(16.0));
         }
     }
 
     // nodes (a container is drawn as its region above, not as a circle)
-    for n in &scene.nodes {
+    for n in &ui.nodes {
         if parents.contains(&n.id) {
             continue;
         }
-        if let Some(c) = scene.center(&n.id) {
-            draw_node(cr, c, &n.color, &n.id, n.label.as_deref(), &scene.font);
-        }
+        let sel = ui.selected.as_deref() == Some(n.id.as_str());
+        draw_node(cr, ui.at_px(n.at), &n.color, &n.id, n.label.as_deref(), &ui.font, sel);
     }
 }
 
@@ -275,7 +311,6 @@ fn draw_arc(cr: &Context, (x1, y1): (f64, f64), (x2, y2): (f64, f64), head: bool
         d += cell;
     }
 
-    // arrowhead
     if head {
         let (bx, by) = (ex - ux * 7.0, ey - uy * 7.0);
         cr.move_to(ex, ey);
@@ -286,19 +321,24 @@ fn draw_arc(cr: &Context, (x1, y1): (f64, f64), (x2, y2): (f64, f64), head: bool
     }
 }
 
-fn draw_node(cr: &Context, (cx, cy): (f64, f64), color: &str, id: &str, label: Option<&str>, font: &str) {
+fn draw_node(cr: &Context, (cx, cy): (f64, f64), color: &str, id: &str, label: Option<&str>, font: &str, selected: bool) {
+    if selected {
+        cr.arc(cx, cy, NODE_R + 3.5, 0.0, 2.0 * PI);
+        cr.set_source_rgb(0.890, 0.698, 0.290); // amber ring
+        cr.set_line_width(2.0);
+        let _ = cr.stroke();
+    }
+
     let (r, g, b) = rgb(color);
     cr.arc(cx, cy, NODE_R, 0.0, 2.0 * PI);
     cr.set_source_rgb(r, g, b);
     let _ = cr.fill();
 
-    // id, centred, in dark ink over the fill
     cr.select_font_face(font, FontSlant::Normal, FontWeight::Bold);
     cr.set_font_size(11.0);
     cr.set_source_rgb(0.027, 0.063, 0.047);
     center_text(cr, id, cx, cy + 4.0);
 
-    // label beside/under the glyph
     if let Some(lbl) = label {
         cr.select_font_face(font, FontSlant::Normal, FontWeight::Normal);
         cr.set_font_size(11.0);
@@ -344,8 +384,7 @@ fn pane(name: &str, coord: &str, kind: &str) -> GtkBox {
 }
 
 /// The table pane: a tag over a VTE running VisiData on the node rows, under
-/// tmux (docs/ui.md D-table-visidata). It shows the same file the map draws
-/// from; the hub becomes its single writer in the next slice.
+/// tmux (docs/ui.md D-table-visidata), the same file the map draws from.
 fn table_pane(nodes_path: &Path) -> GtkBox {
     let b = GtkBox::new(Orientation::Vertical, 0);
     b.add_css_class("pane");
@@ -368,15 +407,17 @@ fn table_pane(nodes_path: &Path) -> GtkBox {
     b
 }
 
-/// Run `tmux new-session -A -s flagman-table visidata <nodes>` in the terminal.
+/// Run `tmux new-session -A -s flagman-table visidata --config <plugin> <nodes>`
+/// in the terminal; the plugin reloads the sheet when the file changes.
 fn spawn_visidata(term: &vte::Terminal, nodes_path: &Path) -> Result<(), String> {
     let pty = vte::Pty::new_sync(vte::PtyFlags::DEFAULT, gtk::gio::Cancellable::NONE)
         .map_err(|e| e.to_string())?;
     let between = Between(pty.clone());
     let path = nodes_path.to_string_lossy().into_owned();
+    let config = resolve_vd_config().to_string_lossy().into_owned();
 
     let mut c = Command::new("tmux");
-    c.args(["new-session", "-A", "-s", "flagman-table", "visidata", &path]);
+    c.args(["new-session", "-A", "-s", "flagman-table", "visidata", "--config", &config, &path]);
     c.env("TERM", "xterm-256color").env("COLORTERM", "truecolor");
     unsafe {
         c.pre_exec(move || {
@@ -390,8 +431,9 @@ fn spawn_visidata(term: &vte::Terminal, nodes_path: &Path) -> Result<(), String>
     Ok(())
 }
 
-/// The map pane: a tag over a cairo DrawingArea drawing the scene.
-fn map_pane(scene: Rc<Scene>) -> GtkBox {
+/// The map pane: a tag over a cairo DrawingArea that draws the scene and reads
+/// the select-then-verb interaction (docs/ui.md#d-map-interaction).
+fn map_pane(ui: Rc<RefCell<Ui>>) -> GtkBox {
     let b = GtkBox::new(Orientation::Vertical, 0);
     b.add_css_class("pane");
     b.set_hexpand(true);
@@ -402,9 +444,117 @@ fn map_pane(scene: Rc<Scene>) -> GtkBox {
     area.add_css_class("body");
     area.set_hexpand(true);
     area.set_vexpand(true);
-    area.set_draw_func(move |_, cr, w, h| draw(&scene, cr, w, h));
+    area.set_focusable(true);
+
+    {
+        let ui = ui.clone();
+        area.set_draw_func(move |_, cr, w, h| draw(&ui.borrow(), cr, w, h));
+    }
+
+    // click: commit a move in progress, else select the node under the cursor
+    let click = gtk::GestureClick::new();
+    click.set_button(gtk::gdk::BUTTON_PRIMARY);
+    {
+        let ui = ui.clone();
+        let area = area.clone();
+        click.connect_pressed(move |_, _, x, y| {
+            area.grab_focus();
+            let mut u = ui.borrow_mut();
+            if u.moving.take().is_some() {
+                commit_move(&u);
+            } else {
+                let hit = u.hit(x, y);
+                u.selected = hit.clone();
+                if let Some(id) = hit {
+                    u.emit(json!({"pane": "map", "on": "select", "id": id}));
+                }
+            }
+            drop(u);
+            area.queue_draw();
+        });
+    }
+    area.add_controller(click);
+
+    // keys: m move, c snap-to-nearest, Enter commit, Esc cancel
+    let keys = gtk::EventControllerKey::new();
+    {
+        let ui = ui.clone();
+        let area = area.clone();
+        keys.connect_key_pressed(move |_, keyval, _, _| {
+            let mut u = ui.borrow_mut();
+            let uni = keyval.to_unicode();
+            let handled = if uni == Some('m') || uni == Some('M') {
+                if let Some(id) = u.selected.clone() {
+                    if u.moving.is_none() {
+                        u.moving = u.at_of(&id);
+                    }
+                }
+                true
+            } else if uni == Some('c') || uni == Some('C') {
+                if let Some(id) = u.selected.clone() {
+                    if let Some([ax, ay]) = u.at_of(&id) {
+                        u.set_at(&id, [ax.round(), ay.round()]);
+                        u.moving = None;
+                        commit_move(&u);
+                    }
+                }
+                true
+            } else if keyval == gtk::gdk::Key::Escape {
+                if let Some(orig) = u.moving.take() {
+                    if let Some(id) = u.selected.clone() {
+                        u.set_at(&id, orig);
+                    }
+                }
+                true
+            } else if keyval == gtk::gdk::Key::Return {
+                if u.moving.take().is_some() {
+                    commit_move(&u);
+                }
+                true
+            } else {
+                false
+            };
+            drop(u);
+            if handled {
+                area.queue_draw();
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+    }
+    area.add_controller(keys);
+
+    // motion: while moving, the selected node follows the pointer
+    let motion = gtk::EventControllerMotion::new();
+    {
+        let ui = ui.clone();
+        let area = area.clone();
+        motion.connect_motion(move |_, x, y| {
+            let mut u = ui.borrow_mut();
+            if u.moving.is_some() {
+                if let Some(id) = u.selected.clone() {
+                    let at = u.px_at(x, y);
+                    u.set_at(&id, at);
+                    drop(u);
+                    area.queue_draw();
+                }
+            }
+        });
+    }
+    area.add_controller(motion);
+
     b.append(&area);
     b
+}
+
+/// Report the selected node's new place to the hub.
+fn commit_move(u: &Ui) {
+    if let Some(id) = u.selected.clone() {
+        if let Some(at) = u.at_of(&id) {
+            u.emit(json!({"pane": "map", "on": "node.move", "id": id, "at": at}));
+        }
+    }
 }
 
 fn split(
@@ -462,22 +612,35 @@ fn resolve_nodes_path() -> PathBuf {
     tmp
 }
 
-/// The map `def` from the hub, if `$FLAGMAN_HUB` names a socket we can reach:
-/// connect, read the first line, parse it. On anything missing, `None` — the
-/// caller falls back to the files.
-fn scene_from_hub(font: &str) -> Option<Scene> {
+/// The VisiData config/plugin the table loads: $FLAGMAN_VD, else the repo copy,
+/// else the embedded copy written to a temp file.
+fn resolve_vd_config() -> PathBuf {
+    if let Ok(p) = std::env::var("FLAGMAN_VD") {
+        return PathBuf::from(p);
+    }
+    for c in ["visidata/flagman_vd.py", "window/visidata/flagman_vd.py"] {
+        let pb = PathBuf::from(c);
+        if pb.exists() {
+            return pb;
+        }
+    }
+    let tmp = std::env::temp_dir().join("flagman_vd.py");
+    let _ = std::fs::write(&tmp, EMBEDDED_VD);
+    tmp
+}
+
+/// The map `def` from the hub, if `$FLAGMAN_HUB` names a socket we can reach;
+/// the open stream is kept, to report events back. `None` → use the files.
+fn from_hub() -> Option<(MapConfig, Vec<Node>, UnixStream)> {
     let path = std::env::var("FLAGMAN_HUB").ok()?;
     let stream = UnixStream::connect(&path).ok()?;
+    let reader = stream.try_clone().ok()?;
     let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line).ok()?;
+    BufReader::new(reader).read_line(&mut line).ok()?;
     match serde_json::from_str::<HubEnvelope>(line.trim()) {
         Ok(env) => {
             eprintln!("flagman-window: map from the hub at {path}");
-            Some(Scene {
-                cfg: env.def.cfg,
-                nodes: env.def.nodes,
-                font: font.to_string(),
-            })
+            Some((env.def.cfg, env.def.nodes, stream))
         }
         Err(e) => {
             eprintln!("flagman-window: hub sent an unreadable def ({e}); using the files");
@@ -486,11 +649,18 @@ fn scene_from_hub(font: &str) -> Option<Scene> {
     }
 }
 
-fn load_scene(nodes_path: &Path) -> Scene {
+fn load_ui(nodes_path: &Path) -> Ui {
     let font = std::env::var("FLAGMAN_FONT").unwrap_or_else(|_| FONT.to_string());
 
-    if let Some(scene) = scene_from_hub(&font) {
-        return scene;
+    if let Some((cfg, nodes, stream)) = from_hub() {
+        return Ui {
+            cfg,
+            nodes,
+            font,
+            hub: Some(stream),
+            selected: None,
+            moving: None,
+        };
     }
 
     let cfg: MapConfig = match serde_json::from_str(&source("FLAGMAN_MAP", EMBEDDED_MAP)) {
@@ -518,14 +688,22 @@ fn load_scene(nodes_path: &Path) -> Scene {
         }
     }
 
-    Scene { cfg, nodes, font }
+    Ui {
+        cfg,
+        nodes,
+        font,
+        hub: None,
+        selected: None,
+        moving: None,
+    }
 }
 
 fn build_ui(app: &Application) {
     let nodes_path = resolve_nodes_path();
-    let scene = Rc::new(load_scene(&nodes_path));
+    let ui = Rc::new(RefCell::new(load_ui(&nodes_path)));
+    let title = format!("flagman — {}", ui.borrow().cfg.name);
 
-    let map = map_pane(scene.clone());
+    let map = map_pane(ui.clone());
     let table = table_pane(&nodes_path);
     let dictionary = pane("dictionary", "1.2.2", "declarative");
     let command = pane("command", "2.1.1", "declarative · commandlet");
@@ -539,7 +717,7 @@ fn build_ui(app: &Application) {
 
     let window = ApplicationWindow::builder()
         .application(app)
-        .title(&format!("flagman — {}", scene.cfg.name))
+        .title(&title)
         .default_width(1280)
         .default_height(820)
         .child(&outer)
