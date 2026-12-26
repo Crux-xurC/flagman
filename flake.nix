@@ -81,25 +81,12 @@
         '';
       };
 
-      # The hub and the window together: what `flagman` starts.
+      # What `flagman` starts: the window, which starts its hub.
       launcher = pkgs.writeShellApplication {
         name = "flagman";
         text = ''
-          export FLAGMAN_HUB="''${FLAGMAN_HUB:-''${XDG_RUNTIME_DIR:-/tmp}/flagman.sock}"
-          # it ends at once if one is already running; the window waits for it
-          ${hub}/bin/flagman-hub &
-          hub=$!
-          # Erlang drops a TERM that comes while it is starting: send it until it takes
-          cleanup() {
-            for _ in {1..30}; do
-              kill "$hub" 2>/dev/null || return 0
-              sleep 0.1
-            done
-            kill -9 "$hub" 2>/dev/null || true
-          }
-          trap cleanup EXIT
-          trap 'exit 130' INT TERM
-          ${window}/bin/flagman-window "$@"
+          export FLAGMAN_HUB_BIN="''${FLAGMAN_HUB_BIN:-${hub}/bin/flagman-hub}"
+          exec ${window}/bin/flagman-window "$@"
         '';
       };
 
@@ -151,8 +138,10 @@
         window = pkgs.mkShell {
           nativeBuildInputs = [ pkgs.pkg-config pkgs.wrapGAppsHook4 ];
           buildInputs = windowLibs;
-          # cargo/rustc build it; visidata + tmux are the table pane's program.
+          # cargo/rustc build it; visidata + tmux are the table pane's program;
+          # elixir + the engine run the hub, which the window starts.
           packages = [
+            pkgs.elixir engine
             pkgs.cargo pkgs.rustc pkgs.clippy pkgs.rust-analyzer
             pkgs.visidata pkgs.tmux
           ];

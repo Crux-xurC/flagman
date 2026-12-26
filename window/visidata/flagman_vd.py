@@ -156,6 +156,18 @@ Sheet.addCommand("Shift+Right", "flagman-dictionary",
 vd.timeouts_before_idle = -1
 vd.curses_timeout = 400  # ms between idle redraws, to stay light (100 by default)
 
+# In a narrow pane the box of messages covers the cells until a key is pressed:
+# show it for warnings and errors only (Ctrl+P lists every message). No option
+# turns it off, and the message of the day, fetched from the net, would open it.
+vd.options.motd_url = ""
+_messages = VisiData.recentStatusMessages.fget
+
+
+@VisiData.property
+def recentStatusMessages(vd):
+    return _messages(vd) if any(pri > 0 for pri, _ in vd.statuses) else ""
+
+
 vd.flagman_watch()
 vd.flagman_autosave()
 vd.flagman_listen()

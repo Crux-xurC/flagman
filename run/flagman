@@ -1,29 +1,8 @@
 #!/usr/bin/env bash
-# flagman from this checkout — start the hub and the window together (hub mode),
-# so a change is live both ways. The window alone (file mode) is:
-# nix develop .#window -c cargo run. The installed app is `packages.flagman`.
+# flagman from this checkout. The window starts its hub itself; both are built
+# first, so that it does not wait. The installed app is `packages.flagman`.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-export FLAGMAN_HUB="${FLAGMAN_HUB:-${XDG_RUNTIME_DIR:-/tmp}/flagman.sock}"
-
-# build first, in the foreground: the window waits for the hub, but not for ever
-( cd "$root/hub" && nix develop "$root#hub" -c mix compile )
-( cd "$root/window" && nix develop "$root#window" -c cargo build )
-
-# the hub, in the background; it ends at once if one is already running
-( cd "$root/hub" && exec nix develop "$root#hub" -c mix run --no-halt ) &
-hub=$!
-# Erlang drops a TERM that comes while it is starting: send it until it takes
-cleanup() {
-  for _ in {1..30}; do
-    kill "$hub" 2>/dev/null || return 0
-    sleep 0.1
-  done
-  kill -9 "$hub" 2>/dev/null || true
-}
-trap cleanup EXIT
-trap 'exit 130' INT TERM
-
-# the window, in the foreground; when it closes, cleanup stops the hub
-( cd "$root/window" && exec nix develop "$root#window" -c cargo run )
+cd "$root/window"
+exec nix develop "$root#window" -c bash -c '(cd ../hub && mix compile) && exec cargo run'

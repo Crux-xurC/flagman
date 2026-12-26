@@ -7,7 +7,7 @@
 //!       bottom (h, 2:1) = [ table | dictionary ]
 //!     right (v, 1:4) = [ command | palette ]
 //!
-//! The map draws from the hub's `def` when $FLAGMAN_HUB names its socket, else
+//! The window starts the hub it needs (hub.rs) and draws its `def`; without one,
 //! from the canonical store (`<map>.nodes.jsonl` + `<map>.map.json`; defaults
 //! window/examples/orders.*, overridable with $FLAGMAN_NODES / $FLAGMAN_MAP).
 //! Interaction (docs/ui.md#d-map-interaction): click selects a node; with one
@@ -34,6 +34,7 @@ use gtk::{
 use serde_json::json;
 use vte::prelude::*;
 
+mod hub;
 mod place;
 mod rings;
 
@@ -226,6 +227,8 @@ struct Ui {
     pointer: (f64, f64),
     /// the pan at the start of a middle-button drag.
     drag_pan: Option<(f64, f64)>,
+    /// the window has no hub to report to; the map says so.
+    alone: bool,
     /// a reflected version laid under the map, to compare (`#commands`).
     overlay: Option<Box<Overlay>>,
     /// the movement log, and whether its arrows are shown.
@@ -269,6 +272,7 @@ impl Ui {
             zoom: 1.0,
             pointer: (0.0, 0.0),
             drag_pan: None,
+            alone: false,
             overlay: None,
             activity: Vec::new(),
             show_moves: false,
@@ -706,8 +710,13 @@ fn draw(ui: &Ui, cr: &Context, w: i32, h: i32) {
     cr.translate(ui.pan.0, ui.pan.1);
     cr.scale(ui.zoom, ui.zoom);
 
-    // the guide: the concentric rings + dots, or the grid lines
-    cr.set_source_rgb(0.078, 0.125, 0.106);
+    // the guide: the concentric rings + dots, or the grid lines (many more of
+    // them, so fainter)
+    if ui.is_concentric() {
+        cr.set_source_rgb(0.180, 0.330, 0.260);
+    } else {
+        cr.set_source_rgb(0.098, 0.165, 0.137);
+    }
     cr.set_line_width(1.0 / ui.zoom);
     if ui.is_concentric() {
         let (cx, cy) = ui.concentric_center();
@@ -720,7 +729,8 @@ fn draw(ui: &Ui, cr: &Context, w: i32, h: i32) {
         for ring in 1..=short {
             for k in 0..short {
                 let (dx, dy) = ui.at_px([ring as f64, k as f64]);
-                cr.arc(dx, dy, 2.0 / ui.zoom, 0.0, TAU);
+                cr.new_sub_path();
+                cr.arc(dx, dy, 2.5 / ui.zoom, 0.0, TAU);
                 let _ = cr.fill();
             }
         }
@@ -771,6 +781,11 @@ fn draw(ui: &Ui, cr: &Context, w: i32, h: i32) {
     // the comparison and the moves in numbers, in screen space
     cr.select_font_face(&ui.font, FontSlant::Normal, FontWeight::Normal);
     cr.set_font_size(12.0);
+    if ui.alone {
+        cr.set_source_rgb(0.898, 0.376, 0.376);
+        cr.move_to(10.0, h - 12.0);
+        let _ = cr.show_text("no hub: commands do nothing, and moves are not saved");
+    }
     cr.set_source_rgb(0.890, 0.698, 0.290);
     if ui.show_moves {
         let since = ui.moves_base.map_or("in the log".into(), |(s, _)| format!("since version {s}"));
@@ -993,7 +1008,10 @@ fn table_pane(nodes_path: &Path) -> (GtkBox, vte::Terminal) {
     (b, term)
 }
 
-const TABLE: &str = "flagman-table";
+/// The table's tmux session, one for each map.
+fn table_session() -> String {
+    format!("flagman-table{}", hub::map_key())
+}
 
 /// What the table's session was started with: the plugin's text, the rows, the
 /// hub. A session that outlived its window is taken up again only if all are the
@@ -1010,7 +1028,7 @@ fn table_stamp(config: &str, nodes: &str) -> String {
 /// End a table session started with something else (its edits are saved as made).
 fn drop_stale_table(stamp: &str) {
     let tmux = |args: &[&str]| Command::new("tmux").args(args).output();
-    let session = format!("={TABLE}");
+    let session = format!("={}", table_session());
     let there = tmux(&["has-session", "-t", &session]).is_ok_and(|o| o.status.success());
     if !there {
         return;
@@ -1037,7 +1055,7 @@ fn spawn_visidata(term: &vte::Terminal, nodes_path: &Path) -> Result<(), String>
     drop_stale_table(&stamp);
 
     let mut c = Command::new("tmux");
-    c.args(["new-session", "-A", "-s", TABLE, "-e", &format!("FLAGMAN_TABLE={stamp}")]);
+    c.args(["new-session", "-A", "-s", &table_session(), "-e", &format!("FLAGMAN_TABLE={stamp}")]);
     // a tmux server already running does not pass our environment on
     if let Ok(hub) = std::env::var("FLAGMAN_HUB") {
         c.args(["-e", &format!("FLAGMAN_HUB={hub}")]);
@@ -1578,6 +1596,18 @@ fn map_pane(ui: Rc<RefCell<Ui>>) -> (GtkBox, DrawingArea) {
         area.set_draw_func(move |_, cr, w, h| draw(&ui.borrow(), cr, w, h));
     }
 
+    // a map saved on the concentric guide lies away from the corner: go to it
+    {
+        let ui = ui.clone();
+        let first = std::cell::Cell::new(true);
+        area.connect_resize(move |_, w, h| {
+            let mut u = ui.borrow_mut();
+            if first.replace(false) && u.is_concentric() {
+                u.show_all(w as f64, h as f64);
+            }
+        });
+    }
+
     // click: commit a move in progress, else select the node under the cursor
     let click = gtk::GestureClick::new();
     click.set_button(gtk::gdk::BUTTON_PRIMARY);
@@ -1784,6 +1814,7 @@ fn listen_hub(
                 let mut u = ui.borrow_mut();
                 // don't clobber a move the user is in the middle of
                 if u.moving.is_none() {
+                    let guide = std::mem::take(&mut u.cfg.lattice);
                     u.cfg = env.def.cfg;
                     u.nodes = env.def.nodes;
                     u.activity = env.def.activity;
@@ -1794,10 +1825,21 @@ fn listen_hub(
                         }
                     }
                     u.recompute_layout();
+                    // another guide puts the nodes elsewhere: go there
+                    if u.cfg.lattice != guide {
+                        u.show_all(area.width() as f64, area.height() as f64);
+                    }
                 }
             }
             area.queue_draw();
         }
+        // the hub is gone: say so, rather than drop what is done from here on
+        {
+            let mut u = ui.borrow_mut();
+            u.hub = None;
+            u.alone = true;
+        }
+        area.queue_draw();
     });
 }
 
@@ -2036,26 +2078,16 @@ fn resolve_vd_config() -> PathBuf {
     tmp
 }
 
-/// How long to wait for the hub before opening without it.
-const HUB_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
-
 /// The map `def` from the hub, if `$FLAGMAN_HUB` names a socket we can reach.
 /// The write stream is kept (to report events back) and the reader is kept (to
 /// take the hub's later `def` updates). `None` → use the files.
 fn from_hub() -> Option<(HubDef, UnixStream, BufReader<UnixStream>)> {
     let path = std::env::var("FLAGMAN_HUB").ok()?;
-    // the hub is started with the window, and takes a moment
-    let begun = std::time::Instant::now();
-    let stream = loop {
-        match UnixStream::connect(&path) {
-            Ok(s) => break s,
-            Err(_) if begun.elapsed() < HUB_WAIT => {
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            Err(e) => {
-                eprintln!("flagman-window: no hub at {path} ({e}); using the files");
-                return None;
-            }
+    let stream = match hub::connect(&path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("flagman-window: no hub at {path} ({e}); using the files");
+            return None;
         }
     };
     let mut reader = BufReader::new(stream.try_clone().ok()?);
@@ -2114,6 +2146,7 @@ fn load_ui(nodes_path: &Path) -> (Ui, Option<BufReader<UnixStream>>) {
         .ok()
         .and_then(|s| serde_json::from_str::<Activity>(&s).ok())
         .map_or_else(Vec::new, |a| a.moves);
+    ui.alone = true;
     (ui, None)
 }
 
@@ -2155,10 +2188,19 @@ fn build_ui(app: &Application) {
 }
 
 fn main() -> glib::ExitCode {
-    let app = Application::builder().application_id(APP_ID).build();
+    let key = hub::map_key();
+    if std::env::var_os("FLAGMAN_HUB").is_none() {
+        // SAFETY: nothing else runs yet
+        unsafe { std::env::set_var("FLAGMAN_HUB", hub::socket_path(&key)) };
+    }
+    // one window for each map; the plain id is what the desktop entry names
+    let id = if key.is_empty() { APP_ID.to_string() } else { format!("{APP_ID}.m{}", &key[1..]) };
+    let app = Application::builder().application_id(id).build();
     app.connect_startup(|_| load_css());
     app.connect_activate(build_ui);
-    app.run()
+    let code = app.run();
+    hub::stop();
+    code
 }
 
 #[cfg(test)]

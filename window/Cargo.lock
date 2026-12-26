@@ -116,6 +116,7 @@ dependencies = [
  "async-channel",
  "cairo-rs",
  "gtk4",
+ "libc",
  "serde",
  "serde_json",
  "vte4",

@@ -149,9 +149,10 @@ State: flagman is its own git repo with
   (`nix build .#hub`, `.#window`, `.#engine`; the default is the app: launcher, desktop entry, icon):
   the hub is an escript with the example compiled in, the window has VisiData and tmux on its PATH.
   Their tests run in the build.
-  A **`run/flagman`** launcher starts the hub and window from the checkout. A second
-  start shows the window there is, and a second hub ends at once: the socket
-  (`$XDG_RUNTIME_DIR/flagman.sock`) answers. The table's tmux session is taken up again only if it was
+  The **window starts its hub** (`window/src/hub.rs`)
+  and ends it, so every way of starting it is the whole app: the menu, `run/flagman`, `cargo run`. One
+  map has one window, one hub (`$XDG_RUNTIME_DIR/flagman.sock`, a second ends at once) and one table;
+  another map (`$FLAGMAN_NODES`) has its own. Without a hub the map says so. The table's tmux session is taken up again only if it was
   started with the same plugin, rows and hub. Deps are
   **pinned**: `flake.lock` + `window/Cargo.lock` are committed, the hub has none.
 

@@ -14,10 +14,11 @@ The name is from the *flag manifold*; `flag` keeps a fresh initial.
 
 Needs [Nix](https://nixos.org) with flakes.
 
-- **Install**: `nix profile install .` — then `flagman`, or flagman in the application menu. (To
+- **Install**: `nix profile add .` — then `flagman`, or flagman in the application menu. (To
   try it first: `nix run .`; to take a newer checkout: `nix profile upgrade flagman`.)
-- **From the checkout**, the window and the hub together: `./run/flagman`
-- **The window alone** (reads the files directly, no hub): `nix develop .#window -c cargo run`
+- **From the checkout**: `./run/flagman`, or `nix develop .#window -c cargo run` in `window/`
+- **Another map**: set `FLAGMAN_NODES` (and `FLAGMAN_MAP`) to its files. Each map has a window, a hub and
+  a table of its own.
 - **The engine's tests**: `nix develop .#default -c bash -c 'cd haskell && cabal test'`
 - **The hub's tests**: `nix develop .#hub -c bash -c 'cd hub && mix test --no-start'`
 
