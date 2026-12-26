@@ -23,6 +23,10 @@
 -- minted from the endpoints (@A_B@, @B_merge@) with a numeric suffix on a clash,
 -- so the output is a pure function of the input.
 --
+-- @direct@ is __idempotent__: it first takes an already directed map back to its
+-- source diagram ('undirect'), so running it again, or after new arcs were
+-- added, derives the same nodes afresh instead of reifying the reified.
+--
 -- @direct@ settles the graph; the picture comes later, and in stages. The
 -- @derived@ flag is what lets @place@ stage it (docs/issues.md): the
 -- mermaid-known nodes (@derived = false@) are seated first — equidistant around
@@ -32,6 +36,7 @@
 -- parameters (its \"answers\", as in self_tools' @fire@) are not set here.
 module Flagman.Direct
   ( direct
+  , undirect
   ) where
 
 import           Data.List       (foldl', nub)
@@ -45,8 +50,9 @@ import           Flagman.L0      (L0 (..), Node (..))
 -- | Reify every edge, then merge the relations that converge. Fails if an arc
 -- endpoint or a @within@ names a node that is not in the map.
 direct :: L0 -> Either String L0
-direct l0 = do
-  let srcNodes = l0Nodes l0
+direct input = do
+  let l0       = undirect input
+      srcNodes = l0Nodes l0
       ids0     = S.fromList (map nodeId srcNodes)
       withinOf = M.fromList [(nodeId n, nodeWithin n) | n <- srcNodes]
   mapM_ (checkId ids0 "arc endpoint") (concatMap (\(a, b) -> [a, b]) (l0Arcs l0))
@@ -62,6 +68,34 @@ direct l0 = do
       { l0Nodes = srcNodes ++ relNodes ++ mrgNodes
       , l0Arcs  = mergedArcs ++ containArcs
       }
+
+-- | The source diagram of a directed map: drop the derived nodes, join each path
+-- through them back into one arc, and drop the bare containment arcs (they are
+-- re-derived from @within@). A map that was never directed is returned as is.
+--
+-- In a directed map a bare arc @P → child@ is containment, as a relation between
+-- the two would have been reified. An arc that names an unknown node is kept, so
+-- @direct@ still reports it.
+undirect :: L0 -> L0
+undirect l0
+  | directed  = l0 { l0Nodes = srcNodes, l0Arcs = concatMap contract (l0Arcs l0) }
+  | otherwise = l0
+  where
+    srcNodes    = filter (not . nodeDerived) (l0Nodes l0)
+    derivedIds  = S.fromList [nodeId n | n <- l0Nodes l0, nodeDerived n]
+    containment = S.fromList [(p, nodeId n) | n <- srcNodes, Just p <- [nodeWithin n]]
+    -- With no derived node, only a map of nothing but containment is directed.
+    directed    = not (S.null derivedIds) || all (`S.member` containment) (l0Arcs l0)
+    outs        = M.fromListWith (flip (++)) [(a, [b]) | (a, b) <- l0Arcs l0]
+
+    contract (a, b)
+      | a `S.member` derivedIds       = []
+      | (a, b) `S.member` containment = []
+      | otherwise                     = [(a, t) | t <- follow S.empty b]
+    follow seen x
+      | x `S.notMember` derivedIds = [x]
+      | x `S.member` seen          = []
+      | otherwise = concatMap (follow (S.insert x seen)) (M.findWithDefault [] x outs)
 
 -- | Each arc @(a, b)@ → a relation node @r@ and arcs @a → r@, @r → b@.
 reify

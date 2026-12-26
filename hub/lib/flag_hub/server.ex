@@ -63,6 +63,7 @@ defmodule FlagHub.Server do
   def handle_cast({:event, %{"on" => "run", "verb" => "direct"}}, st) do
     case FlagHub.Model.run_direct(st.model) do
       {:ok, model} ->
+        FlagHub.Model.write_map(model)
         raw = FlagHub.Model.write_nodes(model)
         rev = st.rev + 1
         broadcast(st.panes, model, rev)
@@ -79,6 +80,7 @@ defmodule FlagHub.Server do
   def handle_cast({:event, %{"on" => "run", "verb" => "guide", "args" => %{"lattice" => l}}}, st)
       when is_binary(l) do
     model = %{st.model | cfg: Map.put(st.model.cfg, "lattice", l)}
+    FlagHub.Model.write_map(model)
     rev = st.rev + 1
     broadcast(st.panes, model, rev)
     Logger.info("flag-hub: guide -> #{l} (rev #{rev})")

@@ -6,7 +6,7 @@ module Main (main) where
 import           Data.List       (sort)
 import           Data.Text       (Text)
 import qualified Data.Text       as T
-import           Flagman.Direct  (direct)
+import           Flagman.Direct  (direct, undirect)
 import           Flagman.L0      (L0 (..), Node (..))
 import           Flagman.Mermaid (fromMermaid)
 import           System.Exit     (exitFailure)
@@ -93,12 +93,39 @@ containChecks (Right l0) =
      , ("containment arc is bare (svc not reified)", "svc_ord" `notElem` ids)
      ]
 
+-- @direct@ is idempotent, and @undirect@ takes its result back to the source.
+idempotentChecks :: String -> Either String L0 -> [(String, Bool)]
+idempotentChecks name src =
+  [ (name <> ": direct twice = once", (src >>= direct >>= direct) == once && ok once)
+  , (name <> ": undirect inverts direct", fmap undirect once == src)
+  ]
+  where
+    once = src >>= direct
+    ok   = either (const False) (const True)
+
+-- An arc added to an already directed map is reified; the rest is unchanged.
+addArcCheck :: [(String, Bool)]
+addArcCheck =
+  [ ( "arc added after direct = arc added before"
+    , (src >>= direct >>= direct . add) == (src >>= direct . add)
+    )
+  ]
+  where
+    src    = fromMermaid converge
+    add l0 = l0 { l0Arcs = l0Arcs l0 ++ [("a", "b")] }
+
 main :: IO ()
 main = do
   let imported = fromMermaid sample
       directed = fromMermaid converge >>= direct
       contained = fromMermaid sample >>= direct
       checks   = importChecks imported ++ directChecks directed ++ containChecks contained
+                   ++ idempotentChecks "converge" (fromMermaid converge)
+                   ++ idempotentChecks "orders" imported
+                   ++ idempotentChecks "containment only"
+                        (Right (L0 "c" [ Node "p" Nothing "grey" Nothing False
+                                       , Node "k" Nothing "grey" (Just "p") False ] []))
+                   ++ addArcCheck
       bad      = [name | (name, ok) <- checks, not ok]
   if null bad
     then putStrLn "ok"

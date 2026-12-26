@@ -130,8 +130,9 @@ State: flagman is its own git repo with
   (name, lattice, cell, arcs). The committed `window/examples/orders.*` are **read-only seeds**: a
   plain run reads/writes a working copy at `$XDG_DATA_HOME/flagman/orders.nodes.jsonl` (the window
   and hub compute the same path; seeded from the example when missing), so running never dirties
-  the repo. Override with `$FLAGMAN_NODES` / `$FLAGMAN_MAP`; the font with `$FLAGMAN_FONT`. Delete
-  the working copy to reset it;
+  the repo. Override with `$FLAGMAN_NODES` / `$FLAGMAN_MAP`; the font with `$FLAGMAN_FONT`. The
+  map config (lattice, arcs) is saved beside the rows as `orders.map.json`, by the hub, on a
+  `direct` or a guide change. Delete the rows' working copy to reset both;
 - the **hub** (`hub/`, `flag_hub`, Elixir/OTP, no deps): a small flagman hub — chosen with taro
   over reusing tezcatlipoca's bus now. It listens on a Unix socket (`$FLAGMAN_HUB`, else
   `$TMPDIR/flagman.sock`), speaks newline-delimited JSON (the pane contract of `ui.md`), reads the
@@ -178,6 +179,6 @@ The button pane is a **dropdown** (a `MenuButton`) built from a command catalog
 Still to come: **overlay / compare versions**, then an `activity.json` driving movement arrows (a
 `<g>` layer over the base); more commands in the catalog (`place`, `fit`, a sequence); concentric placement by structure (depth → ring) rather than node
 order; honeycomb; the full **palette**; the **dictionary** (the most coupled — VisiData cell ↔ hub
-↔ pane); and `fit` proper (cell size from the labels). `direct` is not yet idempotent (pressing it
-twice reifies again); directed arcs and the lattice live in the hub's memory, not persisted to
-`map.json` yet; `reflect` is window-local (the hub does not own the versions store yet).
+↔ pane); and `fit` proper (cell size from the labels). `direct` is idempotent (it first takes a
+directed map back to its source, `undirect`), but it does not carry an arc's `dash` / `head` onto
+the reified arcs (they fall to the defaults); `reflect` is window-local (the hub does not own the versions store yet).

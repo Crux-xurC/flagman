@@ -3,11 +3,17 @@ defmodule FlagHub.Model do
   The map model and the operations on it. The hub holds one model and writes the
   node rows JSONL back — the file both the map and VisiData read (the hub is the
   writer for map-origin edits; a VisiData save is picked up by the server's file
-  watch). Pure functions over `%{cfg: map-config, nodes: [row, ...]}`.
+  watch). The map config (name, lattice, arcs) is kept in a file beside the rows,
+  so a `direct` or a guide change survives a restart. Pure functions over
+  `%{cfg: map-config, nodes: [row, ...]}`.
   """
 
   @doc "Load the model from the canonical store."
-  def load, do: %{cfg: map_config(), nodes: parse_nodes(read_nodes_raw())}
+  def load do
+    # rows first: seeding them resets the config beside them
+    nodes = parse_nodes(read_nodes_raw())
+    %{cfg: map_config(), nodes: nodes}
+  end
 
   @doc "The map pane message for a client (docs/ui.md pane contract)."
   def map_message(model, rev) do
@@ -29,8 +35,9 @@ defmodule FlagHub.Model do
   Run `direct` over the whole map: assemble L0 from the model, pass it to the
   `flag-direct` binary, and take the directed graph back (reified relation /
   merge nodes, containment arcs). `{:ok, model}` with the new nodes and arcs, or
-  `{:error, output}`. Source nodes keep their `at`; the new nodes have none, so
-  the window's `place` positions them.
+  `{:error, output}`. A node that was already there keeps its row (`at`, colour,
+  any extra column); the new nodes have no `at`, so the window's `place`
+  positions them. Running it again changes nothing.
   """
   def run_direct(model) do
     l0 = to_l0(model)
@@ -50,20 +57,21 @@ defmodule FlagHub.Model do
   end
 
   defp to_l0(model) do
-    nodes = Enum.map(model.nodes, &Map.take(&1, ["id", "label", "color", "within"]))
+    nodes = Enum.map(model.nodes, &Map.take(&1, ["id", "label", "color", "within", "derived"]))
     arcs = Enum.map(model.cfg["arcs"] || [], fn a -> [a["from"], a["to"]] end)
     %{"map" => model.cfg["name"] || "map", "nodes" => nodes, "arcs" => arcs}
   end
 
   defp apply_directed(model, directed) do
-    at_by_id = Map.new(model.nodes, fn n -> {n["id"], n["at"]} end)
+    row_by_id = Map.new(model.nodes, fn n -> {n["id"], n} end)
 
     nodes =
       Enum.map(directed["nodes"], fn n ->
-        case at_by_id[n["id"]] do
-          nil -> n
-          at -> Map.put(n, "at", at)
-        end
+        # `within` is the engine's to say; blanks do not hide its defaults
+        kept =
+          for {k, v} <- row_by_id[n["id"]] || %{}, k != "within", v != nil, into: %{}, do: {k, v}
+
+        Map.merge(n, kept)
       end)
 
     arcs = Enum.map(directed["arcs"], fn [f, t] -> %{"from" => f, "to" => t} end)
@@ -104,12 +112,23 @@ defmodule FlagHub.Model do
     raw
   end
 
+  @doc "Write the map config (all but the rows) beside them, replacing it whole."
+  def write_map(model) do
+    path = map_path()
+    tmp = path <> ".tmp"
+    File.write!(tmp, JSON.encode!(model.cfg) <> "\n")
+    File.rename!(tmp, path)
+  end
+
   # --- the store ------------------------------------------------------------
 
+  # the working copy, else the committed example (read, never written)
   defp map_config do
-    case File.read(map_path()) do
+    with {:error, _} <- File.read(map_path()),
+         {:error, _} <- File.read("../window/examples/orders.map.json") do
+      %{"name" => "map", "lattice" => "grid", "cell" => [64, 64], "arcs" => []}
+    else
       {:ok, s} -> JSON.decode!(s)
-      _ -> %{"name" => "map", "lattice" => "grid", "cell" => [64, 64], "arcs" => []}
     end
   end
 
@@ -125,8 +144,14 @@ defmodule FlagHub.Model do
     end
   end
 
-  def map_path,
-    do: System.get_env("FLAGMAN_MAP") || "../window/examples/orders.map.json"
+  @doc """
+  The map config: `$FLAGMAN_MAP`, else the file beside the node rows
+  (`orders.nodes.jsonl` -> `orders.map.json`). The window computes the same path.
+  """
+  def map_path, do: System.get_env("FLAGMAN_MAP") || beside(nodes_path())
+
+  defp beside(nodes),
+    do: (nodes |> String.replace_suffix(".jsonl", "") |> String.replace_suffix(".nodes", "")) <> ".map.json"
 
   defp default_store do
     base = System.get_env("XDG_DATA_HOME") || Path.join(System.user_home!(), ".local/share")
@@ -145,6 +170,8 @@ defmodule FlagHub.Model do
           _ -> ""
         end
 
+      # fresh rows start from the example's arcs, not a former map's
+      File.rm(beside(store))
       File.write!(store, seed)
     end
 

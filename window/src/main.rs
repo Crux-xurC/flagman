@@ -1070,12 +1070,18 @@ fn load_css() {
     }
 }
 
-/// Read a store file from an env-named path, or fall back to the embedded copy.
-fn source(env: &str, embedded: &str) -> String {
-    std::env::var(env)
-        .ok()
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .unwrap_or_else(|| embedded.to_string())
+/// The map config's path: `$FLAGMAN_MAP`, else the file beside the node rows
+/// (`orders.nodes.jsonl` → `orders.map.json`). The hub, which writes it,
+/// computes the same path.
+fn resolve_map_path(nodes_path: &Path) -> PathBuf {
+    std::env::var_os("FLAGMAN_MAP").map_or_else(|| map_beside(nodes_path), PathBuf::from)
+}
+
+fn map_beside(nodes_path: &Path) -> PathBuf {
+    let name = nodes_path.file_name().unwrap_or_default().to_string_lossy();
+    let stem = name.strip_suffix(".jsonl").unwrap_or(&name);
+    let stem = stem.strip_suffix(".nodes").unwrap_or(stem);
+    nodes_path.with_file_name(format!("{stem}.map.json"))
 }
 
 /// The default node store both the window and the hub compute, so they share
@@ -1107,6 +1113,8 @@ fn resolve_nodes_path() -> PathBuf {
             .iter()
             .find_map(|c| std::fs::read_to_string(c).ok())
             .unwrap_or_else(|| EMBEDDED_NODES.to_string());
+        // fresh rows start from the example's arcs, not a former map's
+        let _ = std::fs::remove_file(map_beside(&store));
         let _ = std::fs::write(&store, seed);
     }
     store
@@ -1157,7 +1165,9 @@ fn load_ui(nodes_path: &Path) -> (Ui, Option<BufReader<UnixStream>>) {
         return (Ui::new(cfg, nodes, font, Some(stream)), Some(reader));
     }
 
-    let cfg: MapConfig = match serde_json::from_str(&source("FLAGMAN_MAP", EMBEDDED_MAP)) {
+    let map_src = std::fs::read_to_string(resolve_map_path(nodes_path))
+        .unwrap_or_else(|_| EMBEDDED_MAP.to_string());
+    let cfg: MapConfig = match serde_json::from_str(&map_src) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("flagman-window: bad map config: {e}");
@@ -1243,6 +1253,13 @@ mod tests {
         assert!(svg.contains("<svg"), "an svg element is written");
         assert!(svg.len() > 200, "the svg has content");
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn the_map_config_sits_beside_the_rows() {
+        let beside = |p: &str| map_beside(Path::new(p));
+        assert_eq!(beside("/d/orders.nodes.jsonl"), Path::new("/d/orders.map.json"));
+        assert_eq!(beside("/d/rows.jsonl"), Path::new("/d/rows.map.json"));
     }
 
     #[test]

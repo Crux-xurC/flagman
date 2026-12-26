@@ -17,6 +17,7 @@ Needs [Nix](https://nixos.org) with flakes.
 - **Everything together** (the window and the hub, live both ways): `./run/flagman`
 - **The window alone** (reads the files directly, no hub): `nix develop .#window -c cargo run`
 - **The engine's tests**: `nix develop .#default -c bash -c 'cd haskell && cabal test'`
+- **The hub's tests**: `nix develop .#hub -c bash -c 'cd hub && mix test --no-start'`
 
 An optional desktop entry can register it in your application menu (`Exec` pointing at
 `run/flagman`).
