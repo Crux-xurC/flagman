@@ -154,6 +154,25 @@ struct Ui {
     pointer: (f64, f64),
     /// the pan at the start of a middle-button drag.
     drag_pan: Option<(f64, f64)>,
+    /// a reflected version laid under the map, to compare (`#commands`).
+    overlay: Option<Box<Overlay>>,
+}
+
+/// A version drawn faintly under the live map.
+struct Overlay {
+    seq: u64,
+    map: Ui,
+}
+
+/// What changed from a version to the live map. `added` / `moved` are drawn on
+/// the live map, `removed` on the version's.
+#[derive(Debug, Default, PartialEq)]
+struct Diff {
+    moved: Vec<String>,
+    added: Vec<String>,
+    removed: Vec<String>,
+    arcs_added: usize,
+    arcs_removed: usize,
 }
 
 impl Ui {
@@ -170,6 +189,7 @@ impl Ui {
             zoom: 1.0,
             pointer: (0.0, 0.0),
             drag_pan: None,
+            overlay: None,
         };
         ui.recompute_layout();
         ui
@@ -246,6 +266,37 @@ impl Ui {
             self.placed.get(id).copied()
         } else {
             n.at.or_else(|| self.placed.get(id).copied())
+        }
+    }
+
+    /// What changed since `old`. Places are compared in pixels, so two lattices
+    /// compare too; a container has no place of its own (it is a region).
+    fn diff_from(&self, old: &Ui) -> Diff {
+        let ids = |u: &Ui| u.nodes.iter().map(|n| n.id.clone()).collect::<HashSet<_>>();
+        let arcs = |u: &Ui| {
+            u.cfg.arcs.iter().map(|a| (a.from.clone(), a.to.clone())).collect::<HashSet<_>>()
+        };
+        let only = |u: &Ui, other: &HashSet<String>| {
+            u.nodes.iter().map(|n| n.id.clone()).filter(|id| !other.contains(id)).collect()
+        };
+        let (new_ids, old_ids) = (ids(self), ids(old));
+        let (new_arcs, old_arcs) = (arcs(self), arcs(old));
+        let parents = self.parents();
+        let moved = |id: &String| match (self.center(id), old.center(id)) {
+            (Some(a), Some(b)) => (a.0 - b.0).hypot(a.1 - b.1) > 0.5,
+            _ => false,
+        };
+        Diff {
+            moved: self
+                .nodes
+                .iter()
+                .map(|n| n.id.clone())
+                .filter(|id| !parents.contains(id) && moved(id))
+                .collect(),
+            added: only(self, &old_ids),
+            removed: only(old, &new_ids),
+            arcs_added: new_arcs.difference(&old_arcs).count(),
+            arcs_removed: old_arcs.difference(&new_arcs).count(),
         }
     }
 
@@ -393,7 +444,61 @@ fn draw(ui: &Ui, cr: &Context, w: i32, h: i32) {
         let _ = cr.stroke();
     }
 
-    // containment regions (a parent shown as a shaded box around its children)
+    draw_regions(ui, cr);
+
+    // the compared version: under the arcs and nodes, over the opaque regions
+    let diff = ui.overlay.as_ref().map(|o| ui.diff_from(&o.map));
+    if let (Some(o), Some(diff)) = (&ui.overlay, &diff) {
+        cr.push_group();
+        draw_regions(&o.map, cr);
+        draw_graph(&o.map, cr);
+        if cr.pop_group_to_source().is_ok() {
+            let _ = cr.paint_with_alpha(0.35);
+        }
+        draw_rings(&o.map, cr, &diff.removed, (0.898, 0.376, 0.376)); // red
+    }
+
+    draw_graph(ui, cr);
+    if let Some(diff) = &diff {
+        draw_rings(ui, cr, &diff.added, (0.341, 0.851, 0.545)); // green
+    }
+
+    let _ = cr.restore();
+
+    // the comparison in numbers, in screen space
+    if let (Some(o), Some(d)) = (&ui.overlay, &diff) {
+        cr.select_font_face(&ui.font, FontSlant::Normal, FontWeight::Normal);
+        cr.set_font_size(12.0);
+        cr.set_source_rgb(0.890, 0.698, 0.290);
+        cr.move_to(10.0, 20.0);
+        let _ = cr.show_text(&format!(
+            "vs version {}: {} moved, nodes +{} -{}, arcs +{} -{}",
+            o.seq,
+            d.moved.len(),
+            d.added.len(),
+            d.removed.len(),
+            d.arcs_added,
+            d.arcs_removed
+        ));
+    }
+}
+
+/// A ring around each named node (containers, drawn as regions, have none).
+fn draw_rings(ui: &Ui, cr: &Context, ids: &[String], (r, g, b): (f64, f64, f64)) {
+    let parents = ui.parents();
+    cr.set_source_rgb(r, g, b);
+    cr.set_line_width(2.0);
+    for id in ids.iter().filter(|id| !parents.contains(*id)) {
+        if let Some((x, y)) = ui.center(id) {
+            cr.new_sub_path();
+            cr.arc(x, y, NODE_R + 6.5, 0.0, TAU);
+            let _ = cr.stroke();
+        }
+    }
+}
+
+/// Containment regions: a parent shown as a shaded box around its children.
+fn draw_regions(ui: &Ui, cr: &Context) {
     let parents = ui.parents();
     for p in &parents {
         let kids = ui.children_of(p);
@@ -420,8 +525,11 @@ fn draw(ui: &Ui, cr: &Context, w: i32, h: i32) {
         cr.move_to(x0 + 6.0, y0 + 14.0);
         let _ = cr.show_text(p);
     }
+}
 
-    // arcs
+/// The arcs, and the nodes over them.
+fn draw_graph(ui: &Ui, cr: &Context) {
+    let parents = ui.parents();
     for a in &ui.cfg.arcs {
         if let (Some(from), Some(to)) = (ui.center(&a.from), ui.center(&a.to)) {
             draw_arc(cr, from, to, a.head, a.dash, ui.cfg.cell[0].max(16.0));
@@ -437,8 +545,6 @@ fn draw(ui: &Ui, cr: &Context, w: i32, h: i32) {
         let sel = ui.selected.as_deref() == Some(n.id.as_str());
         draw_node(cr, c, &n.color, &n.id, n.label.as_deref(), &ui.font, sel);
     }
-
-    let _ = cr.restore();
 }
 
 fn draw_arc(cr: &Context, (x1, y1): (f64, f64), (x2, y2): (f64, f64), head: bool, dash: bool, cell: f64) {
@@ -631,25 +737,32 @@ fn dispatch(ui: &Rc<RefCell<Ui>>, cmd: &Cmd) {
     ui.borrow().emit(serde_json::Value::Object(msg));
 }
 
-/// A reusable dropdown: a button holding a list; each item runs its callback.
-fn dropdown(title: &str, items: Vec<(String, Box<dyn Fn()>)>) -> gtk::MenuButton {
-    let popover = gtk::Popover::new();
-    let list = GtkBox::new(Orientation::Vertical, 2);
-    for (label, act) in items {
-        let item = gtk::Button::with_label(&label);
-        item.add_css_class("flat");
-        let popover = popover.clone();
-        item.connect_clicked(move |_| {
-            act();
-            popover.popdown();
-        });
-        list.append(&item);
-    }
-    popover.set_child(Some(&list));
+/// A dropdown's entry: its label and what it runs.
+type Item = (String, Box<dyn Fn()>);
 
+/// A reusable dropdown: a button holding a list; each item runs its callback.
+/// The items are asked for each time it opens, so the list may change.
+fn dropdown(title: &str, items: impl Fn() -> Vec<Item> + 'static) -> gtk::MenuButton {
     let mb = gtk::MenuButton::new();
     mb.set_label(title);
-    mb.set_popover(Some(&popover));
+    mb.set_create_popup_func(move |mb| {
+        let popover = gtk::Popover::new();
+        let list = GtkBox::new(Orientation::Vertical, 2);
+        for (label, act) in items() {
+            let item = gtk::Button::with_label(&label);
+            item.add_css_class("flat");
+            let popover = popover.downgrade();
+            item.connect_clicked(move |_| {
+                act();
+                if let Some(p) = popover.upgrade() {
+                    p.popdown();
+                }
+            });
+            list.append(&item);
+        }
+        popover.set_child(Some(&list));
+        mb.set_popover(Some(&popover));
+    });
     mb.set_valign(gtk::Align::Start);
     mb
 }
@@ -657,7 +770,7 @@ fn dropdown(title: &str, items: Vec<(String, Box<dyn Fn()>)>) -> gtk::MenuButton
 /// The button pane: map-level commands as a dropdown (a compact palette) — the
 /// hub runs them, or a `local` verb runs here. Per-element edits stay in the
 /// table and the map (docs/ui.md#commands).
-fn button_pane(ui: Rc<RefCell<Ui>>) -> GtkBox {
+fn button_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> GtkBox {
     let b = GtkBox::new(Orientation::Vertical, 0);
     b.add_css_class("pane");
     b.set_hexpand(true);
@@ -673,25 +786,74 @@ fn button_pane(ui: Rc<RefCell<Ui>>) -> GtkBox {
     body.set_margin_start(8);
     body.set_margin_end(8);
 
-    let items: Vec<(String, Box<dyn Fn()>)> = commands()
-        .into_iter()
-        .map(|cmd| {
-            let ui = ui.clone();
-            let label = cmd.label.clone();
-            let act: Box<dyn Fn()> = Box::new(move || dispatch(&ui, &cmd));
-            (label, act)
-        })
-        .collect();
-    body.append(&dropdown("commands", items));
+    let catalog = commands();
+    {
+        let ui = ui.clone();
+        body.append(&dropdown("commands", move || {
+            catalog
+                .iter()
+                .cloned()
+                .map(|cmd| {
+                    let ui = ui.clone();
+                    let label = cmd.label.clone();
+                    let act: Box<dyn Fn()> = Box::new(move || dispatch(&ui, &cmd));
+                    (label, act)
+                })
+                .collect()
+        }));
+    }
+    let area = area.clone();
+    body.append(&dropdown("versions", move || version_items(&ui, &area)));
 
     b.append(&body);
     b
 }
 
+/// The versions of this map, newest first: each lays itself under the map to
+/// compare; `off` takes the comparison away.
+fn version_items(ui: &Rc<RefCell<Ui>>, area: &DrawingArea) -> Vec<Item> {
+    let item = |label: String, seq: Option<u64>| -> Item {
+        let (ui, area) = (ui.clone(), area.clone());
+        let act = move || {
+            let overlay = seq.map(|s| load_version(&ui.borrow(), s)).transpose();
+            match overlay {
+                Ok(o) => ui.borrow_mut().overlay = o.map(Box::new),
+                Err(e) => eprintln!("flagman-window: compare failed: {e}"),
+            }
+            area.queue_draw();
+        };
+        (label, Box::new(act))
+    };
+    let u = ui.borrow();
+    let mut seqs = version_seqs(&versions_dir(), &version_base(&u));
+    seqs.reverse();
+    let mut items = Vec::new();
+    if u.overlay.is_some() {
+        items.push(item("off".into(), None));
+    }
+    if seqs.is_empty() {
+        items.push(("none yet (run reflect)".into(), Box::new(|| {}) as Box<dyn Fn()>));
+    }
+    items.extend(seqs.into_iter().map(|s| item(format!("compare: {s}"), Some(s))));
+    items
+}
+
+/// Read version `seq` of the map back (its JSON is a map `def`).
+fn load_version(ui: &Ui, seq: u64) -> Result<Overlay, String> {
+    let path = versions_dir().join(format!("{}.{seq}.json", version_base(ui)));
+    let src = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    overlay_from(&src, seq, &ui.font).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn overlay_from(src: &str, seq: u64, font: &str) -> Result<Overlay, String> {
+    let def: HubDef = serde_json::from_str(src).map_err(|e| e.to_string())?;
+    Ok(Overlay { seq, map: Ui::new(def.cfg, def.nodes, font.to_string(), None) })
+}
+
 /// The map pane: a tag over a cairo DrawingArea that draws the scene and reads
 /// the select-then-verb interaction (docs/ui.md#d-map-interaction). When a hub
 /// reader is given, it also takes the hub's later `def` updates.
-fn map_pane(ui: Rc<RefCell<Ui>>, reader: Option<BufReader<UnixStream>>) -> GtkBox {
+fn map_pane(ui: Rc<RefCell<Ui>>, reader: Option<BufReader<UnixStream>>) -> (GtkBox, DrawingArea) {
     let b = GtkBox::new(Orientation::Vertical, 0);
     b.add_css_class("pane");
     b.set_hexpand(true);
@@ -869,7 +1031,7 @@ fn map_pane(ui: Rc<RefCell<Ui>>, reader: Option<BufReader<UnixStream>>) -> GtkBo
     }
 
     b.append(&area);
-    b
+    (b, area)
 }
 
 /// Take the hub's `def` updates on a reader thread and apply them on the main
@@ -922,7 +1084,7 @@ fn listen_hub(area: &DrawingArea, ui: Rc<RefCell<Ui>>, mut reader: BufReader<Uni
 const KEEP_VERSIONS: usize = 8;
 
 /// Render the current map to an SVG file (cairo's SVG surface), from the
-/// identity view (not the current pan / zoom).
+/// identity view (not the current pan / zoom) and without a compared version.
 fn render_svg(ui: &mut Ui, path: &Path) -> Result<(), String> {
     let (w, h) = (1200.0, 900.0);
     let surface =
@@ -931,7 +1093,9 @@ fn render_svg(ui: &mut Ui, path: &Path) -> Result<(), String> {
     let (pan, zoom) = (ui.pan, ui.zoom);
     ui.pan = (0.0, 0.0);
     ui.zoom = 1.0;
+    let overlay = ui.overlay.take();
     draw(ui, &cr, w as i32, h as i32);
+    ui.overlay = overlay;
     ui.pan = pan;
     ui.zoom = zoom;
     surface.finish();
@@ -986,14 +1150,7 @@ fn snapshot_json(ui: &Ui) -> String {
 fn reflect(ui: &mut Ui) -> Result<PathBuf, String> {
     let dir = versions_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let safe: String = ui
-        .cfg
-        .name
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { '_' })
-        .collect();
-    let base = format!("flagman+{safe}");
-
+    let base = version_base(ui);
     let seqs = version_seqs(&dir, &base);
     let seq = seqs.last().copied().unwrap_or(0) + 1;
     let svg = dir.join(format!("{base}.{seq}.svg"));
@@ -1013,6 +1170,12 @@ fn reflect(ui: &mut Ui) -> Result<PathBuf, String> {
         }
     }
     Ok(svg)
+}
+
+/// The stem of this map's version files: `flagman+<name>`.
+fn version_base(ui: &Ui) -> String {
+    let safe = |c: char| if c.is_alphanumeric() { c } else { '_' };
+    format!("flagman+{}", ui.cfg.name.chars().map(safe).collect::<String>())
 }
 
 /// The existing version sequence numbers for `base`, ascending.
@@ -1201,10 +1364,10 @@ fn build_ui(app: &Application) {
     let ui = Rc::new(RefCell::new(ui_data));
     let title = format!("flagman — {}", ui.borrow().cfg.name);
 
-    let map = map_pane(ui.clone(), reader);
+    let (map, area) = map_pane(ui.clone(), reader);
     let table = table_pane(&nodes_path);
     let dictionary = pane("dictionary", "1.2.2", "declarative");
-    let button = button_pane(ui.clone());
+    let button = button_pane(ui.clone(), &area);
     let palette = pane("palette", "2.2.1", "declarative · dialogue swaps in");
 
     // Initial divider positions: default-size fractions of the skin ratios.
@@ -1260,6 +1423,49 @@ mod tests {
         let beside = |p: &str| map_beside(Path::new(p));
         assert_eq!(beside("/d/orders.nodes.jsonl"), Path::new("/d/orders.map.json"));
         assert_eq!(beside("/d/rows.jsonl"), Path::new("/d/rows.map.json"));
+    }
+
+    /// a → b, as (id, col) nodes on one row.
+    fn row_map(nodes: &[(&str, f64)], arcs: &[(&str, &str)]) -> Ui {
+        let def: HubDef = serde_json::from_value(json!({
+            "name": "t", "lattice": "grid", "cell": [64, 64],
+            "nodes": nodes.iter().map(|(id, x)| json!({"id": id, "at": [x, 1.0]})).collect::<Vec<_>>(),
+            "arcs": arcs.iter().map(|(f, t)| json!({"from": f, "to": t})).collect::<Vec<_>>(),
+        }))
+        .unwrap();
+        Ui::new(def.cfg, def.nodes, "monospace".into(), None)
+    }
+
+    #[test]
+    fn a_version_compares_with_the_live_map() {
+        let old = row_map(&[("a", 1.0), ("b", 3.0), ("gone", 5.0)], &[("a", "b"), ("b", "gone")]);
+        let new = row_map(&[("a", 1.0), ("b", 4.0), ("new", 6.0)], &[("a", "b"), ("b", "new")]);
+        // through the JSON a reflect writes, as the window reads it back
+        let version = overlay_from(&snapshot_json(&old), 1, "monospace").unwrap();
+        assert_eq!(old.diff_from(&version.map), Diff::default(), "a version equals its map");
+        let expected = Diff {
+            moved: vec!["b".into()],
+            added: vec!["new".into()],
+            removed: vec!["gone".into()],
+            arcs_added: 1,
+            arcs_removed: 1,
+        };
+        assert_eq!(new.diff_from(&version.map), expected);
+    }
+
+    #[test]
+    fn a_reflected_svg_leaves_the_comparison_out() {
+        let dir = std::env::temp_dir().join(format!("flagman-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut ui = row_map(&[("a", 1.0)], &[]);
+        render_svg(&mut ui, &dir.join("plain.svg")).unwrap();
+        let old = row_map(&[("a", 2.0), ("gone", 5.0)], &[]);
+        ui.overlay = Some(Box::new(Overlay { seq: 1, map: old }));
+        render_svg(&mut ui, &dir.join("compared.svg")).unwrap();
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap().len();
+        assert_eq!(read("plain.svg"), read("compared.svg"));
+        assert!(ui.overlay.is_some(), "the comparison is still on");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -35,6 +35,8 @@ An optional desktop entry can register it in your application menu (`Exec` point
 - **live, both ways** — a move on the map shows in the table; an edit in the table shows on
   the map; through the hub, the single writer.
 - **reflect** — snapshot the current map as a versioned `JSON + SVG` pair.
+- **compare** — lay a reflected version under the live map, with what was added, removed and
+  moved (the `versions` dropdown).
 
 ## The idea
 
@@ -67,7 +69,7 @@ pipeline runs through the hub.
 ## Status
 
 Early. The pipeline, the window, the hub and the table work end to end, both directions live.
-Still to come: version overlay and a movement log, the full command palette, the dictionary,
+Still to come: a movement log, the full command palette, the dictionary,
 the honeycomb lattice, and packaging (an installable app). See `docs/issues.md`.
 
 ## Read in this order

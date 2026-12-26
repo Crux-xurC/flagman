@@ -176,7 +176,9 @@ The **button** pane (`2.1.1`, was `command`) carries map-level commands (`D-butt
 The button pane is a **dropdown** (a `MenuButton`) built from a command catalog
 (`window/commands.json`) by two reusable pieces — `commands()` (the catalog provider) and
 `dropdown()` (the widget); a `local` verb (`reflect`) runs in the window, the rest send `run`.
-Still to come: **overlay / compare versions**, then an `activity.json` driving movement arrows (a
+A second dropdown, **versions**, compares: it lays a reflected version faintly under the live map
+(`Overlay` / `diff_from`), rings added nodes green and removed ones red, and counts the changes.
+Still to come: an `activity.json` driving movement arrows (a
 `<g>` layer over the base); more commands in the catalog (`place`, `fit`, a sequence); concentric placement by structure (depth → ring) rather than node
 order; honeycomb; the full **palette**; the **dictionary** (the most coupled — VisiData cell ↔ hub
 ↔ pane); and `fit` proper (cell size from the labels). `direct` is idempotent (it first takes a

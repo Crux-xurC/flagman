@@ -170,7 +170,8 @@ tezcatl). The JSON is the diagram with its current geometry; the SVG is cairo's 
 the geometry (coordinates, arc routes, a frame) is one *realization* and may differ between
 versions. So the check is topological (same ids + arcs), not pixel-identical; adding a column with
 no visual binding is the special case that also leaves the picture unchanged. Versions are
-compared by overlay — and, later, by an `activity.json` that records what moved, drawn as arrows
+compared by overlay — the button pane's `versions` dropdown lays one faintly under the live map,
+with added nodes ringed green, removed ones red, and the changes counted — and, later, by an `activity.json` that records what moved, drawn as arrows
 over the base (a `<g>` layer: SVG is append-safe at the end, so a layer never disturbs the one
 below). Reflect is done in the window (the SVG is cairo's, as with `place` / `fit`); the data
 pipeline stays in the hub.
