@@ -239,6 +239,60 @@ same places another way.
 
 **Not yet so in the program:** two complexifications cannot be composed yet, as `direct` is the only one on `map`.
 
+## A use as an adjunction: what is given, what is shown  {#d-adjoint}
+
+*Decided with taro; not built yet.*
+
+```
+        F: add the columns, all empty
+plain  <=>  map
+        U: forget them
+```
+
+A morphism of maps here takes rows to rows, keeps their ends, and keeps every value that is there; an empty one agrees
+with any. Then `F` is left adjoint to `U`: `F(P) → M` is the same as `P → U(M)`. Three things follow.
+
+- `U(F(P)) = P`: making a map of a plain one does nothing to it. Whatever is done in `map` is a change of the plain map
+  (a row added or deleted, its ends or its `id`), a change of columns over the same plain map, or one and then the other
+  (`i`: the row `n1`, then its `at`).
+- `B'` of `#d-complexify` is `A'` and `F(B)` joined along `F(A)`: the rows of `A` keep their values, new ones are empty. A
+  deletion goes the other way, so first `A'` is restricted to the rows that stay.
+- Adjunctions compose: `plain <=> map <=> direct`, and so on for what stands on these.
+
+**What is added is empty, not a default.** A default is the use's choice and does not come from the plain map. So a use has
+its **columns**, only what a person gave (or a source with the same ids), empty where nothing was; and what is
+**shown**, computed from them by named functions, never stored as given and not edited. A default changed later
+moves nothing that a person chose.
+
+```json
+{"name": "box", "on": "map",
+ "columns": {"shape": {"for": "node"}},
+ "shown":   {"shape_": {"for": "node", "fn": "square_if_empty", "of": ["shape"]},
+             "size_":  {"for": "node", "fn": "text_size", "of": ["label", "id", "shape_"]}}}
+```
+
+How a use is written:
+
+- **`for`** — the rows a column is on: `node`, `arrow`, `row` (either), `relation` (an arrow that is not containment), `merged` (a node
+  at which two or more relations arrive); or `map`, one value for the whole (`cell`, the lattice).
+- **`fn`** — a function of the program, by name; **`of`** — the columns it takes. Each function reaches its own `row`, the rows at its
+  `ends`, or `all`: so it is known what to compute again after an edit. What one shows, another may take, but not in a ring.
+- **A shown column's name ends in `_`**: beside `at`, which is empty for a node never moved, `at_` is where it is drawn. The table has
+  both, and tells what a person gave from what was computed. The table saves every column, so the hub drops those with `_`
+  when it reads: else a computed place would come back as one that a person gave. No given column's name ends so.
+
+The plain map has no shown column, and what is typed in `id`, `from` and `to` is its own, whichever map the table shows.
+
+```json
+{"name": "direct", "on": "map",
+ "columns": {"node": {"for": "relation"}, "merge": {"for": "merged"}},
+ "shown":   {"node_at_":  {"for": "relation", "fn": "midway", "of": ["at_", "node"]},
+             "merge_at_": {"for": "merged",   "fn": "midway", "of": ["at_", "merge"]}}}
+```
+
+`at` is empty already where no one gave it, and `place` says where the node is drawn, though no `at_` shows it yet. `direct` is not yet: it writes `[0,0]`
+where nothing was moved.
+
 ## `map` and `direct`  {#d-views}
 
 Rows are added and deleted in `map` only, which stands on the plain map (`#d-complexify`). `direct` stands on `map`
