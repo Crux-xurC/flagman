@@ -174,6 +174,22 @@ Interop with tezcatlipoca's `FILE.objects.jsonl` is a goal for L2, but by a **pa
 command** (the bus's tool protocol), not by flagman writing tezcatlipoca's files; whether L2
 *is* that format is open (`issues.md`).
 
+## The plain map and its views  {#d-views}
+
+What is stored is the **plain** map, as it was written or imported. It is the only one that is edited
+(decided with taro). Every other form is a **view**: a uniform transform, computed from the plain map
+each time it is shown and never written over it. `direct` is the first. So when a map `A` grows to `A'`,
+its views follow by the same rule, and what was in a view of `A` is in that of `A'` under the same id.
+
+A view stores only which one is shown (`view`) and what a person set in it by hand: its **places**, by id
+(`"places": {"direct": {"f1": [3, 2]}}`, in the map's config). A node with none there stands where the plain
+map has it, and one that only the view has is seated by `place`. The logged moves and the reflected versions
+are a view's own too. Colour and text are the plain map's: those of an arrow go to its node in `direct`.
+The lattice and the cell size are shared by all.
+
+A store from before the views, with `direct` written over it, is taken back to its plain map when the hub
+starts (`flag-direct undirect`); the former files stay beside it as `*.old`.
+
 ## The lattice  {#d-lattices}
 
 `place` snaps the nodes to one lattice (one map, one lattice; shown in the map's def, `ui.md`):

@@ -4,7 +4,8 @@
   { "verb": "fit",     "label": "fit: cells to the labels", "local": true },
   { "verb": "place",   "label": "place: all nodes on the guide", "local": true },
   { "verb": "unplace", "label": "place: undo", "local": true },
-  { "verb": "direct",  "label": "direct" },
+  { "verb": "view",    "label": "view: plain",  "args": { "view": "plain" } },
+  { "verb": "view",    "label": "view: direct", "args": { "view": "direct" } },
   { "verb": "guide",   "label": "guide: grid",       "args": { "lattice": "grid" } },
   { "verb": "guide",   "label": "guide: concentric", "args": { "lattice": "concentric" } }
 ]

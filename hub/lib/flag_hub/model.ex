@@ -6,7 +6,10 @@ defmodule FlagHub.Model do
   watch). Every row is an arrow, with `id`, `from` and `to`; one from itself to
   itself, all three the same, is a node (docs/ptopmap.md#d-identity). In the model
   the two are apart, as the panes take them: `nodes`, and the arcs in `cfg`.
-  The map config (name, lattice, cell) is kept in a file beside the rows, so a
+  What is stored is the **plain** map, as it was written. The other views
+  (`direct`) are computed from it each time they are shown, never written over it;
+  a view's own places are kept in `cfg["places"]` (docs/ptopmap.md#d-views).
+  The map config (name, lattice, cell, view) is kept in a file beside the rows, so a
   guide change survives a restart; so is the activity, the log of what moved. Pure functions over
   `%{cfg: map-config, nodes: [row, ...], activity: [move, ...]}`.
   """
@@ -34,17 +37,50 @@ defmodule FlagHub.Model do
       ids = for r <- rows, do: r["id"]
       keep_former()
       model = take_rows(model, rows ++ Enum.filter(former, &(&1["from"] in ids and &1["to"] in ids)))
-      write_nodes(model)
-      write_map(model)
-      model
+      written(model)
     else
       take_rows(model, rows)
     end
+    |> plain_again()
   end
 
-  # the files as they were, once, beside the new ones
+  # a store from before the views: `direct` was written over the plain map. Take it
+  # back, and show it as the view it now is, its nodes where they were.
+  defp plain_again(model) do
+    {made, nodes} = Enum.split_with(model.nodes, &(&1["derived"] == true))
+
+    with [_ | _] <- made, {:ok, %{"arcs" => arcs}} <- engine("undirect", model.nodes, model.cfg["arcs"]) do
+      keep_former()
+      node = Map.new(made, &{&1["id"], &1})
+      look = Map.new(model.cfg["arcs"], &{{&1["from"], &1["to"]}, looks(&1)})
+
+      arcs =
+        for %{"id" => id, "from" => from} = arc <- arcs do
+          # what was said on the arrow's node is said on the arrow
+          own = Map.reject(node[id] || %{}, fn {k, v} -> k in ["at", "within", "derived"] or v in [nil, "grey"] end)
+          own |> Map.merge(look[{from, id}] || look[{from, arc["to"]}] || %{}) |> Map.merge(arc)
+        end
+
+      places = for %{"id" => id, "at" => at} <- made, place?(at), into: %{}, do: {id, at}
+      cfg = Map.merge(model.cfg, %{"arcs" => arcs, "view" => "direct", "places" => %{"direct" => places}})
+      written(%{model | nodes: nodes, cfg: cfg})
+    else
+      _ -> model
+    end
+  end
+
+  defp written(model) do
+    write_nodes(model)
+    write_map(model)
+    model
+  end
+
+  # the files as they were, beside the new ones; a copy from before stays
   defp keep_former do
-    for path <- [nodes_path(), map_path()], File.exists?(path), do: File.cp(path, path <> ".old")
+    for path <- [nodes_path(), map_path()], File.exists?(path) do
+      names = Stream.concat([path <> ".old"], Stream.map(Stream.iterate(2, &(&1 + 1)), &"#{path}.old#{&1}"))
+      File.cp(path, Enum.find(names, &(not File.exists?(&1))))
+    end
   end
 
   # --- the rows: arrows, the nodes among them ---------------------------------
@@ -103,13 +139,19 @@ defmodule FlagHub.Model do
 
   @doc "The map pane message for a client (docs/ui.md pane contract)."
   def map_message(model, rev) do
-    arcs = for a <- whole_arcs(model), do: Map.new(a, &look/1)
-    def_ = Map.merge(model.cfg, %{"arcs" => arcs, "nodes" => model.nodes, "activity" => model.activity})
+    shown = shown(model)
+    moves = Enum.filter(model.activity, &((&1["view"] || "plain") == shown.view))
+    arcs = for a <- shown.arcs, do: Map.new(a, &look/1)
+    def_ = Map.merge(model.cfg, %{"view" => shown.view, "arcs" => arcs, "nodes" => shown.nodes, "activity" => moves})
+    def_ = Map.delete(def_, "places")
     %{"pane" => "map", "rev" => rev, "def" => def_, "can" => ["node.move", "select"]}
   end
 
-  # an arc typed in the table may lack an end yet
-  defp whole_arcs(model), do: Enum.filter(model.cfg["arcs"], &(is_binary(&1["from"]) and is_binary(&1["to"])))
+  # an arc typed in the table may lack an end yet, or name one that is not there
+  defp whole_arcs(model) do
+    ids = MapSet.new(model.nodes, & &1["id"])
+    Enum.filter(model.cfg["arcs"], &(&1["from"] in ids and &1["to"] in ids))
+  end
 
   # and its yes or no may be text
   defp look({k, v}) when k in ["dash", "thick", "both", "head"],
@@ -120,9 +162,8 @@ defmodule FlagHub.Model do
 
   @doc "Apply a pane event; `{model, changed?}` — only a node move changes it."
   def apply(model, %{"on" => "node.move", "id" => id, "at" => at} = event) when is_binary(id) do
-    nodes = Enum.map(model.nodes, fn n -> if n["id"] == id, do: Map.put(n, "at", at), else: n end)
     # a node the window placed has no `at` here: the window says where it was
-    {put_nodes(model, nodes, %{id => event["from"]}), true}
+    {place(model, %{id => at}, %{id => event["from"]}), true}
   end
 
   def apply(model, _event), do: {model, false}
@@ -135,10 +176,7 @@ defmodule FlagHub.Model do
     were = MapSet.new(model.nodes, & &1["id"])
     keep = &if(&1["id"] in were, do: Map.merge(&1, %{"from" => &1["id"], "to" => &1["id"]}), else: &1)
     new = take_rows(model, Enum.map(rows, keep))
-    moved = put_nodes(model, new.nodes)
-    # an arc changed by hand is as it was typed; else it follows its container
-    arcs = if new.cfg["arcs"] == model.cfg["arcs"], do: moved.cfg["arcs"], else: new.cfg["arcs"]
-    put_in(moved.cfg["arcs"], arcs)
+    put_in(put_nodes(model, new.nodes).cfg["arcs"], new.cfg["arcs"])
   end
 
   @doc """
@@ -148,42 +186,38 @@ defmodule FlagHub.Model do
   """
   def put_nodes(model, nodes, origins \\ %{}) do
     old = Map.new(model.nodes, fn n -> {n["id"], n["at"]} end)
+    to = for %{"id" => id, "at" => at} <- nodes, Map.has_key?(old, id), do: {id, at}
+    log(%{model | nodes: nodes}, to, &(old[&1] || origins[&1]), %{})
+  end
+
+  defp log(model, to, from, more) do
     now = System.os_time(:millisecond)
 
     moves =
-      for %{"id" => id, "at" => to} <- nodes,
-          Map.has_key?(old, id),
-          from = old[id] || origins[id],
-          place?(from) and place?(to) and from != to,
-          do: %{"id" => id, "from" => from, "to" => to, "time" => now}
+      for {id, at} <- to, was = from.(id), place?(was) and place?(at) and was != at do
+        Map.merge(more, %{"id" => id, "from" => was, "to" => at, "time" => now})
+      end
 
-    activity = Enum.take(model.activity ++ moves, -@keep_moves)
-    %{recontain(model, nodes) | nodes: nodes, activity: activity}
+    %{model | activity: Enum.take(model.activity ++ moves, -@keep_moves)}
   end
 
-  # In a directed map containment is also an arc P -> child. When a row's `within`
-  # changes the arc must follow, or the next `direct` takes the old one for a
-  # relation.
-  defp recontain(model, nodes) do
-    old = Map.new(model.nodes, fn n -> {n["id"], n} end)
-
-    changed =
-      for n <- nodes, o = old[n["id"]], !n["derived"], o["within"] != n["within"], do: {n["id"], o["within"], n["within"]}
-
-    if changed != [] and Enum.any?(model.nodes, & &1["derived"]) do
-      gone = for {id, p, _} <- changed, do: {p, id}
-      new = for {id, _, p} <- changed, is_binary(p), do: %{"id" => "#{p}_#{id}", "from" => p, "to" => id}
-      kept = Enum.reject(model.cfg["arcs"], &({&1["from"], &1["to"]} in gone))
-      put_in(model.cfg["arcs"], kept ++ new)
-    else
-      model
-    end
-  end
-
-  @doc "Give each node named in `at` its new place (nil: none of its own)."
+  @doc """
+  Give each node named in `at` its new place (nil: none of its own). On another
+  view than the plain one the place is that view's, and the plain map keeps its own.
+  """
   def place(model, at, origins) do
-    put = fn n -> if Map.has_key?(at, n["id"]), do: Map.put(n, "at", at[n["id"]]), else: n end
-    put_nodes(model, Enum.map(model.nodes, put), origins)
+    case view(model) do
+      "plain" ->
+        put = fn n -> if Map.has_key?(at, n["id"]), do: Map.put(n, "at", at[n["id"]]), else: n end
+        put_nodes(model, Enum.map(model.nodes, put), origins)
+
+      view ->
+        plain = Map.new(model.nodes, &{&1["id"], &1["at"]})
+        own = get_in(model.cfg, ["places", view]) || %{}
+        places = own |> Map.merge(at) |> Map.reject(fn {_, v} -> v == nil end)
+        cfg = Map.put(model.cfg, "places", Map.put(model.cfg["places"] || %{}, view, places))
+        log(%{model | cfg: cfg}, at, &(own[&1] || plain[&1] || origins[&1]), %{"view" => view})
+    end
   end
 
   @doc "Put a value in one cell; an empty one clears it. As a table edit would."
@@ -199,24 +233,84 @@ defmodule FlagHub.Model do
   defp place?([a, b]) when is_number(a) and is_number(b), do: true
   defp place?(_), do: false
 
-  # --- the pipeline, run through the hub (verbs from the button / palette) --
+  # --- the views, computed from the plain map ---------------------------------
+
+  @doc "The view the map is shown in: `plain`, or a transform of it."
+  def view(model), do: model.cfg["view"] || "plain"
+
+  @doc "Show another view. `{:ok, model}`, or `{:error, output}` if it cannot be made."
+  def set_view(model, view) when view in ["plain", "direct"] do
+    model = %{model | cfg: Map.put(model.cfg, "view", view)}
+    with {:ok, _} <- compute(model), do: {:ok, model}
+  end
 
   @doc """
-  Run `direct` over the whole map: assemble L0 from the model, pass it to the
-  `flag-direct` binary, and take the directed graph back (reified relation /
-  merge nodes, containment arcs). `{:ok, model}` with the new nodes and arcs, or
-  `{:error, output}`. A node that was already there keeps its row (`at`, colour,
-  any extra column); the new nodes have no `at`, so the window's `place`
-  positions them. Running it again changes nothing.
+  What the map shows: `%{view, nodes, arcs}`. If the view cannot be made (the
+  engine is not there), the plain map.
   """
-  def run_direct(model) do
-    l0 = to_l0(model)
-    tmp = Path.join(System.tmp_dir!(), "flagman-l0-#{:erlang.unique_integer([:positive])}.json")
+  def shown(model) do
+    case compute(model) do
+      {:ok, shown} -> shown
+      {:error, _} -> plain(model)
+    end
+  end
+
+  defp plain(model), do: %{view: "plain", nodes: model.nodes, arcs: whole_arcs(model)}
+
+  defp compute(model) do
+    case view(model) do
+      "direct" -> directed(model)
+      _ -> {:ok, plain(model)}
+    end
+  end
+
+  # `flag-direct` over the whole map: each arrow a node of its own id, a merge
+  # where several arrive, containment as arcs. A node keeps its row, an arrow's
+  # node has the arrow's text and colour; a place given in this view comes first.
+  # A new node without one is seated by the window.
+  defp directed(model) do
+    arcs = whole_arcs(model)
+
+    with {:ok, made} <- engine("direct", model.nodes, arcs) do
+      said = fn row -> Map.reject(Map.take(row, ["label", "color"]), fn {_, v} -> blank?(v) end) end
+      row = Map.new(arcs, &{&1["id"], said.(&1)}) |> Map.merge(Map.new(model.nodes, &{&1["id"], &1}))
+      places = get_in(model.cfg, ["places", "direct"]) || %{}
+
+      nodes =
+        for %{"id" => id} = n <- made["nodes"] do
+          # `within` is the engine's to say; blanks do not hide its defaults
+          kept = Map.reject(row[id] || %{}, fn {k, v} -> k == "within" or v == nil end)
+          at = if places[id], do: %{"at" => places[id]}, else: %{}
+          n |> Map.merge(kept) |> Map.merge(at)
+        end
+
+      # an arrow's look goes to the two arcs by its node; what leaves a merge is
+      # shared, so it takes the defaults
+      look = Map.new(arcs, &{&1["id"], looks(&1)})
+      arcs = for a <- made["arcs"], do: Map.merge(look[a["to"]] || look[a["from"]] || %{}, a)
+      {:ok, %{view: "direct", nodes: nodes, arcs: arcs}}
+    end
+  end
+
+  defp looks(arc), do: Map.drop(arc, ["id", "from", "to", "label", "color"])
+
+  # run `flag-direct VERB` over nodes and arcs
+  defp engine(verb, nodes, arcs) do
+    ids = MapSet.new(nodes, & &1["id"])
+
+    nodes =
+      for n <- nodes do
+        n = Map.take(n, ["id", "label", "color", "within", "derived"])
+        if n["within"] in ids, do: n, else: Map.delete(n, "within")
+      end
+
+    l0 = %{"map" => "map", "nodes" => nodes, "arcs" => Enum.map(arcs, &Map.take(&1, ["id", "from", "to"]))}
+    tmp = Path.join(System.tmp_dir!(), "flagman-l0-#{:erlang.unique_integer([:positive])}-#{System.pid()}.json")
     File.write!(tmp, JSON.encode!(l0))
 
     try do
-      case System.cmd("flag-direct", ["direct", tmp], stderr_to_stdout: true) do
-        {out, 0} -> {:ok, apply_directed(model, JSON.decode!(out))}
+      case System.cmd("flag-direct", [verb, tmp], stderr_to_stdout: true) do
+        {out, 0} -> {:ok, JSON.decode!(out)}
         {out, _} -> {:error, out}
       end
     rescue
@@ -224,54 +318,6 @@ defmodule FlagHub.Model do
     after
       File.rm(tmp)
     end
-  end
-
-  defp to_l0(model) do
-    nodes = Enum.map(model.nodes, &Map.take(&1, ["id", "label", "color", "within", "derived"]))
-    arcs = Enum.map(whole_arcs(model), &Map.take(&1, ["id", "from", "to"]))
-    %{"map" => model.cfg["name"] || "map", "nodes" => nodes, "arcs" => arcs}
-  end
-
-  defp apply_directed(model, directed) do
-    row_by_id = Map.new(model.nodes, fn n -> {n["id"], n} end)
-    # an arrow that is now a node says there what it said
-    said = for %{"label" => l} = a <- model.cfg["arcs"], into: %{}, do: {a["id"], %{"label" => l}}
-
-    nodes =
-      Enum.map(directed["nodes"], fn n ->
-        # `within` is the engine's to say; blanks do not hide its defaults
-        kept =
-          for {k, v} <- row_by_id[n["id"]] || said[n["id"]] || %{}, k != "within", v != nil, into: %{}, do: {k, v}
-
-        Map.merge(n, kept)
-      end)
-
-    arcs = carry_looks(directed, model.cfg["arcs"])
-    %{model | nodes: nodes, cfg: Map.put(model.cfg, "arcs", arcs)}
-  end
-
-  # The engine's arcs are bare; give each its look (`dash`, `head`) back. An arc
-  # that was there keeps its own. A relation node (one arc in, from A) passes on
-  # the look of A's arc to it, or, when just reified, of the arrow it was. What
-  # leaves a merge is shared, so it takes the defaults.
-  defp carry_looks(directed, old_arcs) do
-    look = &Map.drop(&1, ["id", "from", "to", "label"])
-    old = Map.new(old_arcs, fn a -> {{a["from"], a["to"]}, look.(a)} end)
-    was = Map.new(old_arcs, fn a -> {a["id"], look.(a)} end)
-    derived = for n <- directed["nodes"], n["derived"], into: MapSet.new(), do: n["id"]
-    ins = Enum.group_by(directed["arcs"], & &1["to"], & &1["from"])
-
-    relation_look = fn id ->
-      with true <- id in derived, [a] <- ins[id] do
-        was[id] || old[{a, id}]
-      else
-        _ -> nil
-      end
-    end
-
-    Enum.map(directed["arcs"], fn %{"from" => f, "to" => t} = arc ->
-      Map.merge(old[{f, t}] || relation_look.(t) || relation_look.(f) || %{}, arc)
-    end)
   end
 
   # --- the node rows as raw text (the shared file) --------------------------

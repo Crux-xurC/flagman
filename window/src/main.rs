@@ -96,6 +96,9 @@ struct MapConfig {
     #[serde(default)]
     #[allow(dead_code)]
     lattice: String,
+    /// which view of the plain map this is (`direct`); the hub makes it
+    #[serde(default = "plain")]
+    view: String,
     cell: [f64; 2],
     #[serde(default)]
     arcs: Vec<ArcDef>,
@@ -253,6 +256,9 @@ struct Candidate {
 
 fn unnamed() -> String {
     "map".into()
+}
+fn plain() -> String {
+    "plain".into()
 }
 fn grey() -> String {
     "grey".into()
@@ -1001,6 +1007,10 @@ fn draw_notes(ui: &Ui, cr: &Context, h: f64) {
         let _ = cr.show_text("no hub: commands do nothing, and moves are not saved");
     }
     cr.set_source_rgb(0.890, 0.698, 0.290);
+    if ui.cfg.view != "plain" {
+        cr.move_to(10.0, h - 12.0);
+        let _ = cr.show_text(&format!("view: {} (computed from the plain map)", ui.cfg.view));
+    }
     if ui.show_moves {
         let since = ui.moves_base.map_or("in the log".into(), |(s, _)| format!("since version {s}"));
         cr.move_to(10.0, 38.0);
@@ -2052,9 +2062,16 @@ fn listen_hub(
                 // don't clobber a move the user is in the middle of
                 if u.moving.is_none() {
                     let cell = u.cell();
+                    let other = u.cfg.view != env.def.cfg.view;
                     u.cfg = env.def.cfg;
                     u.nodes = env.def.nodes;
                     u.activity = env.def.activity;
+                    // a view has its own versions, moves and places
+                    if other {
+                        u.overlay = None;
+                        u.before_place = None;
+                        u.rebase_moves();
+                    }
                     u.sync_overlay();
                     if let Some(sel) = u.selected.clone() {
                         if !u.nodes.iter().any(|n| n.id == sel) {
@@ -2163,6 +2180,7 @@ fn snapshot_json(ui: &Ui) -> String {
     let doc = json!({
         "name": ui.cfg.name,
         "lattice": ui.cfg.lattice,
+        "view": ui.cfg.view,
         "cell": ui.cfg.cell,
         "arcs": ui.cfg.arcs,
         "nodes": nodes,
@@ -2199,10 +2217,12 @@ fn reflect(ui: &mut Ui) -> Result<PathBuf, String> {
     Ok(svg)
 }
 
-/// The stem of this map's version files: `flagman+<name>`.
+/// The stem of this map's version files: `flagman+<name>`, and the view if it is
+/// not the plain one.
 fn version_base(ui: &Ui) -> String {
     let safe = |c: char| if c.is_alphanumeric() { c } else { '_' };
-    format!("flagman+{}", ui.cfg.name.chars().map(safe).collect::<String>())
+    let base = format!("flagman+{}", ui.cfg.name.chars().map(safe).collect::<String>());
+    if ui.cfg.view == "plain" { base } else { format!("{base}.{}", ui.cfg.view) }
 }
 
 /// The existing version sequence numbers for `base`, ascending.
@@ -2395,6 +2415,7 @@ fn load_ui(nodes_path: &Path) -> (Ui, Option<BufReader<UnixStream>>) {
     if !arcs.is_empty() {
         cfg.arcs = arcs;
     }
+    cfg.view = plain(); // the others are the hub's to make
 
     let mut ui = Ui::new(cfg, nodes, font, None);
     ui.activity = std::fs::read_to_string(beside(nodes_path, "activity"))
@@ -2744,12 +2765,23 @@ mod tests {
         .unwrap();
         let a: Node = serde_json::from_str(r#"{"id":"a","at":[1,1],"color":"blue"}"#).unwrap();
         let b: Node = serde_json::from_str(r#"{"id":"b","at":[3,1],"color":"green"}"#).unwrap();
-        let ui = Ui::new(cfg, vec![a, b], "monospace".into(), None);
+        let mut ui = Ui::new(cfg, vec![a, b], "monospace".into(), None);
 
         let doc: serde_json::Value = serde_json::from_str(&snapshot_json(&ui)).unwrap();
         let ids: Vec<&str> = doc["nodes"].as_array().unwrap().iter().map(|n| n["id"].as_str().unwrap()).collect();
         assert_eq!(ids, ["a", "b"]);
         assert_eq!(doc["arcs"][0]["from"], "a");
         assert_eq!(doc["arcs"][0]["to"], "b");
+        // a view's versions are its own
+        let dir = std::env::temp_dir().join(format!("flagman-views-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (view, seq) in [("plain", 1), ("direct", 1), ("direct", 2)] {
+            ui.cfg.view = view.into();
+            std::fs::write(dir.join(format!("{}.{seq}.svg", version_base(&ui))), "").unwrap();
+        }
+        assert_eq!(version_seqs(&dir, &version_base(&ui)), [1, 2]);
+        ui.cfg.view = plain();
+        assert_eq!(version_seqs(&dir, &version_base(&ui)), [1]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

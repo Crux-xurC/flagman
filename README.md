@@ -36,7 +36,7 @@ The map is kept in `~/.local/share/flagman/`, whichever way flagman is started.
   coordinates are computed, not stored.
 - **the window** — a mouse-operable map (click to select, `m` to move, `c` to snap to the
   nearest lattice point, wheel to zoom, middle-drag to pan), a VisiData table over the same
-  rows, and map-command buttons (`direct`, `grid` / `concentric`, `reflect`).
+  rows, and map-command buttons (`view: plain` / `view: direct`, `grid` / `concentric`, `reflect`).
 - **live, both ways** — a move on the map shows in the table; an edit in the table shows on
   the map; through the hub, the single writer.
 - **reflect** — snapshot the current map as a versioned `JSON + SVG` pair.

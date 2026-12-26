@@ -161,7 +161,8 @@ A command is a **verb** on a **target**, with **args**. The target is almost alw
 colour, a rename, delete, relate, move — is resolved where it is seen: in the **table** (edit a
 cell) and in the **map** (select → verb). So the button and palette carry only map-level work:
 
-- run the **pipeline** — `direct` (reify / merge), `place` (lay out on the guide), `fit` — one
+- choose the **view** — `plain`, or `direct` (reify / merge), computed from it (`ptopmap.md#d-views`);
+- run the **pipeline** — `place` (lay out on the guide), `fit` — one
   step, or a sequence;
 - change the **guide** — the lattice (grid / honeycomb / concentric), a guide part
   (`ptopmap.md#d-lattices`);
@@ -200,8 +201,8 @@ is reused — the palette shows the same catalog (and the versions) with a searc
 **The pipeline runs through Elixir.** A `run` reaches the hub, which orchestrates: it runs the
 Haskell binaries (`flag-import`, `flag-direct`) over the model, triggers `place` / `fit` in the
 window, writes the store and broadcasts the new `def`. The window and table only send commands and
-render the result. (First built: a `direct` button → the hub runs `flag-direct` → the map gains
-the reified relation and merge nodes, which `place` then seats.)
+render the result. `view: direct` does not change the map: the hub runs `flag-direct`
+over the plain one and sends what comes of it (`ptopmap.md#d-views`).
 
 ## The pane contract
 

@@ -39,6 +39,8 @@ defmodule FlagHub.Dictionary do
   defp for_arrow(_model, column) when column in ["dash", "thick", "both"],
     do: {"looks", [{"true", ""}, {"", "no"}]}
 
+  # (the colour of its node, in the view that makes it one)
+  defp for_arrow(model, "color"), do: candidates(model, nil, "color")
   defp for_arrow(model, "label"), do: candidates(model, nil, "label")
   defp for_arrow(_model, _column), do: {"none", []}
 

@@ -163,9 +163,10 @@ zooms with the wheel and pans with its scrollbars or a middle-button drag.
 The **button** pane (`2.1.1`, was `command`) carries map-level commands (`D-button-palette`,
 `D-pipeline-elixir`):
 
-- `direct` — sends `run {verb: "direct"}`; the hub runs `flag-direct` over the model, adds the
-  reified relation / merge nodes and broadcasts, so the map gains them (placed by `place`).
-  `flag-direct` is on the hub shell's PATH (the flagman package);
+- `view: plain` / `view: direct` — `run {verb: "view", args: {view}}`. The stored map is the plain one; the
+  hub runs `flag-direct` over it (on its shell's PATH, the flagman package) and broadcasts the relation and
+  merge nodes with the rest, writing none of them. The map says when it shows a view
+  (`ptopmap.md#d-views`);
 - `grid` / `concentric` — `run {verb: "guide", args: {lattice}}`; the hub sets `cfg.lattice` and
   broadcasts. On **concentric** the window sizes the guide from the object count — `short = N + 2`
   rings, `short` dots each (decided with taro) — and draws the rings and dots (`guide.rs`). No node moves, and `m` / `c` work on
@@ -195,8 +196,7 @@ The **palette** pane lists every catalog command and version in one searchable l
 Enter or a click; Esc clears), running them through the same `dispatch` as the dropdowns.
 The **dictionary** pane works on the table's cell (`ui.md`, `bus.md`): `Shift+→` in VisiData sends
 `cell.open`, the hub (`FlagHub.Dictionary`) answers with the column's candidates, and a pick is
-written to the cell. It needs the hub. In a directed map a changed `within` takes its containment
-arc along, so the next `direct` does not take the old one for a relation.
+written to the cell. It needs the hub.
 A **click** on a node moves the table's cursor to its row (`bus.md`); the focus stays on the map, for its
 verbs.
 **`fit`** (a local verb) chooses the smallest cell in which the nodes and their text do not overlap,
@@ -213,6 +213,5 @@ back: then they are bent as little as will do (`window/src/route.rs`). An arc to
 its text, a second head and a thick line are drawn. A region has its container's label for a title and
 holds the text of its nodes. A long id or label is broken into lines.
 Still to come: a sequence of commands in the catalog; honeycomb; adding words from the dictionary
-pane. `direct` is idempotent (it first takes a
-directed map back to its source, `undirect`), and the hub carries an arc's `dash` / `head` onto
+pane; adding nodes and arrows on the plain map. The hub carries an arc's `dash` / `head` onto
 the two arcs it is reified into (what leaves a merge node is shared, so it takes the defaults); `reflect` is window-local (the hub does not own the versions store yet).

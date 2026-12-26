@@ -77,18 +77,14 @@ defmodule FlagHub.Server do
   end
 
   @impl true
-  def handle_cast({:event, %{"on" => "run", "verb" => "direct"}}, st) do
-    case FlagHub.Model.run_direct(st.model) do
-      {:ok, model} ->
-        FlagHub.Model.write_map(model)
-        raw = FlagHub.Model.write_nodes(model)
-        rev = st.rev + 1
-        broadcast(st.panes, model, rev)
-        Logger.info("flag-hub: run direct -> #{length(model.nodes)} nodes, broadcast (rev #{rev})")
-        {:noreply, %{st | model: model, raw: raw, rev: rev}}
+  def handle_cast({:event, %{"on" => "run", "verb" => "view", "args" => %{"view" => view}}}, st)
+      when view in ["plain", "direct"] do
+    case FlagHub.Model.set_view(st.model, view) do
+      {:ok, _} ->
+        {:noreply, configure(st, "view", view)}
 
       {:error, out} ->
-        Logger.warning("flag-hub: direct failed: #{out}")
+        Logger.warning("flag-hub: no view #{view}: #{out}")
         {:noreply, st}
     end
   end

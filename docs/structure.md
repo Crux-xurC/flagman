@@ -61,6 +61,7 @@ canvas's objects in tezcatlipoca.
 |---|---|---|
 | `D-new-project` | a separate program, not a mode of tezcatlipoca | this file, below |
 | `D-identity` | every row is an arrow (`id`, `from`, `to`); a node is the one from itself to itself | `ptopmap.md#d-identity` |
+| `D-views` | the plain map is what is stored and edited; `direct` and the like are views, computed from it | `ptopmap.md#d-views` |
 | `D-uniform-node` | one node kind, one size; relations and merges are nodes | `ptopmap.md#d-uniform-node` |
 | `D-connection-invariant` | every node wired; no type needed | `ptopmap.md#d-connection-invariant` |
 | `D-containment-morphism` | `within` is an inclusion morphism = a connection | `ptopmap.md#d-containment-morphism` |
