@@ -21,6 +21,8 @@ defmodule FlagHub.Server do
   require Logger
 
   @poll_ms 400
+  # how many deletions can be taken back, while the hub runs
+  @keep_deleted 50
 
   def start_link(_), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
@@ -56,7 +58,7 @@ defmodule FlagHub.Server do
         model = FlagHub.Model.load()
         raw = FlagHub.Model.read_nodes_raw()
         :timer.send_interval(@poll_ms, :poll)
-        {:ok, %{lsock: lsock, path: path, model: model, raw: raw, plain: FlagHub.Model.read_plain_raw(), direct: FlagHub.Model.read_direct_raw(), panes: [], rev: 1, cell: nil}}
+        {:ok, %{lsock: lsock, path: path, model: model, raw: raw, plain: FlagHub.Model.read_plain_raw(), direct: FlagHub.Model.read_direct_raw(), panes: [], rev: 1, cell: nil, deleted: []}}
 
       {:error, reason} ->
         {:stop, {:listen_failed, path, reason}}
@@ -114,7 +116,8 @@ defmodule FlagHub.Server do
     case FlagHub.Model.sort(st.model) do
       {:ok, model, names} ->
         same = model == st.model
-        st = if same, do: st, else: commit(st, model)
+        # (what was deleted before has the former names)
+        st = if same, do: st, else: commit(%{st | deleted: []}, model)
         say(st, if(same, do: "sorted already", else: "sorted, #{map_size(names)} renamed"), [])
         {:noreply, st}
 
@@ -156,17 +159,37 @@ defmodule FlagHub.Server do
     end
   end
 
-  # a row deleted on the map, an arrow or a node with its arrows
+  # rows deleted, on the map or in the table: arrows, and nodes with their arrows
   @impl true
-  def handle_cast({:event, %{"on" => "row.delete", "id" => id}}, st) do
-    case FlagHub.Model.delete(st.model, id) do
+  def handle_cast({:event, %{"on" => "row.delete", "ids" => ids}}, st) when is_list(ids) do
+    case FlagHub.Model.delete(st.model, ids) do
       nil ->
         Logger.info("flag-hub: nothing deleted")
         {:noreply, st}
 
-      {model, ids} ->
-        st = commit(st, model)
-        say(st, "deleted: #{few(ids)}", [])
+      {model, gone} ->
+        deleted = Enum.take([{st.model, gone} | st.deleted], @keep_deleted)
+        st = commit(%{st | deleted: deleted}, model)
+        say(st, "deleted: #{few(gone)}   (command `delete: undo` brings it back)", [])
+        {:noreply, st}
+    end
+  end
+
+  # the last deletion taken back, and the one before it the next time
+  @impl true
+  def handle_cast({:event, %{"on" => "run", "verb" => "undelete"}}, st) do
+    case {FlagHub.Model.view(st.model), st.deleted} do
+      {"map", [{former, gone} | before]} ->
+        st = commit(%{st | deleted: before}, FlagHub.Model.restore(st.model, former, gone))
+        say(st, "back: #{few(gone)}", Enum.filter(gone, fn id -> Enum.any?(st.model.nodes, &(&1["id"] == id)) end))
+        {:noreply, st}
+
+      {"map", []} ->
+        say(st, "nothing deleted to bring back", [])
+        {:noreply, st}
+
+      _ ->
+        say(st, "rows are brought back in the view `map` only", [])
         {:noreply, st}
     end
   end

@@ -1,6 +1,6 @@
 """flagman: the table pane's VisiData config (vd --config this FILE nodes.jsonl).
 
-Four things, so the table and the map stay in step through the shared file (the
+Five things, so the table and the map stay in step through the shared file (the
 hub is its one map-writer; docs/structure.md D-pane-view, docs/ui.md
 D-table-visidata):
 
@@ -13,7 +13,9 @@ D-table-visidata):
   * flagman_open_cell — Shift+Right: ask the hub to open the dictionary on the
                       current cell; what is picked comes back through the file;
   * flagman_listen  — put the cursor on the row of the node selected on the map,
-                      and show the file of what the map shows (`map` or `direct`).
+                      and show the file of what the map shows (`map` or `direct`);
+  * flagman_delete  — d, x and Del delete the row through the hub, at once, a node
+                      with its arrows (gd, gx, gDel: the selected rows).
 
 Imports live inside the functions: @VisiData.api rebinds their globals to
 VisiData's module, so module-level imports here would not be in scope."""
@@ -101,6 +103,38 @@ def flagman_open_cell(vd, sheet, row, col):
 
 
 vd.flagman_hub = None  # the socket to the hub, while connected
+vd.flagman_shown = None  # the files of the map, and which of them it shows
+
+
+@VisiData.api
+def flagman_delete(vd, sheet, rows, usual):
+    """Delete rows of the map. VisiData's own keys leave the file as it was (d, x)
+    or clear one cell (Del); in any other sheet they do as `usual`."""
+    import json
+    import os
+
+    files, view = vd.flagman_shown or ({}, None)
+    ours = str(getattr(sheet, "source", "")) in files.values()
+    if not ours and not (os.environ.get("FLAGMAN_HUB") and str(sheet.source).endswith(".nodes.jsonl")):
+        sheet.execCommand(usual)
+        return
+    if view != "map":
+        vd.warning("rows are deleted in the view `map` only" if view else "the hub does not answer")
+        return
+    ids = [r.get("id") for r in rows]
+    event = {"pane": "table", "on": "row.delete", "ids": ids}
+    try:
+        vd.flagman_hub.sendall((json.dumps(event) + "\n").encode())
+    except (AttributeError, OSError):
+        vd.warning("the hub does not answer")
+        return
+    # here at once, for the next key; the hub's file, with the same, comes after
+    nodes = {r.get("id") for r in rows if r.get("id") and r.get("from") == r.get("to") == r.get("id")}
+    gone = {id(r) for r in rows}
+    sheet.rows[:] = [r for r in sheet.rows
+                     if id(r) not in gone and r.get("from") not in nodes and r.get("to") not in nodes]
+    sheet.clearSelected()
+    sheet.cursorRowIndex = max(0, min(sheet.cursorRowIndex, len(sheet.rows) - 1))
 
 
 @VisiData.api
@@ -151,12 +185,13 @@ def flagman_listen(vd):
                             if msg.get("pane") == "table" and msg.get("on") == "select":
                                 select(msg.get("id"))
                             if msg.get("pane") == "map" and msg.get("files"):
-                                show(msg["files"], msg["def"]["view"])
+                                vd.flagman_shown = (msg["files"], msg["def"]["view"])
+                                show(*vd.flagman_shown)
                         except Exception:
                             pass  # one bad message must not end the listening
             except OSError:
                 pass
-            vd.flagman_hub = None
+            vd.flagman_hub = vd.flagman_shown = None
             time.sleep(1)
 
     threading.Thread(target=loop, daemon=True).start()
@@ -165,6 +200,13 @@ def flagman_listen(vd):
 Sheet.addCommand("Shift+Right", "flagman-dictionary",
                  "vd.flagman_open_cell(sheet, cursorRow, cursorCol)",
                  "open the dictionary on this cell")
+
+for _key, _usual, _rows in [
+    ("d", "delete-row", "[cursorRow]"), ("x", "cut-row", "[cursorRow]"), ("KEY_DC", "delete-cell", "[cursorRow]"),
+    ("gd", "delete-selected", "selectedRows"), ("gx", "cut-selected", "selectedRows"), ("gKEY_DC", "delete-cells", "selectedRows"),
+]:
+    Sheet.addCommand(_key, "flagman-" + _usual, f"vd.flagman_delete(sheet, {_rows}, {_usual!r})",
+                     "delete from the map (elsewhere: " + _usual + ")")
 
 # Idle, VisiData stops redrawing until a key; a reload must show without one.
 vd.timeouts_before_idle = -1

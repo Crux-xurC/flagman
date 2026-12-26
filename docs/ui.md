@@ -150,9 +150,12 @@ selection** — not by a persistent, window-wide mode (`i` is the one that lasts
   on it. The hub names it `f1`, `f2` … and the table goes to its row; the node stays selected, for another
   `a`. Another arrow between the same two is drawn beside the first. In the view `map` only, and with the hub;
 - `x` or `Delete` — **delete** the selected node with its arrows, or the selected arrow. The first shows in red what goes,
-  the second does it (`row.delete {id}`); any other key or a click leaves it. What a container held stays. There is no undo.
-  In the view `map` only, and with the hub. In the table rows are deleted with VisiData's `d`, then `Ctrl+S`: that
-  leaves a node's arrows, without an end. A container is a region and cannot be selected: it goes in the table.
+  the second does it (`row.delete {ids}`); any other key or a click leaves it. What a container held stays.
+  In the view `map` only, and with the hub. A container is a region and cannot be selected: it goes in the table.
+
+In the **table** `d`, `x` and `Del` delete the row by the same event, at the first press and at once on the map; `gd`, `gx`
+and `gDel` the selected rows. (VisiData's own would leave the file as it was, or clear one cell.) The command
+`delete: undo` brings the last deletion back, and then the one before, until the map is sorted or the hub ends.
 
 A click on an arrow's line selects the arrow (in `direct`, its node), here and in the table.
 

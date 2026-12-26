@@ -895,7 +895,7 @@ impl Ui {
                 None => self.notice = Some("x: select a node or an arrow first".into()),
                 Some(_) if self.moving.is_some() || self.hub.is_none() => {}
                 Some(id) if deleting.as_ref() == Some(&id) => {
-                    self.emit(json!({"pane": "map", "on": "row.delete", "id": id}));
+                    self.emit(json!({"pane": "map", "on": "row.delete", "ids": [id]}));
                 }
                 Some(id) => self.ask_delete(id),
             },
@@ -3371,7 +3371,7 @@ mod tests {
         ui.key(Key::Delete);
         assert!(sent().is_null());
         ui.key(Key::x);
-        assert_eq!(sent(), json!({"pane": "map", "on": "row.delete", "id": "b"}));
+        assert_eq!(sent(), json!({"pane": "map", "on": "row.delete", "ids": ["b"]}));
         // not where the rows are not edited
         ui.cfg.view = "direct".into();
         ui.key(Key::x);

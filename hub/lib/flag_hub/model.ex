@@ -224,18 +224,29 @@ defmodule FlagHub.Model do
   end
 
   @doc """
-  Delete a node with the arrows that join it, or one arrow: `{model, ids}`, the ids
-  of the rows that went. What a node contains stays. Nil on another view than `map`.
+  Delete rows by id, a node with the arrows that join it: `{model, ids}`, the ids of
+  all that went. What a node contains stays. Nil on another view than `map`.
   """
-  def delete(model, id) do
-    node = Enum.any?(model.nodes, &(&1["id"] == id))
-    gone = for a <- model.cfg["arcs"], a["id"] == id or (node and id in [a["from"], a["to"]]), do: a["id"]
-    ids = if node, do: [id | gone], else: gone
+  def delete(model, ids) do
+    nodes = for n <- model.nodes, n["id"] in ids, do: n["id"]
+    arrows = for a <- model.cfg["arcs"], a["id"] in ids or a["from"] in nodes or a["to"] in nodes, do: a["id"]
+    gone = nodes ++ arrows
 
-    if view(model) == "map" and ids != [] do
-      model = %{model | nodes: Enum.reject(model.nodes, &(&1["id"] == id)), shifts: Map.drop(model.shifts, ids)}
-      {update_in(model.cfg["arcs"], fn arcs -> Enum.reject(arcs, &(&1["id"] in ids)) end), ids}
+    if view(model) == "map" and gone != [] do
+      rest = fn rows -> Enum.reject(rows, &(&1["id"] in gone)) end
+      model = %{model | nodes: rest.(model.nodes), shifts: Map.drop(model.shifts, gone)}
+      {update_in(model.cfg["arcs"], rest), gone}
     end
+  end
+
+  @doc "Bring back rows `ids` of a former model, each to its place among the others."
+  def restore(model, former, ids) do
+    place = former |> rows() |> Enum.with_index() |> Map.new(fn {r, i} -> {r["id"], i} end)
+    here = direct_rows(model)
+    there = for r <- here, do: r["id"]
+    back = for r <- direct_rows(former), r["id"] in ids and r["id"] not in there, do: r
+    # (what was made since comes after)
+    put_rows(model, Enum.sort_by(here ++ back, &(place[&1["id"]] || map_size(place))))
   end
 
   defp node?(row), do: blank?(row["from"]) and blank?(row["to"]) or (row["id"] == row["from"] and row["id"] == row["to"])

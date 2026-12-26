@@ -100,20 +100,29 @@ defmodule FlagHub.ModelTest do
 
   test "deleting a node takes its arrows, an arrow itself alone" do
     model = shift(Model.load(), "f1", {"f1", "node"}, [1, 1])
-    {less, gone} = Model.delete(model, "place")
+    {less, gone} = Model.delete(model, ["place"])
     assert gone == ["place", "f1", "f2", "f3"]
     assert ids(less.nodes) == ["acc", "b", "ord", "svc"] and ids(less.cfg["arcs"]) == ["f4"] and less.shifts == %{}
     # what it held stays, in nothing
-    {less, ["svc", "f4"]} = Model.delete(less, "svc")
+    {less, ["svc", "f4"]} = Model.delete(less, ["svc"])
     assert {[_, _, %{"id" => "ord"} = ord], []} = Model.held(less)
     refute ord["within"]
     # the numbers are not used again
     assert {_, "f5"} = Model.add_arc(less, "acc", "b")
 
-    assert {one, ["f2"]} = Model.delete(model, "f2")
+    assert {one, ["f2"]} = Model.delete(model, ["f2"])
     assert length(one.nodes) == 5 and ids(one.cfg["arcs"]) == ["f1", "f3", "f4"]
-    assert Model.delete(model, "nobody") == nil
-    assert Model.delete(direct(model), "f2") == nil
+    assert Model.delete(model, ["nobody", nil]) == nil
+    assert {_, ["b", "f2", "f3"]} = Model.delete(model, ["f2", "b"])
+
+    # brought back, each to its place, with what was moved in direct; what was made since stays
+    {less, gone} = Model.delete(model, ["place"])
+    assert %{Model.restore(less, model, gone) | activity: []} == model
+    {more, "n1"} = Model.add_node(less, [0, 0])
+    back = Model.restore(more, model, gone)
+    assert ids(back.nodes) == ids(model.nodes) ++ ["n1"] and back.cfg["arcs"] == model.cfg["arcs"]
+    assert back.shifts == model.shifts
+    assert Model.delete(direct(model), ["f2"]) == nil
   end
 
   test "what is added to the map is in direct, the rest as it was" do
