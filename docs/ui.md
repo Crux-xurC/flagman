@@ -148,7 +148,7 @@ selection** — not by a persistent, window-wide mode (`i` is the one that lasts
   (`arc.add {from, to}`); a dashed arrow shows which that is, `Esc` cancels. To itself only with the click
   on it. The hub names it `f1`, `f2` … and the table goes to its row; the node stays selected, for another
   `a`. Another arrow between the same two is drawn beside the first. On the plain map only, and with the hub;
-- later: `x` delete … the same way.
+- deleting is not one: rows are deleted in the table (VisiData's `d`, then `Ctrl+S`).
 
 The verbs are read **only while the map holds the selection / focus**, so they never collide with
 the terminal panes' own typing (VisiData, the dialogue). That is why it is select-then-verb and

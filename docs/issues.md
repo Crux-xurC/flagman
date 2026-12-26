@@ -216,5 +216,5 @@ between the same two: then they are bent as little as will do (`window/src/route
 its text, a second head and a thick line are drawn. A region has its container's label for a title and
 holds the text of its nodes. A long id or label is broken into lines.
 Still to come: a sequence of commands in the catalog; honeycomb; adding words from the dictionary
-pane; deleting on the map (`x`). The hub carries an arc's `dash` / `head` onto
+pane. Rows are deleted in the table, not on the map (taro). The hub carries an arc's `dash` / `head` onto
 the two arcs it is reified into (what leaves a merge node is shared, so it takes the defaults); `reflect` is window-local (the hub does not own the versions store yet).
