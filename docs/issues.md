@@ -132,7 +132,8 @@ State: flagman is its own git repo with
   and hub compute the same path; seeded from the example when missing), so running never dirties
   the repo. Override with `$FLAGMAN_NODES` / `$FLAGMAN_MAP`; the font with `$FLAGMAN_FONT`. The
   map config (lattice, arcs) is saved beside the rows as `orders.map.json`, by the hub, on a
-  `direct` or a guide change. Delete the rows' working copy to reset both;
+  `direct` or a guide change. Delete the rows' working copy to reset both,
+  and the movement log;
 - the **hub** (`hub/`, `flag_hub`, Elixir/OTP, no deps): a small flagman hub — chosen with taro
   over reusing tezcatlipoca's bus now. It listens on a Unix socket (`$FLAGMAN_HUB`, else
   `$TMPDIR/flagman.sock`), speaks newline-delimited JSON (the pane contract of `ui.md`), reads the
@@ -178,8 +179,12 @@ The button pane is a **dropdown** (a `MenuButton`) built from a command catalog
 `dropdown()` (the widget); a `local` verb (`reflect`) runs in the window, the rest send `run`.
 A second dropdown, **versions**, compares: it lays a reflected version faintly under the live map
 (`Overlay` / `diff_from`), rings added nodes green and removed ones red, and counts the changes.
-Still to come: an `activity.json` driving movement arrows (a
-`<g>` layer over the base); more commands in the catalog (`place`, `fit`, a sequence); concentric placement by structure (depth → ring) rather than node
+**Moves**: the hub logs each change of place, from the map or the table, to
+`orders.activity.json` beside the rows (`{"moves": [{id, from, to, time}]}`, the last 200), and
+sends it in the `def`; `moves: show / hide` draws them as amber arrows over the map, since the
+compared version, else since the last reflect. A record, not the rules file that
+tezcatlipoca calls `activity.json`. The window alone (no hub) saves no moves, so it logs none.
+Still to come: more commands in the catalog (`place`, `fit`, a sequence); concentric placement by structure (depth → ring) rather than node
 order; honeycomb; the full **palette**; the **dictionary** (the most coupled — VisiData cell ↔ hub
 ↔ pane); and `fit` proper (cell size from the labels). `direct` is idempotent (it first takes a
 directed map back to its source, `undirect`), and the hub carries an arc's `dash` / `head` onto

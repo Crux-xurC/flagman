@@ -91,6 +91,7 @@ defmodule FlagHub.Server do
   def handle_cast({:event, event}, st) do
     case FlagHub.Model.apply(st.model, event) do
       {model, true} ->
+        save_activity(st.model, model)
         raw = FlagHub.Model.write_nodes(model)
         rev = st.rev + 1
         broadcast(st.panes, model, rev)
@@ -110,7 +111,8 @@ defmodule FlagHub.Server do
 
     with true <- current != "" and current != st.raw,
          {:ok, nodes} <- FlagHub.Model.safe_parse(current) do
-      model = %{st.model | nodes: nodes}
+      model = FlagHub.Model.put_nodes(st.model, nodes)
+      save_activity(st.model, model)
       rev = st.rev + 1
       broadcast(st.panes, model, rev)
       Logger.info("flag-hub: node file changed outside -> broadcast (rev #{rev})")
@@ -119,6 +121,9 @@ defmodule FlagHub.Server do
       _ -> {:noreply, st}
     end
   end
+
+  defp save_activity(%{activity: same}, %{activity: same}), do: :ok
+  defp save_activity(_old, model), do: FlagHub.Model.write_activity(model)
 
   defp broadcast(panes, model, rev) do
     msg = line(model, rev)

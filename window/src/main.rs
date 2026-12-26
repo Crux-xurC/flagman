@@ -77,7 +77,7 @@ struct MapConfig {
 struct Node {
     id: String,
     /// The seed lattice coordinate. Absent → `place` computes one (not stored).
-    #[serde(default)]
+    #[serde(default, deserialize_with = "typed_place")]
     at: Option<[f64; 2]>,
     #[serde(default = "grey")]
     color: String,
@@ -123,6 +123,33 @@ struct HubDef {
     cfg: MapConfig,
     #[serde(default)]
     nodes: Vec<Node>,
+    #[serde(default)]
+    activity: Vec<Move>,
+}
+
+/// One logged move: a node's place on the grid before and after, and when (ms).
+#[derive(serde::Deserialize)]
+struct Move {
+    id: String,
+    from: [f64; 2],
+    to: [f64; 2],
+    time: u64,
+}
+
+/// The movement log's file (`orders.activity.json`), which the hub writes.
+#[derive(serde::Deserialize)]
+struct Activity {
+    moves: Vec<Move>,
+}
+
+/// An `at` as written: a pair, or a pair as text (VisiData saves a retyped cell
+/// so). Anything else is no place, rather than an error that loses the map.
+fn typed_place<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[f64; 2]>, D::Error> {
+    let v = <serde_json::Value as serde::Deserialize>::deserialize(d)?;
+    Ok(match v.as_str() {
+        Some(text) => serde_json::from_str(text).ok(),
+        None => serde_json::from_value(v).ok(),
+    })
 }
 
 fn unnamed() -> String {
@@ -147,6 +174,8 @@ struct Ui {
     selected: Option<String>,
     /// while moving the selected node: its original `at`, to restore on Esc.
     moving: Option<Option<[f64; 2]>>,
+    /// where the selected node stood when its move began, `place`d or not.
+    move_from: Option<[f64; 2]>,
     /// view transform: a pixel pan and a zoom (screen = world * zoom + pan).
     pan: (f64, f64),
     zoom: f64,
@@ -156,6 +185,12 @@ struct Ui {
     drag_pan: Option<(f64, f64)>,
     /// a reflected version laid under the map, to compare (`#commands`).
     overlay: Option<Box<Overlay>>,
+    /// the movement log, and whether its arrows are shown.
+    activity: Vec<Move>,
+    show_moves: bool,
+    /// the version the arrows start from (its number, and when it was made):
+    /// the compared one, else the last. `None`: the whole log.
+    moves_base: Option<(u64, u64)>,
 }
 
 /// A version drawn faintly under the live map.
@@ -185,11 +220,15 @@ impl Ui {
             hub,
             selected: None,
             moving: None,
+            move_from: None,
             pan: (0.0, 0.0),
             zoom: 1.0,
             pointer: (0.0, 0.0),
             drag_pan: None,
             overlay: None,
+            activity: Vec::new(),
+            show_moves: false,
+            moves_base: None,
         };
         ui.recompute_layout();
         ui
@@ -267,6 +306,32 @@ impl Ui {
         } else {
             n.at.or_else(|| self.placed.get(id).copied())
         }
+    }
+
+    /// The moves to draw: since the base version, of nodes that are still drawn.
+    /// A move is a grid gesture, so the concentric guide shows none.
+    fn moves(&self) -> Vec<&Move> {
+        if self.is_concentric() {
+            return Vec::new();
+        }
+        let since = self.moves_base.map_or(0, |(_, time)| time);
+        let parents = self.parents();
+        let drawn = |id: &String| !parents.contains(id) && self.nodes.iter().any(|n| n.id == *id);
+        self.activity.iter().filter(|m| m.time > since && drawn(&m.id)).collect()
+    }
+
+    /// Choose the version the arrows start from; after a reflect or a compare.
+    fn rebase_moves(&mut self) {
+        let (dir, base) = (versions_dir(), version_base(self));
+        let seq = match &self.overlay {
+            Some(o) => Some(o.seq),
+            None => version_seqs(&dir, &base).last().copied(),
+        };
+        self.moves_base = seq.and_then(|s| {
+            let made = std::fs::metadata(dir.join(format!("{base}.{s}.json"))).ok()?.modified().ok()?;
+            let ms = made.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+            Some((s, ms as u64))
+        });
     }
 
     /// What changed since `old`. Places are compared in pixels, so two lattices
@@ -462,14 +527,23 @@ fn draw(ui: &Ui, cr: &Context, w: i32, h: i32) {
     if let Some(diff) = &diff {
         draw_rings(ui, cr, &diff.added, (0.341, 0.851, 0.545)); // green
     }
+    let moves = if ui.show_moves { ui.moves() } else { Vec::new() };
+    for m in &moves {
+        draw_move(cr, ui.at_px(m.from), ui.at_px(m.to));
+    }
 
     let _ = cr.restore();
 
-    // the comparison in numbers, in screen space
+    // the comparison and the moves in numbers, in screen space
+    cr.select_font_face(&ui.font, FontSlant::Normal, FontWeight::Normal);
+    cr.set_font_size(12.0);
+    cr.set_source_rgb(0.890, 0.698, 0.290);
+    if ui.show_moves {
+        let since = ui.moves_base.map_or("in the log".into(), |(s, _)| format!("since version {s}"));
+        cr.move_to(10.0, 38.0);
+        let _ = cr.show_text(&format!("moves {since}: {}", moves.len()));
+    }
     if let (Some(o), Some(d)) = (&ui.overlay, &diff) {
-        cr.select_font_face(&ui.font, FontSlant::Normal, FontWeight::Normal);
-        cr.set_font_size(12.0);
-        cr.set_source_rgb(0.890, 0.698, 0.290);
         cr.move_to(10.0, 20.0);
         let _ = cr.show_text(&format!(
             "vs version {}: {} moved, nodes +{} -{}, arcs +{} -{}",
@@ -481,6 +555,35 @@ fn draw(ui: &Ui, cr: &Context, w: i32, h: i32) {
             d.arcs_removed
         ));
     }
+}
+
+/// A logged move: an amber arrow from a dot where the node was to the rim of
+/// where it went.
+fn draw_move(cr: &Context, (x1, y1): (f64, f64), (x2, y2): (f64, f64)) {
+    let (dx, dy) = (x2 - x1, y2 - y1);
+    let len = dx.hypot(dy);
+    if len < 1.0 {
+        return;
+    }
+    let (ux, uy) = (dx / len, dy / len);
+    // a short move would end behind its start: draw it to the centre instead
+    let stop = if len > NODE_R + 12.0 { NODE_R + 2.0 } else { 0.0 };
+    let (ex, ey) = (x2 - ux * stop, y2 - uy * stop);
+    let (bx, by) = (ex - ux * 9.0, ey - uy * 9.0);
+
+    cr.set_source_rgb(0.890, 0.698, 0.290);
+    cr.new_path();
+    cr.arc(x1, y1, 3.0, 0.0, TAU);
+    let _ = cr.fill();
+    cr.set_line_width(2.0);
+    cr.move_to(x1, y1);
+    cr.line_to(bx, by);
+    let _ = cr.stroke();
+    cr.move_to(ex, ey);
+    cr.line_to(bx - uy * 5.0, by + ux * 5.0);
+    cr.line_to(bx + uy * 5.0, by - ux * 5.0);
+    cr.close_path();
+    let _ = cr.fill();
 }
 
 /// A ring around each named node (containers, drawn as regions, have none).
@@ -716,15 +819,21 @@ fn commands() -> Vec<Cmd> {
 }
 
 /// Run a command: a `local` verb here (e.g. `reflect`), else `run` to the hub.
-fn dispatch(ui: &Rc<RefCell<Ui>>, cmd: &Cmd) {
+fn dispatch(ui: &Rc<RefCell<Ui>>, area: &DrawingArea, cmd: &Cmd) {
     if cmd.local {
         match cmd.verb.as_str() {
             "reflect" => match reflect(&mut ui.borrow_mut()) {
                 Ok(p) => eprintln!("flagman-window: reflected -> {}", p.display()),
                 Err(e) => eprintln!("flagman-window: reflect failed: {e}"),
             },
+            "moves" => {
+                let mut u = ui.borrow_mut();
+                u.show_moves = !u.show_moves;
+                u.rebase_moves();
+            }
             other => eprintln!("flagman-window: no local verb {other}"),
         }
+        area.queue_draw();
         return;
     }
     let mut msg = serde_json::Map::new();
@@ -788,15 +897,15 @@ fn button_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> GtkBox {
 
     let catalog = commands();
     {
-        let ui = ui.clone();
+        let (ui, area) = (ui.clone(), area.clone());
         body.append(&dropdown("commands", move || {
             catalog
                 .iter()
                 .cloned()
                 .map(|cmd| {
-                    let ui = ui.clone();
+                    let (ui, area) = (ui.clone(), area.clone());
                     let label = cmd.label.clone();
-                    let act: Box<dyn Fn()> = Box::new(move || dispatch(&ui, &cmd));
+                    let act: Box<dyn Fn()> = Box::new(move || dispatch(&ui, &area, &cmd));
                     (label, act)
                 })
                 .collect()
@@ -817,7 +926,11 @@ fn version_items(ui: &Rc<RefCell<Ui>>, area: &DrawingArea) -> Vec<Item> {
         let act = move || {
             let overlay = seq.map(|s| load_version(&ui.borrow(), s)).transpose();
             match overlay {
-                Ok(o) => ui.borrow_mut().overlay = o.map(Box::new),
+                Ok(o) => {
+                    let mut u = ui.borrow_mut();
+                    u.overlay = o.map(Box::new);
+                    u.rebase_moves();
+                }
                 Err(e) => eprintln!("flagman-window: compare failed: {e}"),
             }
             area.queue_draw();
@@ -911,6 +1024,7 @@ fn map_pane(ui: Rc<RefCell<Ui>>, reader: Option<BufReader<UnixStream>>) -> (GtkB
                     if let Some(id) = u.selected.clone() {
                         if u.moving.is_none() {
                             u.moving = Some(u.at_field(&id)); // remember the original at
+                            u.move_from = u.at_of(&id);
                         }
                     }
                 }
@@ -919,6 +1033,9 @@ fn map_pane(ui: Rc<RefCell<Ui>>, reader: Option<BufReader<UnixStream>>) -> (GtkB
                 if !u.is_concentric() {
                     if let Some(id) = u.selected.clone() {
                         if let Some([ax, ay]) = u.at_of(&id) {
+                            if u.moving.is_none() {
+                                u.move_from = Some([ax, ay]);
+                            }
                             u.set_at(&id, [ax.round(), ay.round()]);
                             u.moving = None;
                             u.recompute_layout();
@@ -1065,6 +1182,7 @@ fn listen_hub(area: &DrawingArea, ui: Rc<RefCell<Ui>>, mut reader: BufReader<Uni
                 if u.moving.is_none() {
                     u.cfg = env.def.cfg;
                     u.nodes = env.def.nodes;
+                    u.activity = env.def.activity;
                     if let Some(sel) = u.selected.clone() {
                         if !u.nodes.iter().any(|n| n.id == sel) {
                             u.selected = None;
@@ -1084,7 +1202,7 @@ fn listen_hub(area: &DrawingArea, ui: Rc<RefCell<Ui>>, mut reader: BufReader<Uni
 const KEEP_VERSIONS: usize = 8;
 
 /// Render the current map to an SVG file (cairo's SVG surface), from the
-/// identity view (not the current pan / zoom) and without a compared version.
+/// identity view (not the current pan / zoom), without a compared version or moves.
 fn render_svg(ui: &mut Ui, path: &Path) -> Result<(), String> {
     let (w, h) = (1200.0, 900.0);
     let surface =
@@ -1094,8 +1212,10 @@ fn render_svg(ui: &mut Ui, path: &Path) -> Result<(), String> {
     ui.pan = (0.0, 0.0);
     ui.zoom = 1.0;
     let overlay = ui.overlay.take();
+    let show_moves = std::mem::take(&mut ui.show_moves);
     draw(ui, &cr, w as i32, h as i32);
     ui.overlay = overlay;
+    ui.show_moves = show_moves;
     ui.pan = pan;
     ui.zoom = zoom;
     surface.finish();
@@ -1169,6 +1289,7 @@ fn reflect(ui: &mut Ui) -> Result<PathBuf, String> {
             let _ = std::fs::remove_file(dir.join(format!("{base}.{old}.json")));
         }
     }
+    ui.rebase_moves();
     Ok(svg)
 }
 
@@ -1195,11 +1316,12 @@ fn version_seqs(dir: &Path, base: &str) -> Vec<u64> {
     seqs
 }
 
-/// Report the selected node's new place to the hub.
+/// Report the selected node's new place to the hub, and the one it left (the hub
+/// has none for a node `place` had seated).
 fn commit_move(u: &Ui) {
     if let Some(id) = u.selected.clone() {
         if let Some(at) = u.at_of(&id) {
-            u.emit(json!({"pane": "map", "on": "node.move", "id": id, "at": at}));
+            u.emit(json!({"pane": "map", "on": "node.move", "id": id, "at": at, "from": u.move_from}));
         }
     }
 }
@@ -1237,14 +1359,15 @@ fn load_css() {
 /// (`orders.nodes.jsonl` → `orders.map.json`). The hub, which writes it,
 /// computes the same path.
 fn resolve_map_path(nodes_path: &Path) -> PathBuf {
-    std::env::var_os("FLAGMAN_MAP").map_or_else(|| map_beside(nodes_path), PathBuf::from)
+    std::env::var_os("FLAGMAN_MAP").map_or_else(|| beside(nodes_path, "map"), PathBuf::from)
 }
 
-fn map_beside(nodes_path: &Path) -> PathBuf {
+/// A file of the map kept beside its rows: `orders.<what>.json`.
+fn beside(nodes_path: &Path, what: &str) -> PathBuf {
     let name = nodes_path.file_name().unwrap_or_default().to_string_lossy();
     let stem = name.strip_suffix(".jsonl").unwrap_or(&name);
     let stem = stem.strip_suffix(".nodes").unwrap_or(stem);
-    nodes_path.with_file_name(format!("{stem}.map.json"))
+    nodes_path.with_file_name(format!("{stem}.{what}.json"))
 }
 
 /// The default node store both the window and the hub compute, so they share
@@ -1276,8 +1399,9 @@ fn resolve_nodes_path() -> PathBuf {
             .iter()
             .find_map(|c| std::fs::read_to_string(c).ok())
             .unwrap_or_else(|| EMBEDDED_NODES.to_string());
-        // fresh rows start from the example's arcs, not a former map's
-        let _ = std::fs::remove_file(map_beside(&store));
+        // fresh rows start from the example's arcs, not a former map's, unmoved
+        let _ = std::fs::remove_file(beside(&store, "map"));
+        let _ = std::fs::remove_file(beside(&store, "activity"));
         let _ = std::fs::write(&store, seed);
     }
     store
@@ -1303,7 +1427,7 @@ fn resolve_vd_config() -> PathBuf {
 /// The map `def` from the hub, if `$FLAGMAN_HUB` names a socket we can reach.
 /// The write stream is kept (to report events back) and the reader is kept (to
 /// take the hub's later `def` updates). `None` → use the files.
-fn from_hub() -> Option<(MapConfig, Vec<Node>, UnixStream, BufReader<UnixStream>)> {
+fn from_hub() -> Option<(HubDef, UnixStream, BufReader<UnixStream>)> {
     let path = std::env::var("FLAGMAN_HUB").ok()?;
     let stream = UnixStream::connect(&path).ok()?;
     let mut reader = BufReader::new(stream.try_clone().ok()?);
@@ -1312,7 +1436,7 @@ fn from_hub() -> Option<(MapConfig, Vec<Node>, UnixStream, BufReader<UnixStream>
     match serde_json::from_str::<HubEnvelope>(line.trim()) {
         Ok(env) => {
             eprintln!("flagman-window: map from the hub at {path}");
-            Some((env.def.cfg, env.def.nodes, stream, reader))
+            Some((env.def, stream, reader))
         }
         Err(e) => {
             eprintln!("flagman-window: hub sent an unreadable def ({e}); using the files");
@@ -1324,8 +1448,10 @@ fn from_hub() -> Option<(MapConfig, Vec<Node>, UnixStream, BufReader<UnixStream>
 fn load_ui(nodes_path: &Path) -> (Ui, Option<BufReader<UnixStream>>) {
     let font = std::env::var("FLAGMAN_FONT").unwrap_or_else(|_| FONT.to_string());
 
-    if let Some((cfg, nodes, stream, reader)) = from_hub() {
-        return (Ui::new(cfg, nodes, font, Some(stream)), Some(reader));
+    if let Some((def, stream, reader)) = from_hub() {
+        let mut ui = Ui::new(def.cfg, def.nodes, font, Some(stream));
+        ui.activity = def.activity;
+        return (ui, Some(reader));
     }
 
     let map_src = std::fs::read_to_string(resolve_map_path(nodes_path))
@@ -1355,7 +1481,12 @@ fn load_ui(nodes_path: &Path) -> (Ui, Option<BufReader<UnixStream>>) {
         }
     }
 
-    (Ui::new(cfg, nodes, font, None), None)
+    let mut ui = Ui::new(cfg, nodes, font, None);
+    ui.activity = std::fs::read_to_string(beside(nodes_path, "activity"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Activity>(&s).ok())
+        .map_or_else(Vec::new, |a| a.moves);
+    (ui, None)
 }
 
 fn build_ui(app: &Application) {
@@ -1420,7 +1551,7 @@ mod tests {
 
     #[test]
     fn the_map_config_sits_beside_the_rows() {
-        let beside = |p: &str| map_beside(Path::new(p));
+        let beside = |p: &str| beside(Path::new(p), "map");
         assert_eq!(beside("/d/orders.nodes.jsonl"), Path::new("/d/orders.map.json"));
         assert_eq!(beside("/d/rows.jsonl"), Path::new("/d/rows.map.json"));
     }
@@ -1434,6 +1565,22 @@ mod tests {
         }))
         .unwrap();
         Ui::new(def.cfg, def.nodes, "monospace".into(), None)
+    }
+
+    fn moved(id: &str, time: u64) -> Move {
+        Move { id: id.into(), from: [1.0, 3.0], to: [1.0, 1.0], time }
+    }
+
+    #[test]
+    fn moves_are_those_since_the_base_of_nodes_still_there() {
+        let mut ui = row_map(&[("a", 1.0), ("b", 3.0)], &[("a", "b")]);
+        ui.activity = vec![moved("a", 10), moved("gone", 20), moved("b", 30)];
+        let ids = |u: &Ui| u.moves().iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&ui), ["a", "b"]);
+        ui.moves_base = Some((1, 10));
+        assert_eq!(ids(&ui), ["b"]);
+        ui.cfg.lattice = "concentric".into();
+        assert!(ids(&ui).is_empty());
     }
 
     #[test]
@@ -1461,11 +1608,23 @@ mod tests {
         render_svg(&mut ui, &dir.join("plain.svg")).unwrap();
         let old = row_map(&[("a", 2.0), ("gone", 5.0)], &[]);
         ui.overlay = Some(Box::new(Overlay { seq: 1, map: old }));
+        ui.activity = vec![moved("a", 1)];
+        ui.show_moves = true;
         render_svg(&mut ui, &dir.join("compared.svg")).unwrap();
         let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap().len();
         assert_eq!(read("plain.svg"), read("compared.svg"));
-        assert!(ui.overlay.is_some(), "the comparison is still on");
+        assert!(ui.overlay.is_some() && ui.show_moves, "the comparison is still on");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_place_typed_in_the_table_is_read() {
+        let at = |row: &str| serde_json::from_str::<Node>(row).unwrap().at;
+        assert_eq!(at(r#"{"id":"a","at":[1,2]}"#), Some([1.0, 2.0]));
+        assert_eq!(at(r#"{"id":"a","at":"[2, 3]"}"#), Some([2.0, 3.0]));
+        assert_eq!(at(r#"{"id":"a","at":"oops"}"#), None);
+        assert_eq!(at(r#"{"id":"a","at":null}"#), None);
+        assert_eq!(at(r#"{"id":"a"}"#), None);
     }
 
     #[test]

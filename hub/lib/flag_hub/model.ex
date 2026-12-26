@@ -4,30 +4,57 @@ defmodule FlagHub.Model do
   node rows JSONL back — the file both the map and VisiData read (the hub is the
   writer for map-origin edits; a VisiData save is picked up by the server's file
   watch). The map config (name, lattice, arcs) is kept in a file beside the rows,
-  so a `direct` or a guide change survives a restart. Pure functions over
-  `%{cfg: map-config, nodes: [row, ...]}`.
+  so a `direct` or a guide change survives a restart; so is the activity, the log
+  of what moved. Pure functions over
+  `%{cfg: map-config, nodes: [row, ...], activity: [move, ...]}`.
   """
+
+  # how many moves the activity keeps (the oldest are pushed out)
+  @keep_moves 200
 
   @doc "Load the model from the canonical store."
   def load do
     # rows first: seeding them resets the config beside them
     nodes = parse_nodes(read_nodes_raw())
-    %{cfg: map_config(), nodes: nodes}
+    %{cfg: map_config(), nodes: nodes, activity: read_activity()}
   end
 
   @doc "The map pane message for a client (docs/ui.md pane contract)."
   def map_message(model, rev) do
-    def_ = Map.put(model.cfg, "nodes", model.nodes)
+    def_ = Map.merge(model.cfg, %{"nodes" => model.nodes, "activity" => model.activity})
     %{"pane" => "map", "rev" => rev, "def" => def_, "can" => ["node.move", "select"]}
   end
 
   @doc "Apply a pane event; `{model, changed?}` — only a node move changes it."
-  def apply(model, %{"on" => "node.move", "id" => id, "at" => at}) when is_binary(id) do
+  def apply(model, %{"on" => "node.move", "id" => id, "at" => at} = event) when is_binary(id) do
     nodes = Enum.map(model.nodes, fn n -> if n["id"] == id, do: Map.put(n, "at", at), else: n end)
-    {%{model | nodes: nodes}, true}
+    # a node the window placed has no `at` here: the window says where it was
+    {put_nodes(model, nodes, %{id => event["from"]}), true}
   end
 
   def apply(model, _event), do: {model, false}
+
+  @doc """
+  Take new rows, logging each node whose place changed as a move
+  (`id`, `from`, `to`, `time` in ms). `origins` gives a former place for nodes
+  whose row had none; without one there is nothing to draw from, so no move.
+  """
+  def put_nodes(model, nodes, origins \\ %{}) do
+    old = Map.new(model.nodes, fn n -> {n["id"], n["at"]} end)
+    now = System.os_time(:millisecond)
+
+    moves =
+      for %{"id" => id, "at" => to} <- nodes,
+          Map.has_key?(old, id),
+          from = old[id] || origins[id],
+          place?(from) and place?(to) and from != to,
+          do: %{"id" => id, "from" => from, "to" => to, "time" => now}
+
+    %{model | nodes: nodes, activity: Enum.take(model.activity ++ moves, -@keep_moves)}
+  end
+
+  defp place?([a, b]) when is_number(a) and is_number(b), do: true
+  defp place?(_), do: false
 
   # --- the pipeline, run through the hub (verbs from the button / palette) --
 
@@ -120,8 +147,19 @@ defmodule FlagHub.Model do
     |> String.split("\n", trim: true)
     |> Enum.map(&String.trim/1)
     |> Enum.reject(&(&1 == "" or String.starts_with?(&1, "//")))
-    |> Enum.map(&JSON.decode!/1)
+    |> Enum.map(&(&1 |> JSON.decode!() |> typed_place()))
   end
+
+  # VisiData saves a retyped `at` cell as text ("[2, 3]"): read it as the place
+  defp typed_place(%{"at" => text} = row) when is_binary(text) do
+    with {:ok, at} <- JSON.decode(text), true <- place?(at) do
+      %{row | "at" => at}
+    else
+      _ -> row
+    end
+  end
+
+  defp typed_place(row), do: row
 
   @doc "Try to parse; `{:ok, nodes}` or `:error` (e.g. a half-written file)."
   def safe_parse(raw) do
@@ -141,11 +179,26 @@ defmodule FlagHub.Model do
   end
 
   @doc "Write the map config (all but the rows) beside them, replacing it whole."
-  def write_map(model) do
-    path = map_path()
+  def write_map(model), do: replace(map_path(), JSON.encode!(model.cfg) <> "\n")
+
+  @doc "Write the activity (`{\"moves\": [...]}`), beside the rows too."
+  def write_activity(model),
+    do: replace(activity_path(), JSON.encode!(%{"moves" => model.activity}) <> "\n")
+
+  defp replace(path, text) do
     tmp = path <> ".tmp"
-    File.write!(tmp, JSON.encode!(model.cfg) <> "\n")
+    File.write!(tmp, text)
     File.rename!(tmp, path)
+  end
+
+  # a log: a missing or unreadable one is an empty one
+  defp read_activity do
+    with {:ok, s} <- File.read(activity_path()),
+         {:ok, %{"moves" => moves}} when is_list(moves) <- JSON.decode(s) do
+      moves
+    else
+      _ -> []
+    end
   end
 
   # --- the store ------------------------------------------------------------
@@ -176,10 +229,15 @@ defmodule FlagHub.Model do
   The map config: `$FLAGMAN_MAP`, else the file beside the node rows
   (`orders.nodes.jsonl` -> `orders.map.json`). The window computes the same path.
   """
-  def map_path, do: System.get_env("FLAGMAN_MAP") || beside(nodes_path())
+  def map_path, do: System.get_env("FLAGMAN_MAP") || beside(nodes_path(), "map")
 
-  defp beside(nodes),
-    do: (nodes |> String.replace_suffix(".jsonl", "") |> String.replace_suffix(".nodes", "")) <> ".map.json"
+  @doc "The movement log, beside the node rows (`orders.activity.json`)."
+  def activity_path, do: beside(nodes_path(), "activity")
+
+  defp beside(nodes, what) do
+    stem = nodes |> String.replace_suffix(".jsonl", "") |> String.replace_suffix(".nodes", "")
+    "#{stem}.#{what}.json"
+  end
 
   defp default_store do
     base = System.get_env("XDG_DATA_HOME") || Path.join(System.user_home!(), ".local/share")
@@ -198,8 +256,9 @@ defmodule FlagHub.Model do
           _ -> ""
         end
 
-      # fresh rows start from the example's arcs, not a former map's
-      File.rm(beside(store))
+      # fresh rows start from the example's arcs, not a former map's, unmoved
+      File.rm(beside(store, "map"))
+      File.rm(beside(store, "activity"))
       File.write!(store, seed)
     end
 
