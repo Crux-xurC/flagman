@@ -158,8 +158,8 @@ State: flagman is its own git repo with
 
 Both directions are live now (through the hub, in hub mode): a map move writes the rows and the
 table's `at` follows; a table cell edit shows on the map at once (VisiData auto-saves each edit,
-the hub broadcasts, the window redraws). `place` positions nodes without an `at`, and the map
-pans / zooms.
+the hub broadcasts, the window redraws). `place` positions nodes without an `at`. The map
+zooms with the wheel and pans with its scrollbars or a middle-button drag.
 
 The **button** pane (`2.1.1`, was `command`) carries map-level commands (`D-button-palette`,
 `D-pipeline-elixir`):

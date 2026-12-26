@@ -62,6 +62,10 @@ window            { font-family: \"Senobi Gothic Mono\"; background-color: #0a10
 .tag              { padding: 6px 10px; background-color: #0c120f;
                     border-bottom: 1px solid #1f362b; }
 .body             { background-color: #0a0f0d; }
+scrollbar         { background-color: #0c120f; border: none; }
+scrollbar trough  { background-color: transparent; }
+scrollbar slider  { background-color: #2e5442; border-radius: 6px; }
+scrollbar slider:hover, scrollbar slider:active { background-color: #57d98b; }
 .pane entry       { background: #0c120f; color: #cfe9db; border: 1px solid #1f362b; }
 .pane entry selection { background-color: #1f5a3a; color: #ffffff; }
 .cell             { color: #e3b24a; }
@@ -512,6 +516,18 @@ impl Ui {
             (w - bw * self.zoom) / 2.0 - b.x0 * self.zoom,
             (h - bh * self.zoom) / 2.0 - b.y0 * self.zoom,
         );
+    }
+
+    /// The scrollbars' ranges, across and down, in a pane of this size: `(lower,
+    /// upper, value)` in screen pixels. The picture with half a pane around it, so
+    /// that a map that fits can be moved too, and whatever is in view now.
+    fn scroll_ranges(&self, w: f64, h: f64) -> [(f64, f64, f64); 2] {
+        let b = self.bounds();
+        let one = |from: f64, to: f64, pan: f64, page: f64| {
+            let (from, to) = (from * self.zoom - page / 2.0, to * self.zoom + page / 2.0);
+            (from.min(-pan), to.max(page - pan), -pan)
+        };
+        [one(b.x0, b.x1, self.pan.0, w), one(b.y0, b.y1, self.pan.1, h)]
     }
 
     /// What changed since `old`. Places are compared as drawn; a container has no place of its own (it is a region).
@@ -1632,11 +1648,36 @@ fn map_pane(ui: Rc<RefCell<Ui>>) -> (GtkBox, DrawingArea) {
     area.set_vexpand(true);
     area.set_focusable(true);
 
+    // scrollbars: they move the pan, and follow whatever else moves it
+    let bars = [Orientation::Horizontal, Orientation::Vertical]
+        .map(|o| gtk::Scrollbar::new(o, Some(&gtk::Adjustment::default())));
+    for (i, bar) in bars.iter().enumerate() {
+        let (ui, area) = (ui.clone(), area.clone());
+        bar.adjustment().connect_value_changed(move |a| {
+            let mut u = ui.borrow_mut();
+            let pan = if i == 0 { &mut u.pan.0 } else { &mut u.pan.1 };
+            if (*pan + a.value()).abs() > 0.01 {
+                *pan = -a.value();
+                area.queue_draw();
+            }
+        });
+    }
+
     {
         let ui = ui.clone();
+        let adjustments = bars.each_ref().map(|b| b.adjustment());
         area.set_draw_func(move |_, cr, w, h| {
             draw(&ui.borrow(), cr, w, h, &LAYERS);
             draw_notes(&ui.borrow(), cr, h as f64);
+            // every change of the view is drawn: tell the bars, once this is done
+            let (ui, adjustments) = (ui.clone(), adjustments.clone());
+            glib::idle_add_local_once(move || {
+                let pages = [w as f64, h as f64];
+                let ranges = ui.borrow().scroll_ranges(pages[0], pages[1]);
+                for ((a, (lower, upper, value)), page) in adjustments.iter().zip(ranges).zip(pages) {
+                    a.configure(value, lower, upper, page / 10.0, page * 0.9, page);
+                }
+            });
         });
     }
 
@@ -1757,7 +1798,11 @@ fn map_pane(ui: Rc<RefCell<Ui>>) -> (GtkBox, DrawingArea) {
     }
     area.add_controller(drag);
 
-    b.append(&area);
+    let frame = gtk::Grid::new();
+    frame.attach(&area, 0, 0, 1, 1);
+    frame.attach(&bars[1], 1, 0, 1, 1);
+    frame.attach(&bars[0], 0, 1, 1, 1);
+    b.append(&frame);
     (b, area)
 }
 
@@ -2389,6 +2434,27 @@ mod tests {
             let back = ui.before_place.take().unwrap();
             ui.put_places(back);
             assert_eq!(ui.nodes.iter().map(|n| n.at).collect::<Vec<_>>(), was);
+        }
+    }
+
+    #[test]
+    fn the_scrollbars_reach_the_picture_and_what_is_in_view() {
+        for lattice in ["grid", "concentric"] {
+            let mut ui = row_map(&[("a", 1.0), ("b", 30.0)], &[]);
+            ui.cfg.lattice = lattice.into();
+            for (zoom, pan) in [(1.0, (0.0, 0.0)), (0.2, (50.0, -40.0)), (3.0, (-9000.0, 7000.0))] {
+                (ui.zoom, ui.pan) = (zoom, pan);
+                let b = ui.bounds();
+                let [x, y] = ui.scroll_ranges(400.0, 300.0);
+                for ((lower, upper, value), page, from, to, pan) in
+                    [(x, 400.0, b.x0, b.x1, pan.0), (y, 300.0, b.y0, b.y1, pan.1)]
+                {
+                    assert_eq!(value, -pan);
+                    assert!(lower <= value && value + page <= upper);
+                    assert!(lower < from * zoom && to * zoom < upper);
+                    assert!(upper - lower > page, "there is always room to move");
+                }
+            }
         }
     }
 
