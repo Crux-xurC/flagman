@@ -1,5 +1,5 @@
 {
-  description = "flagman — a PtoPmap editor (the Haskell engine; Elixir hub and Rust window to come)";
+  description = "flagman — a PtoPmap editor (a Haskell engine, an Elixir hub, a GTK window)";
 
   # Pinned to the same nixpkgs rev as ~/my_app's flake, so flagman reuses the
   # GHC toolchain and Haskell deps already in the nix store (no fresh ~5GB
@@ -25,11 +25,110 @@
         pkgs.gtk4 pkgs.vte-gtk4 pkgs.cairo pkgs.pango
         pkgs.libxml2 pkgs.freetype pkgs.harfbuzz pkgs.librsvg
       ];
+
+      engine = pkgs.haskell.lib.justStaticExecutables flagmanHs;
+
+      # The hub as one file, run by Erlang; flag-direct on its PATH. The example
+      # map is compiled in, so its source comes along.
+      hub = pkgs.stdenv.mkDerivation {
+        pname = "flagman-hub";
+        version = "0.1.0";
+        src = pkgs.lib.fileset.toSource {
+          root = ./.;
+          fileset = pkgs.lib.fileset.unions
+            [ ./hub/mix.exs ./hub/lib ./hub/test ./window/examples ];
+        };
+        nativeBuildInputs = [ pkgs.elixir pkgs.makeWrapper engine ];
+        buildInputs = [ pkgs.erlang ]; # the escript's interpreter
+        LANG = "C.UTF-8";
+        configurePhase = ''
+          export HOME=$TMPDIR MIX_ENV=prod
+          cd hub
+        '';
+        buildPhase = "mix escript.build";
+        doCheck = true;
+        checkPhase = "MIX_ENV=test mix test --no-start";
+        installPhase = ''
+          install -Dm755 flagman-hub $out/bin/flagman-hub
+        '';
+        postFixup = ''
+          wrapProgram $out/bin/flagman-hub --prefix PATH : ${engine}/bin
+        '';
+      };
+
+      # The window; VisiData and tmux, the table's programs, on its PATH.
+      window = pkgs.rustPlatform.buildRustPackage {
+        pname = "flagman-window";
+        version = "0.1.0";
+        src = pkgs.lib.fileset.toSource {
+          root = ./window;
+          fileset = pkgs.lib.fileset.unions (map (f: ./window + "/${f}")
+            [ "Cargo.toml" "Cargo.lock" "src" "examples" "visidata" "commands.json" ]);
+        };
+        cargoLock.lockFile = ./window/Cargo.lock;
+        nativeBuildInputs = [ pkgs.pkg-config pkgs.wrapGAppsHook4 ];
+        buildInputs = windowLibs;
+        # the tests measure text
+        FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+        postInstall = ''
+          install -Dm644 visidata/flagman_vd.py $out/share/flagman/flagman_vd.py
+        '';
+        preFixup = ''
+          gappsWrapperArgs+=(
+            --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.visidata pkgs.tmux ]}
+            --set-default FLAGMAN_VD $out/share/flagman/flagman_vd.py
+          )
+        '';
+      };
+
+      # The hub and the window together: what `flagman` starts.
+      launcher = pkgs.writeShellApplication {
+        name = "flagman";
+        text = ''
+          export FLAGMAN_HUB="''${FLAGMAN_HUB:-''${XDG_RUNTIME_DIR:-/tmp}/flagman.sock}"
+          # it ends at once if one is already running; the window waits for it
+          ${hub}/bin/flagman-hub &
+          hub=$!
+          # Erlang drops a TERM that comes while it is starting: send it until it takes
+          cleanup() {
+            for _ in {1..30}; do
+              kill "$hub" 2>/dev/null || return 0
+              sleep 0.1
+            done
+            kill -9 "$hub" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT TERM
+          ${window}/bin/flagman-window "$@"
+        '';
+      };
+
+      # Named after the window's application id, so the desktop finds its icon.
+      desktop = pkgs.makeDesktopItem {
+        name = "org.flagman.Window";
+        desktopName = "flagman";
+        genericName = "PtoPmap editor";
+        comment = "Turn a mermaid diagram or JSON into a readable point-to-point map";
+        exec = "flagman";
+        icon = "org.flagman.Window";
+        categories = [ "Development" ];
+      };
+
+      app = pkgs.symlinkJoin {
+        name = "flagman-0.1.0";
+        paths = [ launcher desktop engine ];
+        postBuild = ''
+          install -Dm644 ${./packaging/icon.svg} \
+            $out/share/icons/hicolor/scalable/apps/org.flagman.Window.svg
+        '';
+        meta.mainProgram = "flagman";
+      };
     in
     {
       packages.${system} = {
-        flagman = pkgs.haskell.lib.justStaticExecutables flagmanHs;
-        default = pkgs.haskell.lib.justStaticExecutables flagmanHs;
+        inherit engine hub window;
+        flagman = app;
+        default = app;
       };
 
       devShells.${system} = {
@@ -43,7 +142,7 @@
         # flag-import / flag-direct on PATH: the hub runs the pipeline (all
         # pipeline steps go through Elixir).
         hub = pkgs.mkShell {
-          packages = [ pkgs.elixir self.packages.${system}.flagman ];
+          packages = [ pkgs.elixir engine ];
         };
 
         # nix develop .#window -c cargo run — the GTK4 window (window/).

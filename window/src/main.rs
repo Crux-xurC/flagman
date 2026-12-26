@@ -993,6 +993,37 @@ fn table_pane(nodes_path: &Path) -> (GtkBox, vte::Terminal) {
     (b, term)
 }
 
+const TABLE: &str = "flagman-table";
+
+/// What the table's session was started with: the plugin's text, the rows, the
+/// hub. A session that outlived its window is taken up again only if all are the
+/// same; another plugin or hub would leave the table deaf.
+fn table_stamp(config: &str, nodes: &str) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    std::fs::read_to_string(config).unwrap_or_default().hash(&mut h);
+    nodes.hash(&mut h);
+    std::env::var("FLAGMAN_HUB").unwrap_or_default().hash(&mut h);
+    format!("{:016x}", h.finish())
+}
+
+/// End a table session started with something else (its edits are saved as made).
+fn drop_stale_table(stamp: &str) {
+    let tmux = |args: &[&str]| Command::new("tmux").args(args).output();
+    let session = format!("={TABLE}");
+    let there = tmux(&["has-session", "-t", &session]).is_ok_and(|o| o.status.success());
+    if !there {
+        return;
+    }
+    let had = tmux(&["show-environment", "-t", &session, "FLAGMAN_TABLE"]);
+    let same = had.is_ok_and(|o| {
+        String::from_utf8_lossy(&o.stdout).trim() == format!("FLAGMAN_TABLE={stamp}")
+    });
+    if !same {
+        let _ = tmux(&["kill-session", "-t", &session]);
+    }
+}
+
 /// Run `tmux new-session -A -s flagman-table visidata --config <plugin> <nodes>`
 /// in the terminal; the plugin reloads the sheet when the file changes.
 fn spawn_visidata(term: &vte::Terminal, nodes_path: &Path) -> Result<(), String> {
@@ -1002,8 +1033,11 @@ fn spawn_visidata(term: &vte::Terminal, nodes_path: &Path) -> Result<(), String>
     let path = nodes_path.to_string_lossy().into_owned();
     let config = resolve_vd_config().to_string_lossy().into_owned();
 
+    let stamp = table_stamp(&config, &path);
+    drop_stale_table(&stamp);
+
     let mut c = Command::new("tmux");
-    c.args(["new-session", "-A", "-s", "flagman-table"]);
+    c.args(["new-session", "-A", "-s", TABLE, "-e", &format!("FLAGMAN_TABLE={stamp}")]);
     // a tmux server already running does not pass our environment on
     if let Ok(hub) = std::env::var("FLAGMAN_HUB") {
         c.args(["-e", &format!("FLAGMAN_HUB={hub}")]);
@@ -2002,12 +2036,28 @@ fn resolve_vd_config() -> PathBuf {
     tmp
 }
 
+/// How long to wait for the hub before opening without it.
+const HUB_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// The map `def` from the hub, if `$FLAGMAN_HUB` names a socket we can reach.
 /// The write stream is kept (to report events back) and the reader is kept (to
 /// take the hub's later `def` updates). `None` → use the files.
 fn from_hub() -> Option<(HubDef, UnixStream, BufReader<UnixStream>)> {
     let path = std::env::var("FLAGMAN_HUB").ok()?;
-    let stream = UnixStream::connect(&path).ok()?;
+    // the hub is started with the window, and takes a moment
+    let begun = std::time::Instant::now();
+    let stream = loop {
+        match UnixStream::connect(&path) {
+            Ok(s) => break s,
+            Err(_) if begun.elapsed() < HUB_WAIT => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(e) => {
+                eprintln!("flagman-window: no hub at {path} ({e}); using the files");
+                return None;
+            }
+        }
+    };
     let mut reader = BufReader::new(stream.try_clone().ok()?);
     let mut line = String::new();
     reader.read_line(&mut line).ok()?;
@@ -2068,6 +2118,11 @@ fn load_ui(nodes_path: &Path) -> (Ui, Option<BufReader<UnixStream>>) {
 }
 
 fn build_ui(app: &Application) {
+    // started again while running: show the window there is
+    if let Some(window) = app.windows().first() {
+        window.present();
+        return;
+    }
     let nodes_path = resolve_nodes_path();
     let (ui_data, reader) = load_ui(&nodes_path);
     let ui = Rc::new(RefCell::new(ui_data));

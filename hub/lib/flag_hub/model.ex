@@ -9,6 +9,14 @@ defmodule FlagHub.Model do
   `%{cfg: map-config, nodes: [row, ...], activity: [move, ...]}`.
   """
 
+  # the committed example, which a new store starts from; taken in when compiled,
+  # as an installed hub has no checkout beside it
+  @examples Path.expand("../../../window/examples", __DIR__)
+  @external_resource Path.join(@examples, "orders.map.json")
+  @external_resource Path.join(@examples, "orders.nodes.jsonl")
+  @example_map File.read!(Path.join(@examples, "orders.map.json"))
+  @example_nodes File.read!(Path.join(@examples, "orders.nodes.jsonl"))
+
   # how many moves the activity keeps (the oldest are pushed out)
   @keep_moves 200
 
@@ -240,11 +248,9 @@ defmodule FlagHub.Model do
 
   # the working copy, else the committed example (read, never written)
   defp map_config do
-    with {:error, _} <- File.read(map_path()),
-         {:error, _} <- File.read("../window/examples/orders.map.json") do
-      %{"name" => "map", "lattice" => "grid", "cell" => [64, 64], "arcs" => []}
-    else
+    case File.read(map_path()) do
       {:ok, s} -> JSON.decode!(s)
+      _ -> JSON.decode!(@example_map)
     end
   end
 
@@ -288,16 +294,10 @@ defmodule FlagHub.Model do
     unless File.exists?(store) do
       File.mkdir_p!(Path.dirname(store))
 
-      seed =
-        case File.read("../window/examples/orders.nodes.jsonl") do
-          {:ok, s} -> s
-          _ -> ""
-        end
-
       # fresh rows start from the example's arcs, not a former map's, unmoved
       File.rm(beside(store, "map"))
       File.rm(beside(store, "activity"))
-      File.write!(store, seed)
+      File.write!(store, @example_nodes)
     end
 
     store

@@ -1,20 +1,29 @@
 #!/usr/bin/env bash
-# flagman — start the hub and the window together (hub mode), so a change is
-# live both ways. The window alone (file mode) is: nix develop .#window -c cargo run
+# flagman from this checkout — start the hub and the window together (hub mode),
+# so a change is live both ways. The window alone (file mode) is:
+# nix develop .#window -c cargo run. The installed app is `packages.flagman`.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-sock="${FLAGMAN_HUB:-/tmp/flagman.sock}"
-export FLAGMAN_HUB="$sock"
+export FLAGMAN_HUB="${FLAGMAN_HUB:-${XDG_RUNTIME_DIR:-/tmp}/flagman.sock}"
 
-# the hub, in the background; its socket appears at $sock
+# build first, in the foreground: the window waits for the hub, but not for ever
+( cd "$root/hub" && nix develop "$root#hub" -c mix compile )
+( cd "$root/window" && nix develop "$root#window" -c cargo build )
+
+# the hub, in the background; it ends at once if one is already running
 ( cd "$root/hub" && exec nix develop "$root#hub" -c mix run --no-halt ) &
 hub=$!
-cleanup() { kill "$hub" 2>/dev/null || true; }
-trap cleanup EXIT INT TERM
-
-# wait (up to ~30s) for the hub's socket before the window connects
-for _ in $(seq 1 60); do [ -S "$sock" ] && break; sleep 0.5; done
+# Erlang drops a TERM that comes while it is starting: send it until it takes
+cleanup() {
+  for _ in {1..30}; do
+    kill "$hub" 2>/dev/null || return 0
+    sleep 0.1
+  done
+  kill -9 "$hub" 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
 
 # the window, in the foreground; when it closes, cleanup stops the hub
 ( cd "$root/window" && exec nix develop "$root#window" -c cargo run )

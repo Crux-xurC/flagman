@@ -145,10 +145,14 @@ State: flagman is its own git repo with
   Built-in `JSON` (Elixir 1.18); OTP 27;
 - a `flake.nix` pinned to `~/my_app`'s nixpkgs rev (shared GHC toolchain, no fresh download) with
   three dev shells: `default` (Haskell: cabal, HLS), `window` (Rust + the GTK4 stack mirrored from
-  tezcatlipoca, plus visidata and tmux for the table) and `hub` (Elixir). There is no `nix build`
-  of the window or hub yet (packaging comes later); the dev shells' `cargo` / `mix` build them.
-  A **`run/flagman`** launcher starts the hub and window together (hub mode); an optional
-  `~/.local/share/applications/flagman.desktop` (not in git) registers it in the menu. Deps are
+  tezcatlipoca, plus visidata and tmux for the table) and `hub` (Elixir). **Packages**
+  (`nix build .#hub`, `.#window`, `.#engine`; the default is the app: launcher, desktop entry, icon):
+  the hub is an escript with the example compiled in, the window has VisiData and tmux on its PATH.
+  Their tests run in the build.
+  A **`run/flagman`** launcher starts the hub and window from the checkout. A second
+  start shows the window there is, and a second hub ends at once: the socket
+  (`$XDG_RUNTIME_DIR/flagman.sock`) answers. The table's tmux session is taken up again only if it was
+  started with the same plugin, rows and hub. Deps are
   **pinned**: `flake.lock` + `window/Cargo.lock` are committed, the hub has none.
 
 Both directions are live now (through the hub, in hub mode): a map move writes the rows and the

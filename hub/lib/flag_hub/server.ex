@@ -24,8 +24,21 @@ defmodule FlagHub.Server do
   @impl true
   def init(_) do
     path = socket_path()
-    File.rm(path)
 
+    # a socket that answers is another hub's: two would both write the store. One
+    # that does not is left from a hub that was killed.
+    case :gen_tcp.connect({:local, path}, 0, [:binary, active: false], 1000) do
+      {:ok, sock} ->
+        :gen_tcp.close(sock)
+        {:stop, {:already_running, path}}
+
+      _ ->
+        File.rm(path)
+        listen(path)
+    end
+  end
+
+  defp listen(path) do
     case :gen_tcp.listen(0,
            mode: :binary,
            ifaddr: {:local, path},
@@ -244,5 +257,7 @@ defmodule FlagHub.Server do
   end
 
   defp socket_path,
-    do: System.get_env("FLAGMAN_HUB") || Path.join(System.tmp_dir!(), "flagman.sock")
+    do:
+      System.get_env("FLAGMAN_HUB") ||
+        Path.join(System.get_env("XDG_RUNTIME_DIR") || System.tmp_dir!(), "flagman.sock")
 end

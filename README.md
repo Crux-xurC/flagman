@@ -14,13 +14,14 @@ The name is from the *flag manifold*; `flag` keeps a fresh initial.
 
 Needs [Nix](https://nixos.org) with flakes.
 
-- **Everything together** (the window and the hub, live both ways): `./run/flagman`
+- **Install**: `nix profile install .` — then `flagman`, or flagman in the application menu. (To
+  try it first: `nix run .`; to take a newer checkout: `nix profile upgrade flagman`.)
+- **From the checkout**, the window and the hub together: `./run/flagman`
 - **The window alone** (reads the files directly, no hub): `nix develop .#window -c cargo run`
 - **The engine's tests**: `nix develop .#default -c bash -c 'cd haskell && cabal test'`
 - **The hub's tests**: `nix develop .#hub -c bash -c 'cd hub && mix test --no-start'`
 
-An optional desktop entry can register it in your application menu (`Exec` pointing at
-`run/flagman`).
+The map is kept in `~/.local/share/flagman/`, whichever way flagman is started.
 
 ## What it does today
 
@@ -75,7 +76,7 @@ pipeline runs through the hub.
 ## Status
 
 Early. The pipeline, the window, the hub and the table work end to end, both directions live.
-Still to come: the honeycomb lattice, and packaging (an installable app). See `docs/issues.md`.
+Still to come: the honeycomb lattice and curved arcs. See `docs/issues.md`.
 
 ## Read in this order
 

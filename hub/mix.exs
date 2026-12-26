@@ -9,7 +9,9 @@ defmodule FlagHub.MixProject do
       app: :flag_hub,
       version: "0.1.0",
       elixir: "~> 1.18",
-      deps: []
+      deps: [],
+      # the packaged hub: one file, run by Erlang
+      escript: [main_module: FlagHub.CLI, name: "flagman-hub", emu_args: "+fnu -noinput"]
     ]
   end
 
