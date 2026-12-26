@@ -70,7 +70,7 @@ guard) and renders to SVG.
    grey for now (colour by kind later). Written here rather than taking mermaid's own parser, which
    needs Node and 120 MB; that one served to check it, on real files and generated ones.
 2. **The procedure — add the intermediate objects** (`direct`) — **done**: `haskell/`
-   (`flag-direct`, `Flagman.Direct`), test green. L0 JSON → directed L0 JSON. It **reifies**
+   (`flag-direct`, `Flagman.Direct`; since then the window's, `window/src/direct.rs`), test green. L0 JSON → directed L0 JSON. It **reifies**
    each arc `(A,B)` into a derived relation node `r` (`A→r→B`), **merges** relations that
    converge on a node behind a derived merge node, and marks every node it makes `derived`. Ids
    are minted from the endpoints (`A_B`, `B_merge`, with a numeric suffix on a clash), so it is a
@@ -105,7 +105,7 @@ below — the authoritative snapshot.**
 State: flagman is its own git repo with
 
 - the **Haskell engine** (`haskell/`): steps 1–2 done — `flag-import` (mermaid → L0) and
-  `flag-direct` (L0 → directed L0);
+  `flag-direct undirect` (a former directed store → L0);
 - the **Rust window** (`window/`, `flagman-window`, gtk4-rs): one GTK4 window with the five panes
   laid out by the skin's split tree (nested `gtk::Paned`). The **map** pane draws the scene with
   cairo (grid, containment regions, directed arcs with ticks, node glyphs); the **table** pane is
@@ -122,7 +122,7 @@ State: flagman is its own git repo with
   with no `Ctrl+S`). **Placement** (`window/src/place.rs`, `#d-circle-primitive`):
   a node without an `at` is positioned — children on a ring around their parent, others at the
   average of their placed neighbours, isolated ones on a grid — computed when the model changes,
-  not stored; `window/examples/orders-direct.*` shows it (the reified nodes carry no `at`). The
+  not stored. The
   wheel **zooms** (centred on the pointer) and a middle-button drag **pans**; both are local view
   transforms, so select / move / hit-testing work in world coordinates;
 - the **canonical store** both views share: node rows JSONL (the editable surface) + a map config
@@ -162,10 +162,9 @@ zooms with the wheel and pans with its scrollbars or a middle-button drag.
 The **button** pane (`2.1.1`, was `command`) carries map-level commands (`D-button-palette`,
 `D-pipeline-elixir`):
 
-- `view: map` / `view: direct` — `run {verb: "view", args: {view}}`. The map stored is `map`, on the plain one; the
-  hub runs `flag-direct` over it (on its shell's PATH, the flagman package) and broadcasts the relation and
-  merge nodes with the rest, writing none of them. The map says when it shows a view
-  (`ptopmap.md#d-views`);
+- `view: map` / `view: direct` — `run {verb: "view", args: {view}}`. `direct` has the rows of
+  `map` and the columns `node` and `merge`; the window draws the arrows' nodes and the merges from them, and the map
+  says when it is shown (`ptopmap.md#d-views`);
 - `sort` — `run {verb: "sort"}`: the hub closes up the numbers, or refuses (`ptopmap.md#d-sort`). It answers
   with a word for the map, `{"pane":"map","on":"said","text":…,"mark":[ids]}`: shown until the next key or
   click, the marked nodes ringed red;

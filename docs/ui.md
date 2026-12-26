@@ -149,7 +149,12 @@ selection** — not by a persistent, window-wide mode (`i` is the one that lasts
   (`arc.add {from, to}`); a dashed arrow shows which that is, `Esc` cancels. To itself only with the click
   on it. The hub names it `f1`, `f2` … and the table goes to its row; the node stays selected, for another
   `a`. Another arrow between the same two is drawn beside the first. In the view `map` only, and with the hub;
-- deleting is not one: rows are deleted in the table (VisiData's `d`, then `Ctrl+S`).
+- `x` or `Delete` — **delete** the selected node with its arrows, or the selected arrow. The first shows in red what goes,
+  the second does it (`row.delete {id}`); any other key or a click leaves it. What a container held stays. There is no undo.
+  In the view `map` only, and with the hub. In the table rows are deleted with VisiData's `d`, then `Ctrl+S`: that
+  leaves a node's arrows, without an end. A container is a region and cannot be selected: it goes in the table.
+
+A click on an arrow's line selects the arrow (in `direct`, its node), here and in the table.
 
 The verbs are read **only while the map holds the selection / focus**, so they never collide with
 the terminal panes' own typing (VisiData, the dialogue). That is why it is select-then-verb and
@@ -171,7 +176,7 @@ A command is a **verb** on a **target**, with **args**. The target is almost alw
 colour, a rename, delete, relate, move — is resolved where it is seen: in the **table** (edit a
 cell) and in the **map** (select → verb). So the button and palette carry only map-level work:
 
-- choose the **view** — `map`, or `direct` (reify / merge), computed from it (`ptopmap.md#d-views`);
+- choose the **view** — `map`, or `direct` (arrows as nodes, merges), which stands on it (`ptopmap.md#d-views`);
 - **sort** — close up the numbers and the order (`ptopmap.md#d-sort`);
 - run the **pipeline** — `place` (lay out on the guide), `fit` — one
   step, or a sequence;
@@ -212,8 +217,8 @@ is reused — the palette shows the same catalog (and the versions) with a searc
 **The pipeline runs through Elixir.** A `run` reaches the hub, which orchestrates: it runs the
 Haskell binaries (`flag-import`, `flag-direct`) over the model, triggers `place` / `fit` in the
 window, writes the store and broadcasts the new `def`. The window and table only send commands and
-render the result. `view: direct` does not change the map: the hub runs `flag-direct`
-over it and sends what comes of it (`ptopmap.md#d-views`).
+render the result. `view: direct` does not change the map: the hub sends the same rows with two columns more, and the
+window draws the rest from them (`ptopmap.md#d-views`).
 
 ## The pane contract
 

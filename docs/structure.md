@@ -17,7 +17,7 @@
 
 | Language | Job | What already exists |
 |---|---|---|
-| **Haskell** | the transform engine up to the graph: import (mermaid/JSON → L0), `direct` (reify / merge / containment). `place` and `fit` moved to the window, where the geometry meets the drawing (`#d-circle-primitive`) | `self_tools`' `Tzp.Tool` (a resident line protocol). `cell` (grid maths) and `fire` (staged drawing; arcs keep their *answers*, not coordinates). |
+| **Haskell** | the transform engine up to the graph: import (mermaid/JSON → L0). `direct`, `place` and `fit` moved to the window, where the geometry meets the drawing (`#d-circle-primitive`) | `self_tools`' `Tzp.Tool` (a resident line protocol). `cell` (grid maths) and `fire` (staged drawing; arcs keep their *answers*, not coordinates). |
 | **Elixir** | the routing/comms hub: carry changes between the SVG, the table and the dictionary; be the seam to tezcatlipoca | tezcatlipoca's bus. `tools.ex` calls tools by `resident`/`oneshot`/`server`, expanding a `path` parameter whole. |
 | **Rust** | the window (option A: one window, panes as widgets): `map` is flagman's own interactive drawing, `table`/`dictionary`/`command` are widgets, `dialogue` is a VTE on the engine; live reflection. It also does **`place` / `fit`** — the circle/ring geometry primitive (`#d-circle-primitive`) and the lattice — since placement is interactive and SVG-facing, done where it is drawn | GTK4 + librsvg + VTE; the split layout is borrowed from tezcatlipoca, the rendering is new (`ui.md`). **The genuinely new part.** |
 
@@ -61,7 +61,7 @@ canvas's objects in tezcatlipoca.
 |---|---|---|
 | `D-new-project` | a separate program, not a mode of tezcatlipoca | this file, below |
 | `D-identity` | every row is an arrow (`id`, `from`, `to`); a node is the one from itself to itself | `ptopmap.md#d-identity` |
-| `D-views` | rows are edited in `map`, on the plain map; `direct` is a view, computed from it | `ptopmap.md#d-views` |
+| `D-views` | rows are edited in `map`, on the plain map; `direct` stands on `map` with two columns more and no rows, and follows it | `ptopmap.md#d-views` |
 | `D-sort` | numbers are closed up only by the `sort` command, which refuses a node joined to nothing | `ptopmap.md#d-sort` |
 | `D-complexify` | the plain map, `id`, `from`, `to`, is the base; a complexification (`map` the first) adds columns, never rows, and independent ones compose | `ptopmap.md#d-complexify` |
 | `D-uniform-node` | one node kind, one size; relations and merges are nodes | `ptopmap.md#d-uniform-node` |

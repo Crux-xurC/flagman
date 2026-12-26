@@ -28,7 +28,7 @@ executable flag-import
   main-is:          Import.hs
   build-depends:    flagman, filepath
 
--- flag-direct: read L0 JSON on stdin, write directed L0 JSON on stdout
+-- flag-direct undirect: a map that `direct` was written over, back to its source
 executable flag-direct
   import:           base
   hs-source-dirs:   app

@@ -12,7 +12,8 @@ D-table-visidata):
                       table pane: no new event, no hub change;
   * flagman_open_cell — Shift+Right: ask the hub to open the dictionary on the
                       current cell; what is picked comes back through the file;
-  * flagman_listen  — put the cursor on the row of the node selected on the map.
+  * flagman_listen  — put the cursor on the row of the node selected on the map,
+                      and show the file of what the map shows (`map` or `direct`).
 
 Imports live inside the functions: @VisiData.api rebinds their globals to
 VisiData's module, so module-level imports here would not be in scope."""
@@ -127,6 +128,17 @@ def flagman_listen(vd):
                         return
             time.sleep(0.05)
 
+    def show(files, view):
+        # the same sheet, over the other file: the watch sees another time, and loads it
+        from visidata import Path
+
+        for sheet in vd.sheets:
+            if str(getattr(sheet, "source", "")) in files.values() and str(sheet.source) != files[view]:
+                sheet.source = Path(files[view])
+                sheet.name = sheet.source.name.removesuffix(".jsonl")
+                sheet.columns.clear()  # it has columns of its own
+                sheet.reload()
+
     def loop():
         while True:
             try:
@@ -138,6 +150,8 @@ def flagman_listen(vd):
                             msg = json.loads(line)
                             if msg.get("pane") == "table" and msg.get("on") == "select":
                                 select(msg.get("id"))
+                            if msg.get("pane") == "map" and msg.get("files"):
+                                show(msg["files"], msg["def"]["view"])
                         except Exception:
                             pass  # one bad message must not end the listening
             except OSError:

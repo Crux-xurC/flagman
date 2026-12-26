@@ -38,6 +38,7 @@ use vte::prelude::*;
 
 use guide::Guide;
 
+mod direct;
 mod guide;
 mod hub;
 mod import;
@@ -120,9 +121,11 @@ impl Sorted {
         if let Some(new) = self.names.get(id) {
             return new.clone();
         }
-        let node = id.rfind("_merge").map(|i| id.split_at(i));
-        match node.and_then(|(node, rest)| Some((self.names.get(node)?, rest))) {
-            Some((new, rest)) => format!("{new}{rest}"),
+        let (node, rest) = id.split_at(id.rfind("_merge").unwrap_or(id.len()));
+        match self.names.get(node) {
+            Some(new) => format!("{new}{rest}"),
+            // it was deleted before that sort, which gave its number to another
+            None if self.names.values().any(|new| new == node) => format!("{node}'{rest}"),
             None => id.to_string(),
         }
     }
@@ -144,6 +147,13 @@ struct Node {
     /// a blank, and only `true` says yes.
     #[serde(default)]
     derived: serde_json::Value,
+    /// in `direct`: two or more arrows arrive, and meet before it, this far from
+    /// where that would be
+    #[serde(default, deserialize_with = "typed_place")]
+    merge: Option<[f64; 2]>,
+    /// what it is of a row, if it is no node of the map (`direct.rs`)
+    #[serde(skip)]
+    part: Option<direct::Part>,
 }
 
 /// The rows as the map takes them, the nodes and the arcs. Every row is an arrow;
@@ -209,6 +219,11 @@ struct ArcDef {
     both: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     label: Option<String>,
+    /// in `direct`: the colour of its node, and how far that is from its own place
+    #[serde(default, skip_serializing)]
+    color: Option<String>,
+    #[serde(default, skip_serializing, deserialize_with = "typed_place")]
+    node: Option<[f64; 2]>,
 }
 
 /// One entry of the command catalog (`commands.json`): the dropdown lists these
@@ -239,6 +254,16 @@ struct HubDef {
     nodes: Vec<Node>,
     #[serde(default)]
     activity: Vec<Move>,
+}
+
+impl HubDef {
+    /// As it is drawn: `direct` has more nodes than rows.
+    fn drawn(mut self) -> HubDef {
+        if self.cfg.view == "direct" {
+            (self.nodes, self.cfg.arcs) = direct::directed(self.nodes, self.cfg.arcs);
+        }
+        self
+    }
 }
 
 /// One logged move: a node's place on the grid before and after, and when (ms).
@@ -310,6 +335,8 @@ struct Ui {
     nodes: Vec<Node>,
     /// Positions `place` computed for nodes without an `at` (in cells).
     placed: HashMap<String, [f64; 2]>,
+    /// where the parts of `direct` would stand by themselves: midway.
+    base: HashMap<String, [f64; 2]>,
     /// each node's `at` before the last `place` command, to undo it.
     before_place: Option<HashMap<String, Option<[f64; 2]>>>,
     font: String,
@@ -323,6 +350,8 @@ struct Ui {
     adding: bool,
     /// `a`: the next click draws an arrow from the selected node.
     linking: bool,
+    /// `x`: what the next `x` deletes.
+    deleting: Option<String>,
     /// a word on the last key, shown until the next.
     notice: Option<String>,
     /// the nodes the word is about, ringed red.
@@ -369,6 +398,8 @@ impl Ui {
             cfg,
             nodes,
             placed: HashMap::new(),
+            base: HashMap::new(),
+            deleting: None,
             before_place: None,
             font,
             hub,
@@ -420,14 +451,41 @@ impl Ui {
     /// Fill in a position for every node without an `at` (docs: computed, not
     /// stored). Called after the model changes. The guide has no say in it.
     fn recompute_layout(&mut self) {
-        let fixed = self.nodes.iter().filter_map(|n| n.at.map(|a| (n.id.clone(), (a[0], a[1]))));
-        self.placed = self.lay_out(&fixed.collect());
+        let mut fixed: HashMap<String, (f64, f64)> =
+            self.nodes.iter().filter_map(|n| n.at.map(|a| (n.id.clone(), (a[0], a[1])))).collect();
+        let parts: Vec<&Node> = self.nodes.iter().filter(|n| n.part.is_some()).collect();
+        let (mut within, all) = (self.within(), self.arcs());
+        if !parts.is_empty() {
+            // the map's own nodes stand where the map has them: seated first, by its
+            // arrows, and then what is between them
+            let ids: Vec<String> = self.nodes.iter().filter(|n| n.part.is_none()).map(|n| n.id.clone()).collect();
+            within.retain(|id, _| ids.contains(id));
+            fixed = place::place(&ids, &within, &self.arrows(), &fixed);
+        }
+        let ids: Vec<String> = self.nodes.iter().map(|n| n.id.clone()).collect();
+        let at = place::place(&ids, &within, &all, &fixed);
+        let mut placed: HashMap<String, [f64; 2]> = at.into_iter().map(|(k, (c, r))| (k, [c, r])).collect();
+        let mut base = HashMap::new();
+        for n in parts {
+            let (Some(part), Some(at)) = (&n.part, placed.get_mut(&n.id)) else { continue };
+            base.insert(n.id.clone(), *at);
+            *at = [at[0] + part.by[0], at[1] + part.by[1]];
+        }
+        (self.placed, self.base) = (placed, base);
     }
 
-    fn lay_out(&self, fixed: &HashMap<String, (f64, f64)>) -> HashMap<String, [f64; 2]> {
-        let ids: Vec<String> = self.nodes.iter().map(|n| n.id.clone()).collect();
-        let at = place::place(&ids, &self.within(), &self.arcs(), fixed);
-        at.into_iter().map(|(k, (c, r))| (k, [c, r])).collect()
+    /// The arrows of the map, whatever is drawn of them.
+    fn arrows(&self) -> Vec<(String, String)> {
+        let arcs = &self.cfg.arcs;
+        let row = |id: &String| self.part(id).filter(|p| p.column == "merge").map_or(id, |p| &p.row).clone();
+        let parts = self.nodes.iter().filter(|n| n.part.as_ref().is_some_and(|p| p.column == "node"));
+        parts
+            .filter_map(|n| Some((arcs.iter().find(|a| a.to == n.id)?.from.clone(), row(&arcs.iter().find(|a| a.from == n.id)?.to))))
+            .collect()
+    }
+
+    fn part(&self, id: &str) -> Option<&direct::Part> {
+        self.nodes.iter().find(|n| n.id == id)?.part.as_ref()
     }
 
     /// The `place` command: a new `at` on the guide's points for every node, by
@@ -462,13 +520,25 @@ impl Ui {
     /// Give nodes these `at`s, here and through the hub, as one change.
     fn put_places(&mut self, to: HashMap<String, Option<[f64; 2]>>) {
         // a node `place` had seated has no `at` in the rows: say where it was
-        let from: HashMap<&String, _> = to.keys().map(|id| (id, self.eff_at(id))).collect();
-        self.emit(json!({"pane": "map", "on": "run", "verb": "place", "args": {"at": to, "from": from}}));
+        let from: HashMap<String, _> = to.keys().map(|id| (id.clone(), self.eff_at(id))).collect();
         self.before_place = Some(to.keys().map(|id| (id.clone(), self.at_field(id))).collect());
-        for (id, at) in to {
-            self.set_at_field(&id, at);
+        // the map's nodes first: a part's place is told from theirs
+        let (parts, at): (HashMap<_, _>, HashMap<_, _>) = to.into_iter().partition(|(id, _)| self.part(id).is_some());
+        for (id, at) in &at {
+            self.set_at_field(id, *at);
         }
         self.recompute_layout();
+        for (id, at) in &parts {
+            self.set_at_field(id, *at);
+        }
+        let by: HashMap<&String, _> = parts.keys().map(|id| (id, self.shifted(id))).collect();
+        self.emit(json!({"pane": "map", "on": "run", "verb": "place", "args": {"at": at, "by": by, "from": from}}));
+    }
+
+    /// A part's place as the hub keeps it: whose it is, and how far from its own.
+    fn shifted(&self, id: &str) -> Option<serde_json::Value> {
+        let p = self.part(id)?;
+        Some(json!({"row": p.row, "column": p.column, "by": p.by, "at": self.eff_at(id)}))
     }
 
     /// Where a node is, in cells: its own `at`, or what `place` gave it.
@@ -806,19 +876,31 @@ impl Ui {
 
     /// A key on the map. For the selected node: m move, c snap to the guide, Enter
     /// commit, Esc cancel, a an arrow from it to the node nearest the next click.
+    /// x, twice: delete it, a node with its arrows or an arrow.
     /// i: add nodes by clicks, until Esc, Enter or another verb.
     /// False if it is none of these.
     fn key(&mut self, key: gtk::gdk::Key) -> bool {
         let selected = self.selected.clone();
         let adding = std::mem::take(&mut self.adding);
         let linking = std::mem::take(&mut self.linking);
+        let deleting = self.deleting.take();
+        let node = selected.as_ref().is_some_and(|id| self.nodes.iter().any(|n| n.id == *id));
         self.quiet();
         match (key.to_lower().to_unicode(), key) {
-            (Some('i' | 'a'), _) if self.cfg.view != "map" => {
-                self.notice = Some("nodes and arrows are added in the view `map` only".into());
+            // (the second is Delete)
+            (Some('i' | 'a' | 'x' | '\u{7f}'), _) if self.cfg.view != "map" => {
+                self.notice = Some("nodes and arrows are added and deleted in the view `map` only".into());
             }
+            (Some('x' | '\u{7f}'), _) => match selected {
+                None => self.notice = Some("x: select a node or an arrow first".into()),
+                Some(_) if self.moving.is_some() || self.hub.is_none() => {}
+                Some(id) if deleting.as_ref() == Some(&id) => {
+                    self.emit(json!({"pane": "map", "on": "row.delete", "id": id}));
+                }
+                Some(id) => self.ask_delete(id),
+            },
             (Some('a'), _) => {
-                if selected.is_none() {
+                if !node {
                     self.notice = Some("a: select a node first, the arrow starts there".into());
                 } else if self.moving.is_none() {
                     self.linking = self.hub.is_some();
@@ -830,7 +912,7 @@ impl Ui {
                 }
             }
             (Some('m'), _) => {
-                if let (Some(id), None) = (selected, &self.moving) {
+                if let (Some(id), None, true) = (selected, &self.moving, node) {
                     self.move_from = self.at_of(&id);
                     self.moving = Some(self.at_field(&id)); // remember the original at
                 }
@@ -883,13 +965,34 @@ impl Ui {
             self.emit(json!({"pane": "map", "on": "node.add", "at": at}));
             return;
         }
-        self.selected = hit.clone();
-        if let Some(id) = hit {
-            self.emit(json!({"pane": "map", "on": "select", "id": id}));
+        self.selected = hit.or_else(|| self.hit_arrow(wx, wy));
+        if let Some(id) = &self.selected {
+            // the table has a row for what the part is of
+            let row = self.part(id).map_or(id, |p| &p.row);
+            self.emit(json!({"pane": "map", "on": "select", "id": row}));
         }
     }
 
+    /// Say what the next `x` deletes, and mark it.
+    fn ask_delete(&mut self, id: String) {
+        let arrows: Vec<String> =
+            self.cfg.arcs.iter().filter(|a| a.from == id || a.to == id).map(|a| a.id.clone()).collect();
+        let mut text = format!("x again: delete {id}");
+        if !arrows.is_empty() {
+            let more = if arrows.len() > 6 { format!(" and {} more", arrows.len() - 6) } else { String::new() };
+            text += &format!(" and its arrows {}{more}", arrows[..arrows.len().min(6)].join(", "));
+        }
+        if let Some(p) = self.nodes.iter().find(|n| n.id == id).and_then(|n| n.within.as_ref()) {
+            text += &format!(", out of {p}");
+        }
+        self.notice = Some(text + "   (any other key: no)");
+        self.marked = arrows;
+        self.marked.push(id.clone());
+        self.deleting = Some(id);
+    }
+
     fn quiet(&mut self) {
+        self.deleting = None;
         self.notice = None;
         self.marked.clear();
     }
@@ -939,6 +1042,9 @@ impl Ui {
         let (Some(_), Some(id)) = (&self.moving, self.selected.clone()) else { return self.adding || self.linking };
         let (wx, wy) = self.to_world(x, y);
         self.set_at(&id, self.px_at(wx, wy));
+        if self.cfg.view != "map" && self.part(&id).is_none() {
+            self.recompute_layout(); // what is between follows
+        }
         true
     }
 
@@ -959,19 +1065,42 @@ impl Ui {
         })
     }
 
+    /// The arrow under a pixel point; in `map` only, as in `direct` it is a node.
+    fn hit_arrow(&self, x: f64, y: f64) -> Option<String> {
+        if self.cfg.view != "map" {
+            return None;
+        }
+        let far = |r: &route::Route| {
+            let steps = (r.length() / 3.0).ceil().max(1.0) as usize;
+            let on = (0..=steps).map(|i| r.at(r.length() * i as f64 / steps as f64).0);
+            on.map(|(px, py)| (px - x).hypot(py - y)).fold(f64::MAX, f64::min)
+        };
+        let routes = self.routes();
+        let near = self.cfg.arcs.iter().zip(&routes).filter_map(|(a, r)| Some((far(r.as_ref()?), &a.id)));
+        near.filter(|(d, id)| *d <= 7.0 / self.zoom && !id.is_empty()).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, id)| id.clone())
+    }
+
     fn set_at(&mut self, id: &str, at: [f64; 2]) {
         self.set_at_field(id, Some(at));
     }
 
-    /// Set a node's raw `at` field (`None` = let `place` position it again).
+    /// Set a node's raw `at` field (`None` = let `place` position it again). A part
+    /// has none: it keeps how far it is from its own place.
     fn set_at_field(&mut self, id: &str, at: Option<[f64; 2]>) {
-        if let Some(n) = self.nodes.iter_mut().find(|n| n.id == id) {
-            n.at = at;
+        let Some(n) = self.nodes.iter_mut().find(|n| n.id == id) else { return };
+        match (&mut n.part, self.base.get(id)) {
+            (Some(part), Some(base)) => {
+                let by = |i: usize| at.map_or(0.0, |at| ((at[i] - base[i]) * 1000.0).round() / 1000.0);
+                part.by = [by(0), by(1)];
+                self.placed.insert(id.into(), [base[0] + part.by[0], base[1] + part.by[1]]);
+            }
+            _ => n.at = at,
         }
     }
 
     fn at_field(&self, id: &str) -> Option<[f64; 2]> {
-        self.nodes.iter().find(|n| n.id == id).and_then(|n| n.at)
+        let n = self.nodes.iter().find(|n| n.id == id)?;
+        if n.part.is_some() { self.eff_at(id) } else { n.at }
     }
 
     fn at_of(&self, id: &str) -> Option<[f64; 2]> {
@@ -1163,7 +1292,7 @@ fn draw_notes(ui: &Ui, cr: &Context, h: f64) {
     cr.set_source_rgb(0.890, 0.698, 0.290);
     if ui.cfg.view != "map" {
         cr.move_to(10.0, h - 12.0);
-        let _ = cr.show_text(&format!("view: {} (computed from map)", ui.cfg.view));
+        let _ = cr.show_text(&format!("view: {}", ui.cfg.view));
     }
     if let Some(text) = ui
         .notice
@@ -1219,12 +1348,20 @@ fn draw_notes(ui: &Ui, cr: &Context, h: f64) {
     }
 }
 
-/// The nodes the hub's word is about, ringed.
+/// What the word is about: its nodes ringed, its arrows drawn over.
 fn draw_marked(ui: &Ui, cr: &Context) {
     let _ = cr.save();
     cr.translate(ui.pan.0, ui.pan.1);
     cr.scale(ui.zoom, ui.zoom);
     draw_rings(ui, cr, &ui.marked, (0.898, 0.376, 0.376)); // red
+    if !ui.marked.is_empty() {
+        cr.set_line_width(2.4);
+        for (a, route) in ui.cfg.arcs.iter().zip(ui.routes()) {
+            if let Some(route) = route.filter(|_| ui.marked.contains(&a.id)) {
+                draw_line(cr, &route, a.both, a.head);
+            }
+        }
+    }
     let _ = cr.restore();
     cr.set_source_rgb(0.890, 0.698, 0.290);
 }
@@ -1297,8 +1434,18 @@ fn draw_graph(ui: &Ui, cr: &Context) {
     let ruler = measure();
     let parents = ui.parents();
     let routes = ui.routes();
+    let within = ui.within();
     for (a, route) in ui.cfg.arcs.iter().zip(&routes) {
+        // in `direct` containment is an arc too, but its region says it
+        if ui.cfg.view != "map" && within.get(&a.to) == Some(&a.from) {
+            continue;
+        }
         if let Some(route) = route {
+            if !a.id.is_empty() && ui.selected.as_ref() == Some(&a.id) {
+                cr.set_source_rgba(0.890, 0.698, 0.290, 0.55); // amber, as a node's ring
+                cr.set_line_width(6.0);
+                draw_line(cr, route, false, false);
+            }
             draw_arc(cr, route, a, ui.cell()[0].max(16.0));
         }
     }
@@ -1385,6 +1532,7 @@ fn draw_arc_texts(ui: &Ui, cr: &Context, routes: &[Option<route::Route>]) {
 #[allow(clippy::too_many_arguments)]
 fn draw_node(cr: &Context, ruler: &Context, (cx, cy): (f64, f64), color: &str, id: &str, label: Option<&str>, font: &str, selected: bool) {
     if selected {
+        cr.new_path(); // text drawn before leaves a point, which the arc would start from
         cr.arc(cx, cy, NODE_R + 3.5, 0.0, 2.0 * PI);
         cr.set_source_rgb(0.890, 0.698, 0.290); // amber ring
         cr.set_line_width(2.0);
@@ -2287,10 +2435,12 @@ fn listen_hub(
                     let cell = u.cell();
                     let other = u.cfg.view != env.def.cfg.view;
                     let former = u.cfg.sorted.len();
-                    u.cfg = env.def.cfg;
-                    u.nodes = env.def.nodes;
-                    u.activity = env.def.activity;
-                    // a view has its own versions, moves and places
+                    let def = env.def.drawn();
+                    (u.cfg, u.nodes, u.activity) = (def.cfg, def.nodes, def.activity);
+                    if u.deleting.is_some() {
+                        u.quiet(); // what it was said of may have changed
+                    }
+                    // a view has its own versions
                     if other {
                         (u.adding, u.linking) = (false, false);
                         u.overlay = None;
@@ -2300,7 +2450,7 @@ fn listen_hub(
                     u.take_names(former);
                     u.sync_overlay();
                     if let Some(sel) = u.selected.clone() {
-                        if !u.nodes.iter().any(|n| n.id == sel) {
+                        if !u.nodes.iter().any(|n| n.id == sel) && !u.cfg.arcs.iter().any(|a| a.id == sel) {
                             u.selected = None;
                             u.linking = false;
                         }
@@ -2475,7 +2625,7 @@ fn version_seqs(dir: &Path, base: &str) -> Vec<u64> {
 fn commit_move(u: &Ui) {
     if let Some(id) = u.selected.clone() {
         if let Some(at) = u.at_of(&id) {
-            u.emit(json!({"pane": "map", "on": "node.move", "id": id, "at": at, "from": u.move_from}));
+            u.emit(json!({"pane": "map", "on": "node.move", "id": id, "at": at, "from": u.move_from, "by": u.shifted(&id)}));
         }
     }
 }
@@ -2590,7 +2740,7 @@ fn from_hub() -> Option<(HubDef, UnixStream, BufReader<UnixStream>)> {
     match serde_json::from_str::<HubEnvelope>(line.trim()) {
         Ok(env) => {
             eprintln!("flagman-window: map from the hub at {path}");
-            Some((env.def, stream, reader))
+            Some((env.def.drawn(), stream, reader))
         }
         Err(e) => {
             eprintln!("flagman-window: hub sent an unreadable def ({e}); using the files");
@@ -3111,5 +3261,121 @@ mod tests {
         ui.cfg.view = map();
         assert_eq!(version_seqs(&dir, &version_base(&ui)), [1]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn direct_ui(rows: serde_json::Value, arcs: serde_json::Value) -> Ui {
+        let def = json!({"name": "t", "view": "direct", "cell": [64, 64], "nodes": rows, "arcs": arcs});
+        let def = serde_json::from_value::<HubDef>(def).unwrap().drawn();
+        Ui::new(def.cfg, def.nodes, FONT.into(), None)
+    }
+
+    fn converging() -> Ui {
+        direct_ui(
+            json!([{"id": "a", "at": [0, 0]}, {"id": "b", "at": [0, 4]}, {"id": "c", "at": [6, 2], "merge": [0, 0], "within": "s"}, {"id": "s", "at": [9, 9]}]),
+            json!([{"id": "f1", "from": "a", "to": "c", "dash": true, "label": "go", "color": "amber", "node": [0, 0]},
+                   {"id": "f2", "from": "b", "to": "c", "head": false, "node": [1, 0.5]}]),
+        )
+    }
+
+    #[test]
+    fn direct_is_drawn_from_the_rows_of_the_map() {
+        let ui = converging();
+        assert_eq!(ui.nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["a", "b", "c", "s", "f1", "f2", "c_merge"]);
+        let arcs: Vec<_> = ui.cfg.arcs.iter().map(|a| (a.id.as_str(), a.from.as_str(), a.to.as_str(), a.dash, a.head)).collect();
+        assert_eq!(
+            arcs,
+            [
+                ("a_f1", "a", "f1", true, true),
+                ("f1_c_merge", "f1", "c_merge", true, true),
+                ("b_f2", "b", "f2", false, false),
+                ("f2_c_merge", "f2", "c_merge", false, false),
+                ("c_merge_c", "c_merge", "c", false, true),
+                ("s_c", "s", "c", false, true),
+            ]
+        );
+        assert!(ui.cfg.arcs.iter().all(|a| a.label.is_none()));
+        let f1 = ui.nodes.iter().find(|n| n.id == "f1").unwrap();
+        assert_eq!((f1.label.as_deref(), f1.color.as_str()), (Some("go"), "amber"));
+        assert_eq!(ui.arrows(), [("a", "c"), ("b", "c")].map(|(a, b)| (a.to_string(), b.to_string())));
+        // a name that is taken is not given again
+        let odd = direct_ui(json!([{"id": "a"}, {"id": "a_f1"}, {"id": "a_merge", "within": "a"}]), json!([{"id": "f1", "from": "a", "to": "a"}]));
+        let ids: HashSet<_> = odd.nodes.iter().map(|n| &n.id).chain(odd.cfg.arcs.iter().map(|a| &a.id)).collect();
+        assert_eq!(ids.len(), odd.nodes.len() + odd.cfg.arcs.len());
+    }
+
+    #[test]
+    fn a_part_of_direct_follows_what_it_is_between() {
+        let mut ui = converging();
+        let near = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < 0.01;
+        let (f1, f2) = (ui.eff_at("f1").unwrap(), ui.eff_at("f2").unwrap());
+        assert!(near(f2, [ui.base["f2"][0] + 1.0, ui.base["f2"][1] + 0.5]));
+        // moved by hand: how far from its own place is kept
+        ui.selected = Some("f1".into());
+        ui.set_at("f1", [f1[0], f1[1] - 2.0]);
+        assert_eq!(ui.part("f1").unwrap().by, [0.0, -2.0]);
+        // all it joins moved alike: it goes along, the shift with it
+        for id in ["a", "b", "c"] {
+            let at = ui.eff_at(id).unwrap();
+            ui.set_at(id, [at[0] + 3.0, at[1] + 1.0]);
+        }
+        ui.recompute_layout();
+        assert!(near(ui.eff_at("f1").unwrap(), [f1[0] + 3.0, f1[1] - 1.0]));
+        assert!(near(ui.eff_at("f2").unwrap(), [f2[0] + 3.0, f2[1] + 1.0]));
+        // `place`, and back
+        let was: Vec<_> = ui.nodes.iter().map(|n| (n.id.clone(), ui.eff_at(&n.id).unwrap())).collect();
+        ui.put_places(ui.place_on_guide().into_iter().map(|(id, at)| (id, Some(at))).collect());
+        for (id, at) in ui.place_on_guide() {
+            assert!(near(ui.eff_at(&id).unwrap(), at), "{id}");
+        }
+        let back = ui.before_place.take().unwrap();
+        ui.put_places(back);
+        for (id, at) in was {
+            assert!(near(ui.eff_at(&id).unwrap(), at), "{id}");
+        }
+    }
+
+    #[test]
+    fn x_twice_deletes_and_any_other_key_does_not() {
+        use gtk::gdk::Key;
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        theirs.set_nonblocking(true).unwrap();
+        let mut hub = BufReader::new(theirs);
+        let mut sent = || {
+            let mut line = String::new();
+            let _ = hub.read_line(&mut line);
+            serde_json::from_str::<serde_json::Value>(&line).unwrap_or_default()
+        };
+        let mut ui = row_map(&[("a", 0.0), ("b", 4.0), ("c", 8.0)], &[("a", "b"), ("b", "c")]);
+        (ui.cfg.arcs[0].id, ui.cfg.arcs[1].id) = ("f1".into(), "f2".into());
+        ui.hub = Some(ours);
+        // nothing chosen, nothing done
+        assert!(ui.key(Key::x) && ui.deleting.is_none());
+        // an arrow is chosen by a click on its line, a node before it
+        let (a, b) = (ui.center("a").unwrap(), ui.center("b").unwrap());
+        ui.click((a.0 + b.0) / 2.0, a.1 + 3.0);
+        assert_eq!((ui.selected.as_deref(), &sent()["id"]), (Some("f1"), &json!("f1")));
+        assert!(ui.key(Key::m) && ui.moving.is_none());
+        assert!(ui.key(Key::a) && !ui.linking);
+        ui.click((a.0 + b.0) / 2.0, a.1 + 60.0);
+        assert_eq!(ui.selected, None);
+
+        ui.click(b.0, b.1);
+        sent();
+        ui.key(Key::x);
+        assert_eq!(ui.marked, ["f1", "f2", "b"]);
+        assert_eq!(ui.notice.as_deref(), Some("x again: delete b and its arrows f1, f2   (any other key: no)"));
+        assert!(sent().is_null());
+        // something else in between
+        ui.key(Key::Escape);
+        assert!(ui.marked.is_empty());
+        ui.key(Key::Delete);
+        assert!(sent().is_null());
+        ui.key(Key::x);
+        assert_eq!(sent(), json!({"pane": "map", "on": "row.delete", "id": "b"}));
+        // not where the rows are not edited
+        ui.cfg.view = "direct".into();
+        ui.key(Key::x);
+        ui.key(Key::x);
+        assert!(sent().is_null() && ui.deleting.is_none());
     }
 }

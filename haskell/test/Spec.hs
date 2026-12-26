@@ -1,13 +1,12 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | Checks for the importer (mermaid → L0) and for @direct@ (L0 → directed L0).
+-- | Checks for the importer (mermaid → L0) and for @undirect@ (directed L0 → L0).
 module Main (main) where
 
-import           Data.List       (sort)
 import qualified Data.ByteString.Lazy.Char8 as BL
 import           Data.Text       (Text)
 import qualified Data.Text       as T
-import           Flagman.Direct  (direct, undirect)
+import           Flagman.Direct  (undirect)
 import           Flagman.L0      (Arc (..), L0 (..), Node (..), decodeL0)
 import           Flagman.List
 import           Flagman.Mermaid (fromMermaid, readMermaid)
@@ -79,79 +78,28 @@ stageChecks =
   , ("an id only in an arrow is noted", either (const []) (map problemLine . fst) (chart ["a[A]", "b", "a --> b", "a --> bb"]) == [5])
   ]
 
--- --- direct ---------------------------------------------------------------
+-- --- undirect -------------------------------------------------------------
 
--- Two relations converge on @c@, so @direct@ should reify both and insert a
--- merge node in front of @c@.
-converge :: Text
-converge =
-  T.unlines
-    [ "%% map: conv"
-    , "flowchart TD"
-    , "  a --> c"
-    , "  b --> c"
-    ]
+node, made :: Text -> Node
+node i = Node i Nothing "grey" Nothing False
+made i = Node i Nothing "grey" Nothing True
 
-directChecks :: Either String L0 -> [(String, Bool)]
-directChecks (Left e) = [("direct runs (" <> e <> ")", False)]
-directChecks (Right l0) =
-  let ids      = sort (map nodeId (l0Nodes l0))
-      derived  = sort [nodeId n | n <- l0Nodes l0, nodeDerived n]
-      arcs     = sort (l0Arcs l0)
-      intoC    = [x | Arc _ x "c" <- l0Arcs l0]
-      derivedOf i = lookup i [(nodeId n, nodeDerived n) | n <- l0Nodes l0]
-  in [ ("source nodes kept", all (`elem` ids) ["a", "b", "c"])
-     , ("relations reified", all (`elem` ids) ["f1", "f2"])
-     , ("merge inserted", "c_merge" `elem` ids)
-     , ("the three new nodes are derived", derived == ["c_merge", "f1", "f2"])
-     , ("sources not derived", all (\i -> derivedOf i == Just False) ["a", "b", "c"])
-     , ("c fed only by its merge", intoC == ["c_merge"])
-     , ( "arcs rewired"
-       , arcs
-           == sort
-                [ Arc "a_f1" "a" "f1"
-                , Arc "f1_c_merge" "f1" "c_merge"
-                , Arc "b_f2" "b" "f2"
-                , Arc "f2_c_merge" "f2" "c_merge"
-                , Arc "c_merge_c" "c_merge" "c"
-                ]
-       )
-     ]
-
--- --- runner ---------------------------------------------------------------
-
--- @direct@ turns a source node's @within@ into a parent→child containment arc,
--- kept bare (never reified, never merged).
-containChecks :: Either String L0 -> [(String, Bool)]
-containChecks (Left e) = [("direct runs on the orders map (" <> e <> ")", False)]
-containChecks (Right l0) =
-  let arcs = l0Arcs l0
-      ids  = map nodeId (l0Nodes l0)
-  in [ ("containment is an arc svc->ord", Arc "svc_ord" "svc" "ord" `elem` arcs)
-     , ("svc gained no merge (one child)", "svc_merge" `notElem` ids)
-     , ("only the arrows are reified", ids == ["acc", "place", "ord", "svc", "f1", "f2"])
-     ]
-
--- @direct@ is idempotent, and @undirect@ takes its result back to the source.
-idempotentChecks :: String -> Either String L0 -> [(String, Bool)]
-idempotentChecks name src =
-  [ (name <> ": direct twice = once", (src >>= direct >>= direct) == once && ok once)
-  , (name <> ": undirect inverts direct", fmap undirect once == src)
+-- Two relations that met before @c@, a loop, a node in a container, and an arrow
+-- drawn after the map was directed.
+undirectChecks :: [(String, Bool)]
+undirectChecks =
+  [ ("undirect takes the made nodes out", undirect directed == source)
+  , ("a map never directed stays", undirect source == source)
+  , ("containment only", undirect (L0 "c" held [Arc "p_k" "p" "k"]) == L0 "c" held [])
   ]
   where
-    once = src >>= direct
-    ok   = either (const False) (const True)
-
--- An arc added to an already directed map is reified; the rest is unchanged.
-addArcCheck :: [(String, Bool)]
-addArcCheck =
-  [ ( "arc added after direct = arc added before"
-    , (src >>= direct >>= direct . add) == (src >>= direct . add)
-    )
-  ]
-  where
-    src    = fromMermaid converge
-    add l0 = l0 { l0Arcs = l0Arcs l0 ++ [Arc "f3" "a" "b"] }
+    held     = [node "p", (node "k") { nodeWithin = Just "p" }]
+    source   = L0 "m" ([node "a", node "b", node "c"] ++ held)
+                 [Arc "f1" "a" "c", Arc "f2" "b" "c", Arc "f3" "b" "b", Arc "f4" "a" "b"]
+    directed = L0 "m" (l0Nodes source ++ map made ["f1", "f2", "f3", "c_merge"])
+                 [ Arc "a_f1" "a" "f1", Arc "f1_c_merge" "f1" "c_merge", Arc "b_f2" "b" "f2"
+                 , Arc "f2_c_merge" "f2" "c_merge", Arc "b_f3" "b" "f3", Arc "f3_b" "f3" "b"
+                 , Arc "c_merge_c" "c_merge" "c", Arc "p_k" "p" "k", Arc "f4" "a" "b" ]
 
 -- Every line but the first is an arrow; a point goes from itself to itself.
 listChecks :: [(String, Bool)]
@@ -166,8 +114,6 @@ listChecks =
              , "{\"id\":\"f3\",\"from\":\"b\",\"to\":\"b\",\"line\":6}"
              , "{\"id\":\"f4\",\"from\":\"s\",\"to\":\"b\",\"in\":true,\"line\":4}"
              ])
-  , ("two arrows between one pair are two nodes", fmap (map nodeId . l0Nodes) (fromMermaid "graph LR\na --> b\na --> b" >>= direct)
-        == Right ["a", "b", "f1", "f2", "b_merge"])
   , ("an arc without a name gets one", fmap l0Arcs (decodeL0 "{\"map\":\"m\",\"nodes\":[{\"id\":\"a\"},{\"id\":\"b\"}],\"arcs\":[[\"a\",\"b\"],{\"from\":\"a\",\"to\":\"b\"},{\"id\":\"x\",\"from\":\"b\",\"to\":\"a\"}]}")
         == Right [Arc "a_b" "a" "b", Arc "a_b_2" "a" "b", Arc "x" "b" "a"])
   ]
@@ -175,15 +121,7 @@ listChecks =
 main :: IO ()
 main = do
   let imported = fromMermaid sample
-      directed = fromMermaid converge >>= direct
-      contained = fromMermaid sample >>= direct
-      checks   = importChecks imported ++ stageChecks ++ listChecks ++ directChecks directed ++ containChecks contained
-                   ++ idempotentChecks "converge" (fromMermaid converge)
-                   ++ idempotentChecks "orders" imported
-                   ++ idempotentChecks "containment only"
-                        (Right (L0 "c" [ Node "p" Nothing "grey" Nothing False
-                                       , Node "k" Nothing "grey" (Just "p") False ] []))
-                   ++ addArcCheck
+      checks   = importChecks imported ++ stageChecks ++ listChecks ++ undirectChecks
       bad      = [name | (name, ok) <- checks, not ok]
   if null bad
     then putStrLn "ok"

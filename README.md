@@ -31,7 +31,7 @@ The map is kept in `~/.local/share/flagman/`, whichever way flagman is started.
 
 - **import** — a mermaid flowchart → a list of its objects and arrows, or L0 JSON (`flag-import`).
 - **direct** — reify every edge into a relation node, insert a merge node where relations
-  converge, keep containment as an arc (`flag-direct`).
+  converge, keep containment as an arc (drawn by the window; the rows stay the map's).
 - **place** — lay the nodes on a lattice (a grid, or a concentric guide sized to the map);
   coordinates are computed, not stored.
 - **the window** — a mouse-operable map (click to select, `m` to move, `c` to snap to the
@@ -66,7 +66,7 @@ The map is kept in `~/.local/share/flagman/`, whichever way flagman is started.
 
 ## Three languages, three jobs
 
-- **Haskell** — the transform engine up to the graph: `import` and `direct`. The `Tzp.Tool`
+- **Haskell** — the transform engine up to the graph: `import`. The `Tzp.Tool`
   pattern of `self_tools`, whose grid-cell maths (`cell`) and staged drawing (`fire`) it builds
   on. (`haskell/`)
 - **Elixir** — the routing and communication hub: the single writer of the map, the seam

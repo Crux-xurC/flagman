@@ -14,7 +14,7 @@ defmodule FlagHub.Dictionary do
   @colours ["blue", "green", "amber", "grey"]
 
   # an id is what arcs refer to, a place is the map's to give
-  @closed ["id", "from", "to", "at", "derived"]
+  @closed ["id", "from", "to", "at", "node", "merge", "derived"]
 
   @doc "The dictionary pane's `def` for a cell, or nil if there is no such row."
   def definition(model, id, column) do

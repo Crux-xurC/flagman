@@ -236,21 +236,25 @@ What a use keeps is its own choice, as with a map of the globe. Angles given for
 where arrows close a loop; a scale that differs across and down keeps no angles; polar coordinates only write the
 same places another way.
 
-**Not yet so in the program:** `map` is the only one kept, so nothing is composed; the hub adds
-rows for `direct` to what it sends the window (it stores none), and keeps absolute places for that view, which do not
-follow when the node is moved in `map`.
+**Not yet so in the program:** two complexifications cannot be composed yet, as `direct` is the only one on `map`.
 
-## `map` and its views  {#d-views}
+## `map` and `direct`  {#d-views}
 
-Rows are added in `map` only, which stands on the plain map (`#d-complexify`). `direct` is a
-**view**: a uniform transform, computed from `map` each time it is shown and never written over it. So when a map `A` grows to `A'`,
-its views follow by the same rule, and what was in a view of `A` is in that of `A'` under the same id.
+Rows are added and deleted in `map` only, which stands on the plain map (`#d-complexify`). `direct` stands on `map`
+in the same way: a file of its own, `orders.direct.jsonl`, with every row and column of `map` and two columns more.
 
-A view stores only which one is shown (`view`) and what a person set in it by hand: its **places**, by id
-(`"places": {"direct": {"f1": [3, 2]}}`, in the map's config). A node with none there stands where `map`
-has it, and one that only the view has is seated by `place`. The logged moves and the reflected versions
-are a view's own too. Colour and text are `map`'s: those of an arrow go to its node in `direct`.
-The lattice and the cell size are shared by all.
+| column | on | what is drawn |
+|---|---|---|
+| `node` | an arrow's row | the arrow as a node of its id, `A → f1 → B` |
+| `merge` | the row of a node at which two or more arrows arrive | the point before it where they meet, `B_merge` |
+
+The value is how far a person moved that point, in cells, from where it stands by itself: between what it joins.
+So it follows when these are moved. Its rule fills the columns (`[0,0]`), also for what is added to `map` later; what
+was moved by hand stays under its `id`. The halves of the arrows and the merges are no rows: the window draws them.
+
+Everything else is `map`'s, so a node moved while `direct` is shown is moved in `map` (`place` too). The table has the
+file of what the map shows, with all its columns; an edit there goes to the one whose column it is. The reflected versions are
+kept apart; the logged moves of `map` are shown in both. The lattice and the cell size are shared.
 
 A store from before the views, with `direct` written over it, is taken back to what it was when the hub
 starts (`flag-direct undirect`); the former files stay beside it as `*.old`.
