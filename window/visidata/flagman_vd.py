@@ -19,10 +19,13 @@ from visidata import vd, VisiData
 
 @VisiData.api
 def flagman_watch(vd):
-    """Poll each loaded sheet's source file; reload it when its mtime moves."""
+    """Poll each loaded sheet's source file; reload it when its mtime moves, and
+    once when first seen: a write between its load and now would go unnoticed."""
     import os
     import threading
     import time
+
+    from visidata import UNLOADED
 
     def mtime(path):
         try:
@@ -38,14 +41,17 @@ def flagman_watch(vd):
                 path = str(getattr(sheet, "source", "") or "")
                 if not path or not os.path.exists(path):
                     continue
+                # a load is still to come or running: a second would mix its rows
+                if sheet.rows is UNLOADED or sheet.currentThreads:
+                    continue
                 m = mtime(path)
                 key = id(sheet)
-                if key in seen and seen[key] != m:
+                if seen.get(key) != m:
+                    seen[key] = m
                     try:
                         sheet.reload()  # @asyncthread; safe to trigger from here
                     except Exception:
                         pass
-                seen[key] = m
 
     threading.Thread(target=loop, daemon=True).start()
 
@@ -70,6 +76,10 @@ def flagman_autosave(vd):
 
     Column.setValue = setValue
 
+
+# Idle, VisiData stops redrawing until a key; a reload must show without one.
+vd.timeouts_before_idle = -1
+vd.curses_timeout = 400  # ms between idle redraws, to stay light (100 by default)
 
 vd.flagman_watch()
 vd.flagman_autosave()
