@@ -83,12 +83,14 @@ defmodule FlagHub.Server do
   @impl true
   def handle_cast({:event, %{"on" => "run", "verb" => "guide", "args" => %{"lattice" => l}}}, st)
       when is_binary(l) do
-    model = %{st.model | cfg: Map.put(st.model.cfg, "lattice", l)}
-    FlagHub.Model.write_map(model)
-    rev = st.rev + 1
-    broadcast(st.panes, model, rev)
-    Logger.info("flag-hub: guide -> #{l} (rev #{rev})")
-    {:noreply, %{st | model: model, rev: rev}}
+    {:noreply, configure(st, "lattice", l)}
+  end
+
+  # the cell size `fit` found, in the window where the labels are measured
+  @impl true
+  def handle_cast({:event, %{"on" => "run", "verb" => "cell", "args" => %{"cell" => [w, h]}}}, st)
+      when is_number(w) and is_number(h) and w >= 8 and h >= 8 do
+    {:noreply, configure(st, "cell", [w, h])}
   end
 
   # a node picked on the map: the table puts its cursor on the row
@@ -158,6 +160,16 @@ defmodule FlagHub.Server do
     else
       _ -> {:noreply, st}
     end
+  end
+
+  # change one setting of the map: only the config is written
+  defp configure(st, key, value) do
+    model = %{st.model | cfg: Map.put(st.model.cfg, key, value)}
+    FlagHub.Model.write_map(model)
+    rev = st.rev + 1
+    broadcast(st.panes, model, rev)
+    Logger.info("flag-hub: #{key} -> #{inspect(value)} (rev #{rev})")
+    %{st | model: model, rev: rev}
   end
 
   # take an edited model: write what changed, and show it to every pane

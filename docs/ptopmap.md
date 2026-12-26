@@ -97,7 +97,8 @@ Each step is a transform from one form to the next; the picture is the last.
    **outside**, so containment radiates inward and relation outward. `place` runs in stages: the
    mermaid-known nodes (`derived: false`) are seated first, the reified relation and merge nodes
    after, from where those landed (`issues.md`).
-4. **`fit`** — choose the cell size so the label fits, and turn each arc into an arrow along
+4. **`fit`** — choose the cell size so the labels fit (an id too long for the circle goes under
+   it), and turn each arc into an arrow along
    the grid → **L2**, a placed map ready to draw.
 
 Interop with tezcatlipoca's `FILE.objects.jsonl` is a goal for L2, but by a **path and a

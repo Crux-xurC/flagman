@@ -39,6 +39,11 @@ mod place;
 const APP_ID: &str = "org.flagman.Window";
 const MARGIN: f64 = 36.0;
 const NODE_R: f64 = 16.0;
+/// The height of a line of text under a node.
+const LINE: f64 = 14.0;
+/// `fit` tries cells in steps of this, up to the largest.
+const CELL_STEP: f64 = 8.0;
+const CELL_MAX: f64 = 400.0;
 
 // The map's text font, reused from the system (fc-list: "Senobi Gothic Mono").
 // Overridable at launch with $FLAGMAN_FONT. The whole UI uses it via CSS below.
@@ -364,6 +369,97 @@ impl Ui {
         });
     }
 
+    /// Each drawn node's box: its circle and the text under it.
+    fn boxes(&self) -> Vec<Rect> {
+        let Some(cr) = measure() else { return Vec::new() };
+        let parents = self.parents();
+        self.nodes
+            .iter()
+            .filter(|n| !parents.contains(&n.id))
+            .filter_map(|n| {
+                let (cx, cy) = self.center(&n.id)?;
+                let (_, under) = node_text(&cr, &self.font, &n.id, n.label.as_deref());
+                let half = under.iter().map(|(t, bold)| text_width(&cr, &self.font, t, *bold) / 2.0);
+                let half = half.fold(NODE_R, f64::max);
+                let bottom = cy + NODE_R + LINE * under.len() as f64 + 4.0;
+                Some(Rect { x0: cx - half, y0: cy - NODE_R, x1: cx + half, y1: bottom })
+            })
+            .collect()
+    }
+
+    /// What the nodes take up, with a margin for their regions.
+    fn extent(&self) -> Rect {
+        let pad = MARGIN;
+        let none = Rect { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0 };
+        let all = self.boxes().into_iter().reduce(|a, b| a.join(&b)).unwrap_or(none);
+        Rect { x0: all.x0 - pad, y0: all.y0 - pad, x1: all.x1 + pad, y1: all.y1 + pad }
+    }
+
+    /// What the picture takes up: the nodes, and all the concentric guide's rings.
+    fn bounds(&self) -> Rect {
+        let all = self.extent();
+        if !self.is_concentric() {
+            return all;
+        }
+        let ((cx, cy), r) = (self.concentric_center(), self.short() as f64 * self.ring_spacing());
+        all.join(&Rect { x0: cx - r, y0: cy - r, x1: cx + r, y1: cy + r })
+    }
+
+    /// `fit`: the smallest cell in which one-cell neighbours have room for the
+    /// longest text, and no two nodes of this map overlap. False if no cell parts
+    /// them (two in one place): then only the neighbours' room is given.
+    fn fit_cell(&mut self) -> bool {
+        let up = |v: f64| (v / CELL_STEP).ceil() * CELL_STEP;
+        let boxes = self.boxes();
+        let widest = boxes.iter().map(|b| b.x1 - b.x0).fold(2.0 * NODE_R, f64::max);
+        let tallest = boxes.iter().map(|b| b.y1 - b.y0).fold(2.0 * NODE_R, f64::max);
+        let least = [up(widest + 8.0).max(48.0), up(tallest + 8.0).max(48.0)];
+        let mut cell = least;
+        loop {
+            self.set_cell(cell);
+            let boxes = self.boxes();
+            let clear = (0..boxes.len()).all(|i| boxes[i + 1..].iter().all(|b| !b.meets(&boxes[i])));
+            if clear {
+                return true;
+            }
+            if cell[0].max(cell[1]) >= CELL_MAX {
+                self.set_cell(least);
+                return false;
+            }
+            cell = [cell[0] + CELL_STEP, cell[1] + CELL_STEP];
+        }
+    }
+
+    /// The cell is how large the map is drawn, not where a node is: a compared
+    /// version is drawn in the live one, or every node would seem to have moved.
+    fn set_cell(&mut self, cell: [f64; 2]) {
+        self.cfg.cell = cell;
+        self.sync_overlay();
+    }
+
+    fn sync_overlay(&mut self) {
+        if let Some(o) = &mut self.overlay {
+            if o.map.cfg.lattice == self.cfg.lattice {
+                o.map.cfg.cell = self.cfg.cell;
+            }
+        }
+    }
+
+    /// Pan and zoom so every node shows in a pane of this size, never larger than
+    /// life. (The outer rings of the concentric guide, mostly empty, may not.)
+    fn show_all(&mut self, w: f64, h: f64) {
+        let b = self.extent();
+        let (bw, bh) = (b.x1 - b.x0, b.y1 - b.y0);
+        if w < 1.0 || h < 1.0 || bw < 1.0 || bh < 1.0 {
+            return;
+        }
+        self.zoom = (w / bw).min(h / bh).clamp(0.2, 1.0);
+        self.pan = (
+            (w - bw * self.zoom) / 2.0 - b.x0 * self.zoom,
+            (h - bh * self.zoom) / 2.0 - b.y0 * self.zoom,
+        );
+    }
+
     /// What changed since `old`. Places are compared in pixels, so two lattices
     /// compare too; a container has no place of its own (it is a region).
     fn diff_from(&self, old: &Ui) -> Diff {
@@ -465,6 +561,61 @@ impl Ui {
             eprint!("flagman-window: event {line}");
         }
     }
+}
+
+/// A box in world pixels.
+#[derive(Clone, Copy, Debug)]
+struct Rect {
+    x0: f64,
+    y0: f64,
+    x1: f64,
+    y1: f64,
+}
+
+impl Rect {
+    fn join(&self, o: &Rect) -> Rect {
+        Rect {
+            x0: self.x0.min(o.x0),
+            y0: self.y0.min(o.y0),
+            x1: self.x1.max(o.x1),
+            y1: self.y1.max(o.y1),
+        }
+    }
+
+    fn meets(&self, o: &Rect) -> bool {
+        self.x0 < o.x1 && o.x0 < self.x1 && self.y0 < o.y1 && o.y0 < self.y1
+    }
+}
+
+/// A context to measure text with, outside a draw.
+fn measure() -> Option<Context> {
+    let s = gtk::cairo::ImageSurface::create(gtk::cairo::Format::A8, 1, 1).ok()?;
+    Context::new(&s).ok()
+}
+
+/// Choose the map's text face, and give the width of `s` in it.
+fn text_width(cr: &Context, font: &str, s: &str, bold: bool) -> f64 {
+    let weight = if bold { FontWeight::Bold } else { FontWeight::Normal };
+    cr.select_font_face(font, FontSlant::Normal, weight);
+    cr.set_font_size(11.0);
+    cr.text_extents(s).map(|e| e.width()).unwrap_or(0.0)
+}
+
+/// Where a node's text goes: whether the id fits in the circle, and the lines
+/// under it (text, bold). Every node is one size, so a long id goes below.
+fn node_text<'a>(
+    cr: &Context,
+    font: &str,
+    id: &'a str,
+    label: Option<&'a str>,
+) -> (bool, Vec<(&'a str, bool)>) {
+    let inside = text_width(cr, font, id, true) <= 2.0 * NODE_R - 2.0;
+    let mut under = Vec::new();
+    if !inside {
+        under.push((id, true));
+    }
+    under.extend(label.filter(|l| !l.is_empty()).map(|l| (l, false)));
+    (inside, under)
 }
 
 fn rgb(color: &str) -> (f64, f64, f64) {
@@ -662,6 +813,7 @@ fn draw_regions(ui: &Ui, cr: &Context) {
 
 /// The arcs, and the nodes over them.
 fn draw_graph(ui: &Ui, cr: &Context) {
+    let ruler = measure();
     let parents = ui.parents();
     for a in &ui.cfg.arcs {
         if let (Some(from), Some(to)) = (ui.center(&a.from), ui.center(&a.to)) {
@@ -676,7 +828,7 @@ fn draw_graph(ui: &Ui, cr: &Context) {
         }
         let Some(c) = ui.center(&n.id) else { continue };
         let sel = ui.selected.as_deref() == Some(n.id.as_str());
-        draw_node(cr, c, &n.color, &n.id, n.label.as_deref(), &ui.font, sel);
+        draw_node(cr, ruler.as_ref().unwrap_or(cr), c, &n.color, &n.id, n.label.as_deref(), &ui.font, sel);
     }
 }
 
@@ -724,7 +876,8 @@ fn draw_arc(cr: &Context, (x1, y1): (f64, f64), (x2, y2): (f64, f64), head: bool
     }
 }
 
-fn draw_node(cr: &Context, (cx, cy): (f64, f64), color: &str, id: &str, label: Option<&str>, font: &str, selected: bool) {
+#[allow(clippy::too_many_arguments)]
+fn draw_node(cr: &Context, ruler: &Context, (cx, cy): (f64, f64), color: &str, id: &str, label: Option<&str>, font: &str, selected: bool) {
     if selected {
         cr.arc(cx, cy, NODE_R + 3.5, 0.0, 2.0 * PI);
         cr.set_source_rgb(0.890, 0.698, 0.290); // amber ring
@@ -737,24 +890,27 @@ fn draw_node(cr: &Context, (cx, cy): (f64, f64), color: &str, id: &str, label: O
     cr.set_source_rgb(r, g, b);
     let _ = cr.fill();
 
-    cr.select_font_face(font, FontSlant::Normal, FontWeight::Bold);
-    cr.set_font_size(11.0);
-    cr.set_source_rgb(0.027, 0.063, 0.047);
-    center_text(cr, id, cx, cy + 4.0);
-
-    if let Some(lbl) = label {
-        cr.select_font_face(font, FontSlant::Normal, FontWeight::Normal);
-        cr.set_font_size(11.0);
-        cr.set_source_rgb(0.812, 0.914, 0.859);
-        center_text(cr, lbl, cx, cy + NODE_R + 14.0);
+    // measured as `fit` does, whatever this draws on, so a borderline id is in
+    // the same place in the window and in a reflected SVG
+    let (inside, under) = node_text(ruler, font, id, label);
+    if inside {
+        let w = text_width(cr, font, id, true);
+        cr.set_source_rgb(0.027, 0.063, 0.047);
+        cr.move_to(cx - w / 2.0, cy + 4.0);
+        let _ = cr.show_text(id);
     }
-}
-
-/// Draw `s` horizontally centred on `cx`, baseline at `y`.
-fn center_text(cr: &Context, s: &str, cx: f64, y: f64) {
-    let w = cr.text_extents(s).map(|e| e.width()).unwrap_or(0.0);
-    cr.move_to(cx - w / 2.0, y);
-    let _ = cr.show_text(s);
+    for (i, (text, bold)) in under.into_iter().enumerate() {
+        let (x, y) = (cx - text_width(cr, font, text, bold) / 2.0, cy + NODE_R + LINE * (i + 1) as f64);
+        // a rim of the background, so an arc behind does not cross the letters
+        cr.move_to(x, y);
+        cr.text_path(text);
+        cr.set_source_rgb(0.039, 0.059, 0.051);
+        cr.set_line_width(4.0);
+        let _ = cr.stroke();
+        cr.move_to(x, y);
+        cr.set_source_rgb(0.812, 0.914, 0.859);
+        let _ = cr.show_text(text);
+    }
 }
 
 // --- panes & layout ----------------------------------------------------------
@@ -846,6 +1002,15 @@ fn dispatch(ui: &Rc<RefCell<Ui>>, area: &DrawingArea, cmd: &Cmd) {
                 Ok(p) => eprintln!("flagman-window: reflected -> {}", p.display()),
                 Err(e) => eprintln!("flagman-window: reflect failed: {e}"),
             },
+            "fit" => {
+                let mut u = ui.borrow_mut();
+                if !u.fit_cell() {
+                    eprintln!("flagman-window: fit: some nodes still overlap; move them apart");
+                }
+                u.show_all(area.width() as f64, area.height() as f64);
+                // the hub keeps the size with the map
+                u.emit(json!({"pane": "map", "on": "run", "verb": "cell", "args": {"cell": u.cfg.cell}}));
+            }
             "moves" => {
                 let mut u = ui.borrow_mut();
                 u.show_moves = !u.show_moves;
@@ -1279,6 +1444,7 @@ fn version_items(ui: &Rc<RefCell<Ui>>, area: &DrawingArea) -> Vec<Item> {
                 Ok(o) => {
                     let mut u = ui.borrow_mut();
                     u.overlay = o.map(Box::new);
+                    u.sync_overlay();
                     u.rebase_moves();
                 }
                 Err(e) => eprintln!("flagman-window: compare failed: {e}"),
@@ -1539,6 +1705,7 @@ fn listen_hub(
                     u.cfg = env.def.cfg;
                     u.nodes = env.def.nodes;
                     u.activity = env.def.activity;
+                    u.sync_overlay();
                     if let Some(sel) = u.selected.clone() {
                         if !u.nodes.iter().any(|n| n.id == sel) {
                             u.selected = None;
@@ -1557,15 +1724,19 @@ fn listen_hub(
 /// How many version pairs to keep (FIFO, oldest pushed out), as in tezcatl.
 const KEEP_VERSIONS: usize = 8;
 
-/// Render the current map to an SVG file (cairo's SVG surface), from the
-/// identity view (not the current pan / zoom), without a compared version or moves.
+/// Render the current map to an SVG file (cairo's SVG surface), at its own size
+/// (not the current pan / zoom), without a compared version or moves.
 fn render_svg(ui: &mut Ui, path: &Path) -> Result<(), String> {
-    let (w, h) = (1200.0, 900.0);
+    // the usual page, or as large as the map needs; what lies left of or above
+    // the page is brought onto it
+    let b = ui.bounds();
+    let shift = ((-b.x0).max(0.0), (-b.y0).max(0.0));
+    let (w, h) = ((b.x1 + shift.0).max(1200.0).ceil(), (b.y1 + shift.1).max(900.0).ceil());
     let surface =
         gtk::cairo::SvgSurface::new(w, h, Some(path)).map_err(|e| e.to_string())?;
     let cr = Context::new(&surface).map_err(|e| e.to_string())?;
     let (pan, zoom) = (ui.pan, ui.zoom);
-    ui.pan = (0.0, 0.0);
+    ui.pan = shift;
     ui.zoom = 1.0;
     let overlay = ui.overlay.take();
     let show_moves = std::mem::take(&mut ui.show_moves);
@@ -1991,6 +2162,49 @@ mod tests {
         assert!(matches("", "direct"));
         assert!(matches("CONC gui", "guide: concentric"));
         assert!(!matches("guide direct", "guide: grid"));
+    }
+
+    fn overlapping(ui: &Ui) -> bool {
+        let b = ui.boxes();
+        (0..b.len()).any(|i| b[i + 1..].iter().any(|o| o.meets(&b[i])))
+    }
+
+    #[test]
+    fn fit_gives_the_labels_room_and_moves_no_node() {
+        let long = ["a_rather_long_identifier", "another_long_identifier", "b"];
+        let mut ui = row_map(&[(long[0], 1.0), (long[1], 2.0), (long[2], 2.5)], &[]);
+        assert!(overlapping(&ui));
+        let before = long.map(|id| ui.eff_at(id));
+        ui.overlay = Some(Box::new(overlay_from(&snapshot_json(&ui), 1, "monospace").unwrap()));
+
+        assert!(ui.fit_cell());
+        assert!(!overlapping(&ui));
+        assert_eq!(long.map(|id| ui.eff_at(id)), before);
+        // the version compared with is drawn in the same cell: nothing moved
+        assert_eq!(ui.diff_from(&ui.overlay.as_ref().unwrap().map), Diff::default());
+        let once = ui.cfg.cell;
+        ui.fit_cell();
+        assert_eq!(ui.cfg.cell, once, "fit again changes nothing");
+
+        ui.show_all(400.0, 300.0);
+        let b = ui.extent();
+        for (x, y) in [(b.x0, b.y0), (b.x1, b.y1)] {
+            let (sx, sy) = (x * ui.zoom + ui.pan.0, y * ui.zoom + ui.pan.1);
+            assert!((-0.01..=400.01).contains(&sx) && (-0.01..=300.01).contains(&sy));
+        }
+    }
+
+    #[test]
+    fn fit_works_on_the_rings_and_gives_up_on_nodes_in_one_place() {
+        let names: Vec<String> = (0..9).map(|i| format!("node_number_{i}")).collect();
+        let nodes: Vec<(&str, f64)> = names.iter().map(|n| (n.as_str(), 1.0)).collect();
+        let mut ui = row_map(&nodes, &[]);
+        assert!(!ui.fit_cell(), "all on one spot of the grid");
+        assert!(ui.cfg.cell[0] < 200.0, "no use in a huge cell: {:?}", ui.cfg.cell);
+        ui.cfg.lattice = "concentric".into();
+        ui.recompute_layout();
+        assert!(ui.fit_cell());
+        assert!(!overlapping(&ui));
     }
 
     #[test]

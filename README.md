@@ -37,6 +37,7 @@ An optional desktop entry can register it in your application menu (`Exec` point
 - **reflect** — snapshot the current map as a versioned `JSON + SVG` pair.
 - **compare** — lay a reflected version under the live map, with what was added, removed and
   moved (the `versions` dropdown).
+- **fit** — choose the cell size so no node or label covers another, and show the whole map.
 - **the palette** — every command and version in one searchable list.
 - **the dictionary** — `Shift+→` on a table cell offers what fits its column (colours, containers,
   words); `Enter` puts it in the cell.
