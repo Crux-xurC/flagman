@@ -3,7 +3,6 @@
     "columns": {
       "at":    { "for": "node" },
       "label": { "for": "row" },
-      "color": { "for": "row" },
       "in":    { "for": "arrow" },
       "dash":  { "for": "arrow" },
       "thick": { "for": "arrow" },
@@ -15,10 +14,15 @@
     "shown": {
       "at_": { "for": "node", "fn": "place", "of": ["at"] }
     } },
-  { "name": "direct", "on": "map",
+  { "name": "color", "on": "map",
     "columns": {
-      "node":  { "for": "relation" },
-      "merge": { "for": "merged" }
+      "color": { "for": "row" }
+    },
+    "shown": {} },
+  { "name": "direct", "on": "map", "rows": "fixed",
+    "columns": {
+      "node":  { "for": "relation", "as": "shift" },
+      "merge": { "for": "merged",   "as": "shift" }
     },
     "shown": {
       "node_at_":  { "for": "relation", "fn": "midway", "of": ["at_", "node"] },

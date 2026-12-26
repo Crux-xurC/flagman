@@ -16,7 +16,7 @@ D-table-visidata):
   * flagman_open_cell — Shift+Right: ask the hub to open the dictionary on the
                       current cell; what is picked comes back through the file;
   * flagman_listen  — put the cursor on the row of the node selected on the map,
-                      and show the file of what the map shows (`map` or `direct`);
+                      and show the file of the view that the map shows;
   * flagman_delete  — d, x and Del delete the row through the hub, at once, a node
                       with its arrows (gd, gx, gDel: the selected rows).
 
@@ -24,6 +24,27 @@ Imports live inside the functions: @VisiData.api rebinds their globals to
 VisiData's module, so module-level imports here would not be in scope."""
 
 from visidata import vd, Sheet, VisiData
+
+
+@VisiData.api
+def flagman_show(vd):
+    """The sheet of the map, over the file of the view shown: called again and again,
+    as the hub may say which before there is a sheet, or while a cell is typed."""
+    from visidata import UNLOADED, Path
+
+    if not vd.flagman_shown or vd.flagman_typing:
+        return
+    for sheet in list(getattr(vd, "sheets", [])):
+        source = str(getattr(sheet, "source", "") or "")
+        if source not in vd.flagman_files or source == vd.flagman_shown:
+            continue
+        # (a load is still to come or running: its rows would mix with the others)
+        if sheet.rows is UNLOADED or sheet.currentThreads:
+            continue
+        sheet.source = Path(vd.flagman_shown)
+        sheet.name = sheet.source.name.removesuffix(".jsonl")
+        sheet.columns.clear()  # it has columns of its own
+        vd.flagman_seen[id(sheet)] = None  # loaded by the watch
 
 
 @VisiData.api
@@ -46,6 +67,7 @@ def flagman_watch(vd):
         seen = vd.flagman_seen
         while True:
             time.sleep(0.4)
+            vd.flagman_show()
             for sheet in list(getattr(vd, "sheets", [])):
                 path = str(getattr(sheet, "source", "") or "")
                 if not path or not os.path.exists(path):
@@ -139,7 +161,9 @@ def flagman_open_cell(vd, sheet, row, col):
 
 
 vd.flagman_hub = None  # the socket to the hub, while connected
-vd.flagman_shown = None  # the files of the map, and which of them it shows
+vd.flagman_can = None  # what the map shown can be asked for, while connected
+vd.flagman_files = set()  # the files of its views, each since the start
+vd.flagman_shown = None  # the one of the view shown
 
 
 @VisiData.api
@@ -149,13 +173,12 @@ def flagman_delete(vd, sheet, rows, usual):
     import json
     import os
 
-    files, view = vd.flagman_shown or ({}, None)
-    ours = str(getattr(sheet, "source", "")) in files.values()
+    ours = str(getattr(sheet, "source", "")) in vd.flagman_files
     if not ours and not (os.environ.get("FLAGMAN_HUB") and str(sheet.source).endswith(".nodes.jsonl")):
         sheet.execCommand(usual)
         return
-    if view != "map":
-        vd.warning("rows are deleted in the view `map` only" if view else "the hub does not answer")
+    if not vd.flagman_can or "row.delete" not in vd.flagman_can:
+        vd.warning("rows are not deleted in `direct`: view `map` or `color` first" if vd.flagman_can else "the hub does not answer")
         return
     ids = [r.get("id") for r in rows]
     event = {"pane": "table", "on": "row.delete", "ids": ids}
@@ -198,17 +221,6 @@ def flagman_listen(vd):
                         return
             time.sleep(0.05)
 
-    def show(files, view):
-        # the same sheet, over the other file: the watch sees another time, and loads it
-        from visidata import Path
-
-        for sheet in vd.sheets:
-            if str(getattr(sheet, "source", "")) in files.values() and str(sheet.source) != files[view]:
-                sheet.source = Path(files[view])
-                sheet.name = sheet.source.name.removesuffix(".jsonl")
-                sheet.columns.clear()  # it has columns of its own
-                sheet.reload()
-
     def loop():
         while True:
             try:
@@ -221,13 +233,14 @@ def flagman_listen(vd):
                             if msg.get("pane") == "table" and msg.get("on") == "select":
                                 select(msg.get("id"))
                             if msg.get("pane") == "map" and msg.get("files"):
-                                vd.flagman_shown = (msg["files"], msg["def"]["view"])
-                                show(*vd.flagman_shown)
+                                vd.flagman_can = msg.get("can")
+                                vd.flagman_files.update(msg["files"].values())
+                                vd.flagman_shown = msg["files"][msg["def"]["view"]]
                         except Exception:
                             pass  # one bad message must not end the listening
             except OSError:
                 pass
-            vd.flagman_hub = vd.flagman_shown = None
+            vd.flagman_hub = vd.flagman_can = None
             time.sleep(1)
 
     threading.Thread(target=loop, daemon=True).start()

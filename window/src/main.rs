@@ -87,6 +87,8 @@ const EMBEDDED_MAP: &str = include_str!("../examples/orders.map.json");
 const EMBEDDED_NODES: &str = include_str!("../examples/orders.nodes.jsonl");
 const EMBEDDED_VD: &str = include_str!("../visidata/flagman_vd.py");
 const USES: &str = include_str!("../uses.json");
+/// The view a map is opened in at first.
+const USUAL: &str = "color";
 const EMBEDDED_COMMANDS: &str = include_str!("../commands.json");
 
 // --- the canonical store (docs/ui.md's map def, split for editing) ----------
@@ -98,7 +100,7 @@ struct MapConfig {
     #[serde(default)]
     #[allow(dead_code)]
     lattice: String,
-    /// `map`, or a view computed from it by the hub (`direct`)
+    /// what is shown: a use of `uses.json`, or several (`color+direct`)
     #[serde(default = "map")]
     view: String,
     cell: [f64; 2],
@@ -257,10 +259,17 @@ struct HubDef {
     activity: Vec<Move>,
 }
 
+impl MapConfig {
+    /// Is `direct` one of the uses shown? Then more is drawn than there are rows.
+    fn directed(&self) -> bool {
+        self.view.split('+').any(|u| u == "direct")
+    }
+}
+
 impl HubDef {
     /// As it is drawn: `direct` has more nodes than rows.
     fn drawn(mut self) -> HubDef {
-        if self.cfg.view == "direct" {
+        if self.cfg.directed() {
             (self.nodes, self.cfg.arcs) = direct::directed(self.nodes, self.cfg.arcs);
         }
         self
@@ -921,8 +930,8 @@ impl Ui {
         self.quiet();
         match (key.to_lower().to_unicode(), key) {
             // (the second is Delete)
-            (Some('i' | 'a' | 'x' | '\u{7f}'), _) if self.cfg.view != "map" => {
-                self.notice = Some("nodes and arrows are added and deleted in the view `map` only".into());
+            (Some('i' | 'a' | 'x' | '\u{7f}'), _) if self.cfg.directed() => {
+                self.notice = Some("nodes and arrows are not added or deleted in `direct`: view `map` or `color` first".into());
             }
             (Some('x' | '\u{7f}'), _) => match selected {
                 None => self.notice = Some("x: select a node or an arrow first".into()),
@@ -1075,7 +1084,7 @@ impl Ui {
         let (Some(_), Some(id)) = (&self.moving, self.selected.clone()) else { return self.adding || self.linking };
         let (wx, wy) = self.to_world(x, y);
         self.set_at(&id, self.px_at(wx, wy));
-        if self.cfg.view != "map" && self.part(&id).is_none() {
+        if self.cfg.directed() && self.part(&id).is_none() {
             self.recompute_layout(); // what is between follows
         }
         true
@@ -1098,9 +1107,9 @@ impl Ui {
         })
     }
 
-    /// The arrow under a pixel point; in `map` only, as in `direct` it is a node.
+    /// The arrow under a pixel point; not in `direct`, where it is a node.
     fn hit_arrow(&self, x: f64, y: f64) -> Option<String> {
-        if self.cfg.view != "map" {
+        if self.cfg.directed() {
             return None;
         }
         let far = |r: &route::Route| {
@@ -1166,11 +1175,15 @@ fn shown_columns(view: &str) -> Vec<(String, (String, Vec<String>))> {
         of: Vec<String>,
     }
     let mut uses: Vec<Use> = serde_json::from_str(USES).expect("uses.json is ours");
-    let (mut out, mut at) = (Vec::new(), view.to_string());
-    while let Some(i) = uses.iter().position(|u| u.name == at) {
-        let u = uses.swap_remove(i);
-        out.extend(u.shown.into_iter().map(|(name, s)| (name, (s.r#fn, s.of))));
-        at = u.on;
+    let mut out = Vec::new();
+    for name in view.split('+') {
+        let mut at = name.to_string();
+        // (one that two of them stand on is taken once)
+        while let Some(i) = uses.iter().position(|u| u.name == at) {
+            let u = uses.swap_remove(i);
+            out.extend(u.shown.into_iter().map(|(name, s)| (name, (s.r#fn, s.of))));
+            at = u.on;
+        }
     }
     out
 }
@@ -1346,9 +1359,9 @@ fn draw_notes(ui: &Ui, cr: &Context, h: f64) {
         let _ = cr.show_text("no hub: commands do nothing, and moves are not saved");
     }
     cr.set_source_rgb(0.890, 0.698, 0.290);
-    if ui.cfg.view != "map" {
+    if ui.cfg.view != USUAL && !ui.alone {
         cr.move_to(10.0, h - 12.0);
-        let _ = cr.show_text(&format!("view: {}", ui.cfg.view));
+        let _ = cr.show_text(&format!("view: {}", ui.cfg.view.replace('+', " + ")));
     }
     if let Some(text) = ui
         .notice
@@ -1493,7 +1506,7 @@ fn draw_graph(ui: &Ui, cr: &Context) {
     let within = ui.within();
     for (a, route) in ui.cfg.arcs.iter().zip(&routes) {
         // in `direct` containment is an arc too, but its region says it
-        if ui.cfg.view != "map" && within.get(&a.to) == Some(&a.from) {
+        if ui.cfg.directed() && within.get(&a.to) == Some(&a.from) {
             continue;
         }
         if let Some(route) = route {
@@ -2659,12 +2672,12 @@ fn reflect(ui: &mut Ui) -> Result<PathBuf, String> {
     Ok(svg)
 }
 
-/// The stem of this map's version files: `flagman+<name>`, and the view if it is
-/// not `map`.
+/// The stem of this map's version files: `flagman+<name>`, and `direct` if that is
+/// shown: a version is compared by places, and the other views have the same.
 fn version_base(ui: &Ui) -> String {
     let safe = |c: char| if c.is_alphanumeric() { c } else { '_' };
     let base = format!("flagman+{}", ui.cfg.name.chars().map(safe).collect::<String>());
-    if ui.cfg.view == "map" { base } else { format!("{base}.{}", ui.cfg.view) }
+    if ui.cfg.directed() { format!("{base}.direct") } else { base }
 }
 
 /// The existing version sequence numbers for `base`, ascending.
@@ -2764,6 +2777,9 @@ fn resolve_nodes_path() -> PathBuf {
         // fresh rows start from the example's arcs, not a former map's, unmoved
         let _ = std::fs::remove_file(beside(&store, "map"));
         let _ = std::fs::remove_file(beside(&store, "activity"));
+        for file in ["plain", "color", "direct"] {
+            let _ = std::fs::remove_file(beside(&store, file).with_extension("jsonl"));
+        }
         let _ = std::fs::write(&store, seed);
     }
     store
@@ -2833,8 +2849,10 @@ fn load_ui(nodes_path: &Path) -> (Ui, Option<BufReader<UnixStream>>) {
         }
     };
 
-    let nodes_src =
-        std::fs::read_to_string(nodes_path).unwrap_or_else(|_| EMBEDDED_NODES.to_string());
+    // with the colours, which the hub keeps in a file of their own
+    let nodes_src = std::fs::read_to_string(beside(nodes_path, USUAL).with_extension("jsonl"))
+        .or_else(|_| std::fs::read_to_string(nodes_path))
+        .unwrap_or_else(|_| EMBEDDED_NODES.to_string());
     let mut rows = Vec::new();
     for (i, line) in nodes_src.lines().enumerate() {
         let t = line.trim();
@@ -2858,7 +2876,7 @@ fn load_ui(nodes_path: &Path) -> (Ui, Option<BufReader<UnixStream>>) {
     if !arcs.is_empty() {
         cfg.arcs = arcs;
     }
-    cfg.view = map(); // the others are the hub's to make
+    cfg.view = USUAL.into(); // the others are the hub's to make
 
     let mut ui = Ui::new(cfg, nodes, font, None);
     ui.activity = std::fs::read_to_string(beside(nodes_path, "activity"))
@@ -3318,7 +3336,7 @@ mod tests {
         // a view's versions are its own
         let dir = std::env::temp_dir().join(format!("flagman-views-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for (view, seq) in [("map", 1), ("direct", 1), ("direct", 2)] {
+        for (view, seq) in [("color", 1), ("direct", 1), ("color+direct", 2)] {
             ui.cfg.view = view.into();
             std::fs::write(dir.join(format!("{}.{seq}.svg", version_base(&ui))), "").unwrap();
         }
@@ -3459,7 +3477,9 @@ mod tests {
         assert_eq!((at("f2", "at_"), at("a", "merge_at_"), rows.get("s"), rows.get("c_merge")), (None, None, None, None));
         // every function named there is one of ours
         assert!(shown_columns("direct").iter().all(|(_, (f, _))| ["place", "midway"].contains(&f.as_str())));
-        assert_eq!(shown_columns("map").len(), 1);
+        assert_eq!([shown_columns("map").len(), shown_columns("color").len()], [1, 1]);
+        let names = |view: &str| shown_columns(view).into_iter().map(|c| c.0).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!((names("color+direct"), shown_columns("color+direct").len()), (names("direct"), 3));
         // an empty shift is none, and still says that arrows meet
         let ui = direct_ui(json!([{"id": "a"}, {"id": "b", "merge": null}]), json!([{"id": "f1", "from": "a", "to": "b", "node": null}]));
         assert_eq!(ui.part("b_merge").unwrap().by, [0.0, 0.0]);

@@ -7,7 +7,9 @@
   { "verb": "sort",    "label": "sort: close up the numbers" },
   { "verb": "undelete", "label": "delete: undo" },
   { "verb": "view",    "label": "view: map",    "args": { "view": "map" } },
+  { "verb": "view",    "label": "view: color",  "args": { "view": "color" } },
   { "verb": "view",    "label": "view: direct", "args": { "view": "direct" } },
+  { "verb": "view",    "label": "view: color + direct", "args": { "view": "color+direct" } },
   { "verb": "guide",   "label": "guide: grid",       "args": { "lattice": "grid" } },
   { "verb": "guide",   "label": "guide: concentric", "args": { "lattice": "concentric" } }
 ]

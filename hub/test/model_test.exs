@@ -17,12 +17,18 @@ defmodule FlagHub.ModelTest do
 
   defp save(model) do
     Model.write_map(model)
-    Model.write_nodes(model)
-    Model.write_direct(model)
+    for v <- Model.views(model), do: Model.write_view(model, v)
     model
   end
 
   defp direct(model), do: Model.set_view(model, "direct")
+
+  # what `direct` gave alone, without the example's colours
+  defp shifts(model), do: for({id, own} <- model.given, own = Map.delete(own, "color"), own != %{}, into: %{}, do: {id, own})
+  defp colours(model), do: for({id, %{"color" => c}} <- model.given, into: %{}, do: {id, c})
+
+  # the files of the views, and the plain map's, made older
+  defp age(but), do: for(p <- [Model.plain_path() | for(v <- FlagHub.Uses.names(), do: Model.view_path(v))] -- [but], do: File.touch!(p, System.os_time(:second) - 10))
 
   # a part of `direct` moved, as the window says it
   defp shift(model, id, {row, column}, by, at \\ [2, 2], from \\ nil),
@@ -51,19 +57,19 @@ defmodule FlagHub.ModelTest do
     assert Model.load() == %{model | activity: []}
     assert model.nodes == map.nodes and model.cfg["arcs"] == map.cfg["arcs"]
 
-    rows = Model.direct_rows(model)
+    rows = Model.view_rows(model, "direct")
     assert Model.ends(rows) == Model.ends(Model.rows(map))
     assert for(r <- rows, do: Map.drop(r, ["node", "merge"])) == Model.rows(map)
     # an arrow has a node, f4 is containment; two arrive at place alone
     assert for(%{"id" => id, "node" => by} <- rows, do: {id, by}) == [{"f1", [0, 1.5]}, {"f2", nil}, {"f3", nil}]
     assert for(%{"id" => id, "merge" => by} <- rows, do: {id, by}) == [{"place", [1, 0]}]
-    assert Model.parse_nodes(Model.read_direct_raw()) == rows
-    refute Model.read_nodes_raw() =~ ~r/node"|merge/
+    assert Model.parse_nodes(Model.read_view("direct")) == rows
+    refute Model.read_view("map") =~ ~r/node"|merge/
 
     # the window is sent those rows
     def_ = Model.map_message(model, 1)["def"]
     assert ids(def_["nodes"]) == ids(map.nodes) and ids(def_["arcs"]) == ["f1", "f2", "f3"]
-    assert Model.shown(Model.set_view(model, "map")) == Model.shown(map)
+    assert Model.shown(Model.set_view(model, "color")) == Model.shown(map)
   end
 
   test "a place given while direct is shown is the map's" do
@@ -74,28 +80,29 @@ defmodule FlagHub.ModelTest do
 
   test "the table saved over direct: each column goes to its own" do
     model = direct(Model.load())
-    typed = for r <- Model.direct_rows(model) do
+    typed = for r <- Model.view_rows(model, "direct") do
       case r["id"] do
         "f1" -> Map.merge(r, %{"node" => [1, 2], "label" => "go"})
         "place" -> Map.merge(r, %{"id" => "buy", "merge" => [0, 3]})
         _ -> Map.put(r, "merge", nil)
       end
     end
-    now = Model.put_rows(model, typed)
-    assert now.shifts == %{"f1" => %{"node" => [1, 2]}, "buy" => %{"merge" => [0, 3]}}
+    now = Model.put_rows(model, typed, "direct")
+    assert colours(now) == Map.new(colours(model), fn {id, c} -> {if(id == "place", do: "buy", else: id), c} end)
+    assert shifts(now) == %{"f1" => %{"node" => [1, 2]}, "buy" => %{"merge" => [0, 3]}}
     assert hd(now.cfg["arcs"]) == %{"id" => "f1", "from" => "acc", "to" => "buy", "label" => "go"}
 
     # and rows of map leave them, whatever else is typed
     again = for r <- Model.rows(now), do: if(r["id"] == "buy", do: %{r | "id" => "shop"}, else: r)
-    assert Model.put_map_rows(now, again).shifts == %{"f1" => %{"node" => [1, 2]}, "shop" => %{"merge" => [0, 3]}}
+    assert shifts(Model.put_rows(now, again)) == %{"f1" => %{"node" => [1, 2]}, "shop" => %{"merge" => [0, 3]}}
 
     # with no hub there: the file written last
     save(now)
-    File.write!(Model.direct_path(), Model.nodes_to_raw(for r <- Model.direct_rows(now), r["id"] != "f3", do: r))
-    for p <- [Model.nodes_path(), Model.plain_path()], do: File.touch(p, System.os_time(:second) - 10)
+    File.write!(Model.view_path("direct"), Model.nodes_to_raw(for r <- Model.view_rows(now, "direct"), r["id"] != "f3", do: r))
+    age(Model.view_path("direct"))
     later = Model.load()
-    assert ids(later.cfg["arcs"]) == ["f1", "f2", "f4"] and later.shifts == now.shifts
-    refute Model.read_nodes_raw() =~ ~s("f3")
+    assert ids(later.cfg["arcs"]) == ["f1", "f2", "f4"] and later.given == now.given
+    refute Model.read_view("map") =~ ~s("f3")
   end
 
   test "what the window computed is in the table's files, and never read back" do
@@ -103,24 +110,24 @@ defmodule FlagHub.ModelTest do
     drawn = %{"acc" => %{"at_" => [1, 1], "node_at_" => [9, 9], "label" => "no"}, "f1" => %{"node_at_" => [2, 1]}, "place" => %{"at_" => [4, 1], "merge_at_" => [3, 2]}}
     # `map` has `at_` alone; `direct` that and its own
     map = Model.draw(model, drawn)
-    Model.write_nodes(map)
+    Model.write_view(map, "map")
     row = fn raw, id -> raw |> String.split("\n", trim: true) |> Enum.map(&JSON.decode!/1) |> Enum.find(&(&1["id"] == id)) end
-    assert %{"at" => [1, 1], "at_" => [1, 1], "label" => "Account"} = acc = row.(Model.read_nodes_raw(), "acc")
+    assert %{"at" => [1, 1], "at_" => [1, 1], "label" => "Account"} = acc = row.(Model.read_view("map"), "acc")
     refute Map.has_key?(acc, "node_at_")
-    assert %{"at_" => nil} = row.(Model.read_nodes_raw(), "b")
-    refute Map.has_key?(row.(Model.read_nodes_raw(), "f1"), "at_")
+    assert %{"at_" => nil} = row.(Model.read_view("map"), "b")
+    refute Map.has_key?(row.(Model.read_view("map"), "f1"), "at_")
 
     direct = Model.draw(direct(model), drawn)
-    Model.write_direct(direct)
-    assert %{"node" => nil, "node_at_" => [2, 1]} = row.(Model.read_direct_raw(), "f1")
-    assert %{"merge" => nil, "merge_at_" => [3, 2], "at_" => [4, 1]} = row.(Model.read_direct_raw(), "place")
+    Model.write_view(direct, "direct")
+    assert %{"node" => nil, "node_at_" => [2, 1]} = row.(Model.read_view("direct"), "f1")
+    assert %{"merge" => nil, "merge_at_" => [3, 2], "at_" => [4, 1]} = row.(Model.read_view("direct"), "place")
     # f4 is containment, and has none
-    refute Map.has_key?(row.(Model.read_direct_raw(), "f4"), "node_at_")
+    refute Map.has_key?(row.(Model.read_view("direct"), "f4"), "node_at_")
 
     # typed over, it says nothing; a file that has it so is known to be wrong
-    typed = String.replace(Model.read_nodes_raw(), ~s("at_":[1,1]), ~s("at_":[7,7]))
+    typed = String.replace(Model.read_view("map"), ~s("at_":[1,1]), ~s("at_":[7,7]))
     assert Model.parse_nodes(typed) == Model.rows(model)
-    assert Model.says?(Model.read_nodes_raw(), Model.table_rows(map, "map"))
+    assert Model.says?(Model.read_view("map"), Model.table_rows(map, "map"))
     refute Model.says?(typed, Model.table_rows(map, "map"))
     assert Model.load() == model
     assert FlagHub.Dictionary.definition(model, "acc", "at_")["candidates"] == []
@@ -136,11 +143,122 @@ defmodule FlagHub.ModelTest do
     end
   end
 
+  test "colours are a use's, not map's, and come along by id" do
+    model = Model.load()
+    assert Model.view(model) == "color"
+    all = %{"acc" => "blue", "place" => "green", "b" => "grey", "ord" => "blue", "svc" => "grey"}
+    assert colours(model) == all
+    # `map` has none, in the model, in its file, nor on the screen
+    refute Enum.any?(Model.rows(model), &Map.has_key?(&1, "color"))
+    refute Model.read_view("map") =~ "color" or Model.read_view("direct") =~ "color"
+    refute JSON.encode!(Model.map_message(Model.set_view(model, "map"), 1)["def"]) =~ "blue"
+    # its table has the column in every row; cleared, typed, and a node renamed there
+    typed = for r <- Model.view_rows(model, "color") do
+      assert Map.has_key?(r, "color")
+      case r["id"] do
+        "acc" -> %{r | "color" => nil}
+        "f2" -> %{r | "color" => "amber"}
+        "ord" -> %{r | "id" => "order"}
+        _ -> r
+      end
+    end
+    now = Model.put_rows(model, typed, "color")
+    assert colours(now) == all |> Map.drop(["acc", "ord"]) |> Map.merge(%{"f2" => "amber", "order" => "blue"})
+    # the table of `map` does not touch them, but may name one
+    rows = for r <- Model.rows(now), r["id"] != "b", do: if(r["id"] == "svc", do: Map.put(r, "color", "green"), else: r)
+    later = Model.put_rows(now, rows)
+    assert colours(later) == now |> colours() |> Map.delete("b") |> Map.put("svc", "green")
+    refute Model.same_columns?(later, rows, "map")
+    assert Model.same_columns?(later, Model.view_rows(later, "color"), "color")
+    save(later)
+    assert Model.load() == %{later | activity: []}
+  end
+
+  test "a store that had the colours in map is parted, and looks as it did" do
+    old = ~s({"id":"a","from":"a","to":"a","color":"blue","at":[1,1],"A":1}\n{"id":"b","from":"b","to":"b","color":"grey","at":[2,1]}\n) <>
+      ~s({"id":"f1","from":"a","to":"b"}\n{"id":"f2","from":"b","to":"b"}\n)
+    File.mkdir_p!(Model.data_dir())
+    for {view, now} <- [{nil, "color"}, {"map", "color"}, {"direct", "color+direct"}] do
+      for f <- File.ls!(Model.data_dir()), do: File.rm!(Path.join(Model.data_dir(), f))
+      File.write!(Model.nodes_path(), old)
+      File.write!(Model.map_path(), JSON.encode!(Map.reject(%{"name" => "m", "lattice" => "grid", "cell" => [64, 64], "view" => view}, fn {_, v} -> v == nil end)))
+      # (its `direct` had them too)
+      if view == "direct", do: File.write!(Model.view_path("direct"), String.replace(old, ~s("to":"b"}), ~s("to":"b","node":[0,0]})) |> String.replace(~s("at":[2,1]), ~s("at":[2,1],"merge":[1,0])))
+      model = Model.load()
+      assert Model.view(model) == now and colours(model) == %{"a" => "blue", "b" => "grey"}
+      assert shifts(model) == if(view == "direct", do: %{"b" => %{"merge" => [1, 0]}}, else: %{})
+      assert %{"color" => "blue", "A" => 1} = hd(Model.shown(model).nodes)
+      refute Model.read_view("map") =~ "color"
+      assert Model.read_view("color") =~ ~s("color":"blue") and Model.read_view("map") =~ ~s("A":1)
+      assert File.read!(Model.nodes_path() <> ".old") == old
+      assert Model.load() == model
+      refute File.exists?(Model.nodes_path() <> ".old2")
+      # taken once: another view chosen since stays
+      save(Model.set_view(model, "map"))
+      assert Model.view(Model.load()) == "map"
+    end
+  end
+
+  test "a column hidden in the table is not emptied" do
+    model = Model.put_rows(Model.load(), for(r <- Model.rows(Model.load()), do: Map.put(r, "A", 1)))
+    rows = Model.view_rows(model, "color")
+    for hidden <- [["color"], ["from"], ["at", "label", "to"], ["A"], ["id"], ["in", "dash", "color"]] do
+      saved = for r <- rows, do: Map.drop(r, hidden)
+      assert %{Model.put_rows(model, saved, "color") | activity: []} == model
+      # and the table gets it back
+      refute Model.same_columns?(model, saved, "color")
+    end
+    assert Model.same_columns?(model, rows, "color")
+    # emptied, or renamed by the person, it goes
+    assert colours(Model.put_rows(model, for(r <- rows, do: Map.put(r, "color", nil)), "color")) == %{}
+    named = Model.put_rows(model, for(r <- rows, do: r |> Map.delete("A") |> Map.put("price", 1)), "color")
+    assert %{"price" => 1} = a = hd(named.nodes)
+    refute Map.has_key?(a, "A")
+    # an edit beside a hidden column, a row deleted and one added
+    saved = for r <- tl(rows), do: r |> Map.delete("color") |> Map.put("label", "x")
+    now = Model.put_rows(model, saved ++ [%{"id" => "n1", "from" => "n1", "to" => "n1", "label" => nil, "at" => nil, "A" => nil}], "color")
+    assert colours(now) == Map.delete(colours(model), "acc") and "n1" in ids(now.nodes) and hd(now.nodes)["label"] == "x"
+  end
+
+  test "a view of two uses is one file with the columns of both, on the same map" do
+    assert for(t <- ["direct+color", " color + direct", "map+color+direct"], do: FlagHub.Uses.view(t)) == List.duplicate("color+direct", 3)
+    assert for(t <- ["map", "map+color", "gone", "color+gone", "", nil], do: FlagHub.Uses.view(t)) == ["map", "color", nil, nil, nil, nil]
+    assert for(u <- FlagHub.Uses.chain("color+direct"), do: u["name"]) == ["map", "color", "direct"]
+    assert Enum.filter(["map", "color", "direct", "color+direct"], &FlagHub.Uses.rows?/1) == ["map", "color"]
+
+    one = Model.load()
+    refute "color+direct" in Model.views(one)
+    model = save(shift(Model.set_view(one, "color+direct"), "f1", {"f1", "node"}, [0, 1]))
+    assert Model.views(model) == ["map", "color", "direct", "color+direct"]
+    assert %{"color+direct" => path} = Model.map_message(model, 1)["files"]
+    assert String.ends_with?(path, "orders.color+direct.jsonl") and "row.delete" not in Model.map_message(model, 1)["can"]
+    # what each has alone, joined by id
+    [map, color, direct, both] = for v <- Model.views(model), do: Model.view_rows(model, v)
+    assert both == for({c, d} <- Enum.zip(color, direct), do: Map.merge(c, d))
+    assert map == for(r <- both, do: Map.drop(r, ["color", "node", "merge"]))
+    shown = Model.shown(model)
+    assert %{"color" => "green", "merge" => nil} = Enum.find(shown.nodes, &(&1["id"] == "place"))
+    assert %{"node" => [0, 1]} = hd(shown.arcs)
+
+    # typed there, each goes to its own use; read again when it is the last one written
+    typed = for r <- both, do: if(r["id"] == "place", do: Map.merge(r, %{"color" => "amber", "merge" => [2, 0]}), else: r)
+    File.write!(path, Model.nodes_to_raw(typed))
+    age(nil)
+    now = Model.load()
+    assert now.given["place"] == %{"color" => "amber", "merge" => [2, 0]}
+    assert now == %{Model.put_rows(model, typed, "color+direct") | activity: []}
+    assert Model.read_view("color") =~ "amber" and Model.read_view("direct") =~ ~s("merge":[2,0])
+    # left, its file is no more looked at
+    save(Model.set_view(now, "map"))
+    File.write!(path, Model.nodes_to_raw([]))
+    assert colours(Model.load())["place"] == "amber"
+  end
+
   test "deleting a node takes its arrows, an arrow itself alone" do
     model = shift(Model.load(), "f1", {"f1", "node"}, [1, 1])
     {less, gone} = Model.delete(model, ["place"])
     assert gone == ["place", "f1", "f2", "f3"]
-    assert ids(less.nodes) == ["acc", "b", "ord", "svc"] and ids(less.cfg["arcs"]) == ["f4"] and less.shifts == %{}
+    assert ids(less.nodes) == ["acc", "b", "ord", "svc"] and ids(less.cfg["arcs"]) == ["f4"] and shifts(less) == %{}
     # what it held stays, in nothing
     {less, ["svc", "f4"]} = Model.delete(less, ["svc"])
     assert {[_, _, %{"id" => "ord"} = ord], []} = Model.held(less)
@@ -159,14 +277,14 @@ defmodule FlagHub.ModelTest do
     {more, "n1"} = Model.add_node(less, [0, 0])
     back = Model.restore(more, model, gone)
     assert ids(back.nodes) == ids(model.nodes) ++ ["n1"] and back.cfg["arcs"] == model.cfg["arcs"]
-    assert back.shifts == model.shifts
+    assert back.given == model.given
     assert Model.delete(direct(model), ["f2"]) == nil
   end
 
   test "what is added to the map is in direct, the rest as it was" do
     before = Model.load() |> direct() |> shift("f1", {"f1", "node"}, [2, 2])
     rows = Model.rows(before) ++ [%{"id" => "n1"}, %{"id" => "f5", "from" => "ord", "to" => "n1"}]
-    later = Model.put_map_rows(before, rows)
+    later = Model.put_rows(before, rows)
     {was, now} = {Model.shown(before), Model.shown(later)}
     assert was.nodes -- now.nodes == [] and ids(now.nodes -- was.nodes) == ["n1"]
     assert was.arcs -- now.arcs == [] and now.arcs -- was.arcs == [%{"id" => "f5", "from" => "ord", "to" => "n1", "node" => nil}]
@@ -234,7 +352,7 @@ defmodule FlagHub.ModelTest do
 
     # the view is the same one, renamed, its places with it
     after_ = Model.shown(sorted)
-    assert sorted.shifts == %{"f5" => %{"node" => [2, 2]}, "n2" => %{"merge" => [3, 3]}}
+    assert sorted.given == %{"f5" => %{"node" => [2, 2]}, "n2" => %{"merge" => [3, 3]}}
     assert length(after_.nodes) == length(before.nodes) and length(after_.arcs) == length(before.arcs)
 
     # again, nothing
@@ -269,19 +387,19 @@ defmodule FlagHub.ModelTest do
     write = fn -> File.write!(Model.plain_path(), Model.nodes_to_raw(edited)) end
     write.()
     # (made later than the other files: edited with no hub there)
-    for p <- [Model.nodes_path(), Model.direct_path()], do: File.touch!(p, System.os_time(:second) - 10)
+    age(Model.plain_path())
     later = Model.load()
     assert ids(later.nodes) == ["account", "place", "b", "ord", "svc", "n1"]
     assert hd(later.nodes) == %{hd(model.nodes) | "id" => "account"}
     assert List.last(later.nodes) == %{"id" => "n1"}
     assert ids(later.cfg["arcs"]) == ["f1", "f2", "f4"] and hd(later.cfg["arcs"])["from"] == "account"
     # both files say so now
-    assert Model.ends(Model.parse_nodes(Model.read_nodes_raw())) == Model.ends(Model.parse_nodes(Model.read_plain_raw()))
+    assert Model.ends(Model.parse_nodes(Model.read_view("map"))) == Model.ends(Model.parse_nodes(Model.read_plain_raw()))
     assert Model.load() == later
 
     # the table saved with no hub there: its rows are the person's too
     File.write!(Model.nodes_path(), Model.nodes_to_raw(Enum.reject(Model.rows(later), &(&1["id"] == "n1"))))
-    for p <- [Model.plain_path(), Model.direct_path()], do: File.touch!(p, System.os_time(:second) - 10)
+    age(Model.nodes_path())
     assert "n1" not in ids(Model.load().nodes)
     refute Model.read_plain_raw() =~ "n1"
   end
@@ -291,7 +409,7 @@ defmodule FlagHub.ModelTest do
     File.write!(Model.nodes_path(), old)
     model = Model.load()
     assert model.cfg["arcs"] == [%{"id" => "f2", "from" => "b", "to" => "b"}, %{"id" => "f3", "from" => "a", "to" => "b", "in" => true}]
-    refute Model.read_nodes_raw() =~ "within"
+    refute Model.read_view("map") =~ "within"
     assert File.read!(Model.nodes_path() <> ".old") == old
     assert Model.load() == model
     # typed in the table: the one arrow there is changes
@@ -308,7 +426,7 @@ defmodule FlagHub.ModelTest do
     model = Model.load()
     assert ids(model.nodes) == ["a", "b"]
     assert model.cfg["arcs"] == [%{"id" => "f1", "from" => "a", "to" => "b", "label" => "go", "dash" => true}]
-    assert Model.view(model) == "direct"
+    assert Model.view(model) == "color+direct"
     assert File.read!(Model.nodes_path() <> ".old") == rows
     assert Model.load() == model
   end
@@ -445,7 +563,7 @@ defmodule FlagHub.ModelTest do
     assert ends["value"] == "ord" and length(ends["candidates"]) == 5
     assert FlagHub.Dictionary.definition(model, "acc", "to")["candidates"] == []
 
-    shown = Model.shown(direct(Model.set_cell(model, "f2", "color", "amber")))
+    shown = Model.shown(Model.set_view(Model.set_cell(model, "f2", "color", "amber"), "direct+color"))
     assert %{"label" => "makes", "color" => "amber"} = Enum.find(shown.arcs, &(&1["id"] == "f2"))
   end
 
@@ -471,7 +589,7 @@ defmodule FlagHub.ModelTest do
     # a store that has two is mended when read, the file as it was kept
     raw = Model.nodes_to_raw(rows ++ [%{"id" => "f1", "from" => "f1", "to" => "f1"}])
     File.write!(Model.nodes_path(), raw)
-    for p <- [Model.plain_path(), Model.direct_path()], do: File.rm(p)
+    for p <- [Model.plain_path(), Model.view_path("direct")], do: File.rm(p)
     assert ids(Model.load().cfg["arcs"]) == ["f5", "f2", "f3", "f4"]
     assert File.read!(Model.nodes_path() <> ".old") == raw
     assert Model.load() == Model.load()

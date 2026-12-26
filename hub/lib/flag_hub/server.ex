@@ -7,9 +7,8 @@ defmodule FlagHub.Server do
   - on a `node.move` it updates the model, writes the rows, and broadcasts a
     fresh `def` to every pane (the map's own echo is harmless);
   - it watches the plain map's file too: rows edited there are edited in `map`;
-  - and `direct`'s, which the table has while that is shown;
-  - it watches the node file; an external change (a VisiData save) is reloaded
-    and broadcast too. The hub tells its own writes from outside ones by the raw
+  - it watches the file of each view, of which the table has the one shown; an external
+    change (a VisiData save) is reloaded and broadcast too. The hub tells its own writes from outside ones by the raw
     text it last knows, so there is no loop;
   - it runs the dictionary's round: the table opens a cell (`cell.open`), the
     dictionary pane gets its candidates, and a `pick` is written to that cell.
@@ -56,9 +55,9 @@ defmodule FlagHub.Server do
         Logger.info("flag-hub listening on #{path}")
         spawn_link(fn -> accept_loop(lsock) end)
         model = FlagHub.Model.load()
-        raw = FlagHub.Model.read_nodes_raw()
+        raws = Map.new(FlagHub.Model.views(model), &{&1, FlagHub.Model.read_view(&1)})
         :timer.send_interval(@poll_ms, :poll)
-        {:ok, %{lsock: lsock, path: path, model: model, raw: raw, plain: FlagHub.Model.read_plain_raw(), direct: FlagHub.Model.read_direct_raw(), panes: [], rev: 1, cell: nil, deleted: []}}
+        {:ok, %{lsock: lsock, path: path, model: model, raws: raws, plain: FlagHub.Model.read_plain_raw(), panes: [], rev: 1, cell: nil, deleted: []}}
 
       {:error, reason} ->
         {:stop, {:listen_failed, path, reason}}
@@ -82,9 +81,17 @@ defmodule FlagHub.Server do
   end
 
   @impl true
-  def handle_cast({:event, %{"on" => "run", "verb" => "view", "args" => %{"view" => view}}}, st)
-      when view in ["map", "direct"] do
-    {:noreply, configure(st, "view", view)}
+  def handle_cast({:event, %{"on" => "run", "verb" => "view", "args" => %{"view" => asked}}}, st) do
+    case FlagHub.Uses.view(asked) do
+      nil ->
+        Logger.info("flag-hub: no view #{inspect(asked)}")
+        {:noreply, st}
+
+      view ->
+        # what the table saved a moment ago is read first; then its next file is made
+        st = poll(st)
+        {:noreply, configure(write_views(st, FlagHub.Model.set_view(st.model, view)), "view", view)}
+    end
   end
 
   @impl true
@@ -178,18 +185,18 @@ defmodule FlagHub.Server do
   # the last deletion taken back, and the one before it the next time
   @impl true
   def handle_cast({:event, %{"on" => "run", "verb" => "undelete"}}, st) do
-    case {FlagHub.Model.view(st.model), st.deleted} do
-      {"map", [{former, gone} | before]} ->
+    case {FlagHub.Uses.rows?(FlagHub.Model.view(st.model)), st.deleted} do
+      {true, [{former, gone} | before]} ->
         st = commit(%{st | deleted: before}, FlagHub.Model.restore(st.model, former, gone))
         say(st, "back: #{few(gone)}", Enum.filter(gone, fn id -> Enum.any?(st.model.nodes, &(&1["id"] == id)) end))
         {:noreply, st}
 
-      {"map", []} ->
+      {true, []} ->
         say(st, "nothing deleted to bring back", [])
         {:noreply, st}
 
       _ ->
-        say(st, "rows are brought back in the view `map` only", [])
+        say(st, "rows are not brought back in `direct`: view `map` or `color` first", [])
         {:noreply, st}
     end
   end
@@ -201,13 +208,14 @@ defmodule FlagHub.Server do
     if view == FlagHub.Model.view(st.model) do
       model = FlagHub.Model.draw(st.model, rows)
 
-      keep = fn raw, read, view, write ->
-        if read.() != raw or FlagHub.Model.says?(raw, FlagHub.Model.table_rows(model, view)), do: raw, else: write.(model)
-      end
+      raws =
+        Map.new(st.raws, fn {v, raw} ->
+          if FlagHub.Model.read_view(v) != raw or FlagHub.Model.says?(raw, FlagHub.Model.table_rows(model, v)),
+            do: {v, raw},
+            else: {v, FlagHub.Model.write_view(model, v)}
+        end)
 
-      raw = keep.(st.raw, &FlagHub.Model.read_nodes_raw/0, "map", &FlagHub.Model.write_nodes/1)
-      direct = keep.(st.direct, &FlagHub.Model.read_direct_raw/0, "direct", &FlagHub.Model.write_direct/1)
-      {:noreply, %{st | model: model, raw: raw, direct: direct}}
+      {:noreply, %{st | model: model, raws: raws}}
     else
       {:noreply, st}
     end
@@ -264,46 +272,41 @@ defmodule FlagHub.Server do
     end
   end
 
-  # watch the node file: react to outside writes (a VisiData save), not our own
+  # watch the files: react to outside writes (a VisiData save), not our own
   @impl true
-  def handle_info(:poll, st) do
-    current = FlagHub.Model.read_nodes_raw()
+  def handle_info(:poll, st), do: {:noreply, poll(st)}
 
-    with true <- current != "" and current != st.raw,
-         {:ok, rows} <- FlagHub.Model.safe_parse(current) do
-      model = FlagHub.Model.put_map_rows(st.model, rows)
-      save_beside(st.model, model)
-      # what the hub completed (a name, an end, a renamed node) goes to the table
-      raw = if completed?(rows, model), do: FlagHub.Model.write_nodes(model), else: current
-      direct = FlagHub.Model.write_direct(model)
-      rev = st.rev + 1
-      broadcast(st.panes, model, rev)
-      Logger.info("flag-hub: node file changed outside -> broadcast (rev #{rev})")
-      {:noreply, %{st | model: model, raw: raw, direct: direct, plain: keep_plain(st, model), rev: rev}}
-    else
-      _ -> {:noreply, st |> poll_direct() |> poll_plain()}
+  defp poll(st) do
+    saved =
+      Enum.find_value(st.raws, fn {view, raw} ->
+        with current when current not in ["", raw] <- FlagHub.Model.read_view(view),
+             {:ok, rows} <- FlagHub.Model.safe_parse(current),
+             do: {view, current, rows},
+             else: (_ -> nil)
+      end)
+
+    case saved do
+      nil -> poll_plain(st)
+      {view, current, rows} -> take(st, view, current, rows)
     end
   end
 
-  # the table saved while it shows `direct`: every column is there, each goes to its own
-  defp poll_direct(st) do
-    current = FlagHub.Model.read_direct_raw()
+  # the table saved: every column of the view is there, each goes to its own
+  defp take(st, view, current, rows) do
+    model = FlagHub.Model.put_rows(st.model, rows, view)
+    save_beside(st.model, model)
+    # what the hub completed (a name, an end, a renamed node) goes to the table
+    same = not completed?(rows, model) and FlagHub.Model.same_columns?(model, rows, view)
+    st = %{st | plain: keep_plain(st, model), rev: st.rev + 1} |> write_views(model, if(same, do: %{view => current}, else: %{}))
+    broadcast(st.panes, model, st.rev)
+    Logger.info("flag-hub: the file of #{view} changed outside -> broadcast (rev #{st.rev})")
+    st
+  end
 
-    with true <- current != "" and current != st.direct,
-         {:ok, rows} <- FlagHub.Model.safe_parse(current) do
-      model = FlagHub.Model.put_rows(st.model, rows)
-      save_beside(st.model, model)
-      raw = FlagHub.Model.write_nodes(model)
-      own = fn rows -> Enum.sort(for r <- rows, do: {r["id"], r["node"], r["merge"]}) end
-      same = not completed?(rows, model) and own.(rows) == own.(FlagHub.Model.direct_rows(model))
-      direct = if same, do: current, else: FlagHub.Model.write_direct(model)
-      rev = st.rev + 1
-      broadcast(st.panes, model, rev)
-      Logger.info("flag-hub: the file of direct changed outside -> broadcast (rev #{rev})")
-      %{st | model: model, raw: raw, direct: direct, plain: keep_plain(st, model), rev: rev}
-    else
-      _ -> st
-    end
+  # the model taken, and the file of each view written, but for those that say it already
+  defp write_views(st, model, said \\ %{}) do
+    raws = Map.new(FlagHub.Model.views(model), &{&1, said[&1] || FlagHub.Model.write_view(model, &1)})
+    %{st | model: model, raws: raws}
   end
 
   # the plain map edited: `map` follows it, row by row
@@ -314,7 +317,7 @@ defmodule FlagHub.Server do
          {:ok, base} <- FlagHub.Model.safe_parse(current) do
       Logger.info("flag-hub: the plain map changed outside")
       rows = FlagHub.Model.follow(FlagHub.Model.rows(st.model), base)
-      commit(st, FlagHub.Model.put_map_rows(st.model, rows))
+      commit(st, FlagHub.Model.put_rows(st.model, rows))
     else
       _ -> st
     end
@@ -344,12 +347,10 @@ defmodule FlagHub.Server do
   # take an edited model: write what changed, and show it to every pane
   defp commit(st, model) do
     save_beside(st.model, model)
-    raw = FlagHub.Model.write_nodes(model)
-    direct = FlagHub.Model.write_direct(model)
-    rev = st.rev + 1
-    broadcast(st.panes, model, rev)
-    Logger.info("flag-hub: wrote rows, broadcast (rev #{rev})")
-    %{st | model: model, raw: raw, direct: direct, plain: keep_plain(st, model), rev: rev}
+    st = %{st | plain: keep_plain(st, model), rev: st.rev + 1} |> write_views(model)
+    broadcast(st.panes, model, st.rev)
+    Logger.info("flag-hub: wrote rows, broadcast (rev #{st.rev})")
+    st
   end
 
   defp save_beside(old, model) do

@@ -8,11 +8,11 @@ defmodule FlagHub.Model do
   the two are apart, as the panes take them: `nodes`, and the arcs in `cfg`.
   The base is the **plain** map, `id`, `from` and `to`, in a file of its own
   (`orders.plain.jsonl`). What is drawn and what the table shows is `map`, a
-  complexification of it: the same rows, with places, names, colours
+  complexification of it: the same rows, with places and names
   (docs/ptopmap.md#d-complexify). A person's edit of rows, in either, is one of the
-  plain map, and `map` follows. `direct` stands on `map` in the same way
-  (`orders.direct.jsonl`): every row and column of it, and the columns `node` and
-  `merge` (docs/ptopmap.md#d-views).
+  plain map, and `map` follows. The other uses (`FlagHub.Uses`) stand on `map` in the
+  same way: a view has a file (`orders.color.jsonl`), with every row and column of
+  `map`, and its own. In the model these are `given`, by the row's id.
   """
 
   # the committed example, which a new store starts from; taken in when compiled,
@@ -23,8 +23,10 @@ defmodule FlagHub.Model do
   @example_map File.read!(Path.join(@examples, "orders.map.json"))
   @example_nodes File.read!(Path.join(@examples, "orders.nodes.jsonl"))
 
-  # the columns `direct` adds
-  @shifts Map.keys(FlagHub.Uses.columns("direct"))
+  alias FlagHub.Uses
+
+  # the columns of the uses over `map`
+  @upper Map.keys(Uses.columns())
 
   # how many moves the activity keeps (the oldest are pushed out)
   @keep_moves 200
@@ -32,9 +34,16 @@ defmodule FlagHub.Model do
   @doc "Load the model from the canonical store."
   def load do
     # rows first: seeding them resets the config beside them
-    rows = based(parse_nodes(read_nodes_raw()))
-    {former, cfg} = Map.pop(Map.delete(map_config(), "places"), "arcs", [])
-    model = %{cfg: Map.put(cfg, "arcs", []), nodes: [], activity: read_activity(), shifts: %{}, drawn: %{}}
+    raw = read_view("map")
+    {former, stored} = Map.pop(Map.delete(map_config(), "places"), "arcs", [])
+    # a store from before `color` was a use of its own had the colours in `map`: what
+    # was seen is seen again
+    mixed = not File.exists?(view_path("color"))
+    was = Uses.view(stored["view"])
+    view = if mixed, do: Uses.view("color+" <> (was || "map")), else: was || "color"
+    cfg = Map.put(stored, "view", view)
+    rows = based(parse_nodes(raw), view)
+    model = %{cfg: Map.put(cfg, "arcs", []), nodes: [], activity: read_activity(), given: %{}, drawn: %{}}
 
     # a store from before the arcs were rows has them in the config
     if former != [] and Enum.all?(rows, &(&1["to"] == nil)) do
@@ -46,28 +55,46 @@ defmodule FlagHub.Model do
       # so has one that said containment in a column
       # or one name for two rows
       ids = for r <- rows, not blank?(r["id"]), do: r["id"]
-      if Enum.any?(rows, &(not blank?(&1["within"]))) or ids != Enum.uniq(ids), do: keep_former()
+      # or colours in `map`
+      parted = mixed and raw != @example_nodes and Enum.any?(rows, &(not blank?(&1["color"])))
+      if parted or Enum.any?(rows, &(not blank?(&1["within"]))) or ids != Enum.uniq(ids), do: keep_former()
       take_rows(model, rows)
     end
     |> plain_again()
-    |> keep_last(cfg["last"])
+    |> keep_config(stored)
     |> settled()
   end
 
   # The files may have been edited with no hub there: the one written last says
-  # which rows there are. (The hub writes all with the same.)
-  defp based(rows) do
-    [map, plain, direct] = Enum.map([nodes_path(), plain_path(), direct_path()], &written_at/1)
-
-    rows =
-      case safe_parse(read_direct_raw()) do
-        {:ok, [_ | _] = all} when direct > map -> all
-        {:ok, all} -> attach(rows, shifts(all))
-        :error -> rows
+  # which rows there are. (The hub writes all with the same.) For what a use gives, the
+  # last one that has its columns.
+  defp based(rows, view) do
+    files =
+      for v <- Enum.uniq(Uses.names() ++ [view]), {:ok, [_ | _] = there} <- [if(v == "map", do: {:ok, rows}, else: safe_parse(read_view(v)))] do
+        {written_at(view_path(v)), v, there}
       end
 
+    files = Enum.sort_by(files, &elem(&1, 0))
+    # (a column that is not of the view, as `color` once was in `map`, says what no other does)
+    strays = for {_, v, there} <- files, r <- there, reduce: %{} do
+      all -> Map.update(all, r["id"], own(Map.drop(r, Map.keys(Uses.columns(v)))), &Map.merge(&1, own(Map.drop(r, Map.keys(Uses.columns(v))))))
+    end
+
+    given =
+      for {_, v, there} <- files, r <- there, reduce: strays do
+        all ->
+          # (one hidden in the table is in no row)
+          columns = for {c, _} <- Uses.columns(v), Enum.any?(there, &is_map_key(&1, c)), do: c
+          Map.put(all, r["id"], Map.merge(Map.drop(all[r["id"]] || %{}, columns), own(Map.take(r, columns))))
+      end
+
+    map = written_at(nodes_path())
+    # (of files as old as each other `map`'s is the one)
+    {last, _, there} = Enum.find(Enum.reverse(files), {map, "map", rows}, fn {time, _, _} -> time > map end)
+    rows = attach(Enum.map(there, &Map.drop(&1, @upper)), given, [])
+
     case safe_parse(read_plain_raw()) do
-      {:ok, [_ | _] = base} when plain > map and plain > direct -> follow(rows, base)
+      {:ok, [_ | _] = base} -> if written_at(plain_path()) > last, do: follow(rows, base), else: rows
       _ -> rows
     end
   end
@@ -79,11 +106,10 @@ defmodule FlagHub.Model do
     end
   end
 
-  # the files as the model has them
+  # the files as the model has them (`map`'s last: what it had may go to the others)
   defp settled(model) do
-    if safe_parse(read_nodes_raw()) != {:ok, rows(model)}, do: write_nodes(model)
+    for v <- Enum.reverse(views(model)), safe_parse(read_view(v)) != {:ok, view_rows(model, v)}, do: write_view(model, v)
     if read_plain_raw() != plain_to_raw(model), do: write_plain(model)
-    if safe_parse(read_direct_raw()) != {:ok, direct_rows(model)}, do: write_direct(model)
     model
   end
 
@@ -106,8 +132,8 @@ defmodule FlagHub.Model do
   def ends(rows), do: Enum.sort(for r <- rows, do: {r["id"], r["from"], r["to"]})
 
   # numbers found at the start are used ones: kept before a row can be deleted
-  defp keep_last(model, stored) do
-    if model.cfg["last"] != stored, do: write_map(model)
+  defp keep_config(model, stored) do
+    if Map.delete(model.cfg, "arcs") != stored, do: write_map(model)
     model
   end
 
@@ -132,15 +158,18 @@ defmodule FlagHub.Model do
           own |> Map.merge(look[{from, id}] || look[{from, arc["to"]}] || %{}) |> Map.merge(arc)
         end
 
-      cfg = Map.merge(model.cfg, %{"arcs" => arcs ++ inclusions, "view" => "direct"})
-      written(%{model | nodes: nodes, cfg: cfg})
+      cfg = Map.merge(model.cfg, %{"arcs" => arcs ++ inclusions, "view" => Uses.view("color+direct")})
+      # (grey is what an arrow's node was unless someone said another)
+      there = for r <- nodes ++ arcs, do: r["id"]
+      given = Map.reject(Map.take(model.given, there), fn {id, own} -> is_map_key(node, id) and own == %{"color" => "grey"} end)
+      written(%{model | nodes: nodes, cfg: cfg, given: given})
     else
       _ -> model
     end
   end
 
   defp written(model) do
-    write_nodes(model)
+    write_view(model, "map")
     write_map(model)
     model
   end
@@ -163,8 +192,8 @@ defmodule FlagHub.Model do
   def take_rows(model, rows) do
     rows = rows |> Enum.map(&names_as_text/1) |> rename() |> contain()
     rows = own_names(rows, last_used(model, for(r <- rows, do: r["id"])))
-    model = Map.put(model, :shifts, shifts(rows))
-    rows = Enum.map(rows, &Map.drop(&1, @shifts))
+    model = Map.put(model, :given, given(rows))
+    rows = Enum.map(rows, &Map.drop(&1, @upper))
     {nodes, arcs} = Enum.split_with(rows, &node?/1)
     # blanks: the table gives every row every column
     arcs = Enum.map(arcs, fn a -> Map.reject(a, fn {_, v} -> v == nil end) end)
@@ -204,20 +233,28 @@ defmodule FlagHub.Model do
     rows
   end
 
-  # what `direct` has of its own in these rows, by id
-  defp shifts(rows) do
-    for %{"id" => id} = r <- rows, own = moved(r), own != %{}, into: %{}, do: {id, own}
+  # what the uses over `map` have in these rows, by id
+  defp given(rows) do
+    for %{"id" => id} = r <- rows, own = own(r), own != %{}, into: %{}, do: {id, own}
   end
 
-  defp moved(row), do: Map.filter(Map.take(row, @shifts), fn {_, v} -> place?(v) and v != [0, 0] end)
+  # of a row, what someone gave: nothing is no colour, and no shift
+  defp own(row) do
+    Map.filter(Map.take(row, @upper), fn {c, v} -> if Uses.shift?(c), do: place?(v) and v != [0, 0], else: not blank?(v) end)
+  end
 
-  # rows of `map` with what `direct` has of its own (a node renamed in the table has
-  # its former name for its ends)
-  defp attach(rows, shifts) do
-    for r <- rows do
-      was = if r["from"] == r["to"], do: shifts[r["from"]]
-      Map.merge(r, shifts[r["id"]] || was || %{})
-    end
+  # Rows with what the uses gave to each, but for the columns `said` in them. (A node
+  # renamed in the table has its former name for its ends; of two rows of one name the
+  # first has it.)
+  defp attach(rows, given, said) do
+    {rows, _} =
+      Enum.map_reduce(rows, given, fn r, left ->
+        was = if r["from"] == r["to"], do: r["from"]
+        id = Enum.find([r["id"], was], &is_map_key(left, &1))
+        {Map.merge(Map.drop(left[id] || %{}, said), r, fn _, kept, typed -> if blank?(typed), do: kept, else: typed end), Map.delete(left, id)}
+      end)
+
+    rows
   end
 
   # The last number given to a node (`n1`, `n2` ...) and to an arrow (`f1` ...). It
@@ -231,10 +268,10 @@ defmodule FlagHub.Model do
 
   @doc """
   A new node at `at`, with an id and nothing else: `{model, id}`. Only the plain
-  map is added to, by way of `map`; nil on another view.
+  map is added to, by way of `map`; nil on a view that has more nodes than rows.
   """
   def add_node(model, at) do
-    if view(model) == "map" and place?(at) do
+    if Uses.rows?(view(model)) and place?(at) do
       n = model.cfg["last"]["n"] + 1
       model = put_in(model.cfg["last"]["n"], n)
       {%{model | nodes: model.nodes ++ [%{"id" => "n#{n}", "at" => at}]}, "n#{n}"}
@@ -243,12 +280,12 @@ defmodule FlagHub.Model do
 
   @doc """
   A new arrow between two nodes, or from one to itself: `{model, id}`. Another
-  between the same two is another arrow. Nil on another view than `map`.
+  between the same two is another arrow. Nil on such a view too.
   """
   def add_arc(model, from, to) do
     ids = for n <- model.nodes, do: n["id"]
 
-    if view(model) == "map" and from in ids and to in ids do
+    if Uses.rows?(view(model)) and from in ids and to in ids do
       n = model.cfg["last"]["f"] + 1
       model = put_in(model.cfg["last"]["f"], n)
       {update_in(model.cfg["arcs"], &(&1 ++ [%{"id" => "f#{n}", "from" => from, "to" => to}])), "f#{n}"}
@@ -257,16 +294,16 @@ defmodule FlagHub.Model do
 
   @doc """
   Delete rows by id, a node with the arrows that join it: `{model, ids}`, the ids of
-  all that went. What a node contains stays. Nil on another view than `map`.
+  all that went. What a node contains stays. Nil on such a view too.
   """
   def delete(model, ids) do
     nodes = for n <- model.nodes, n["id"] in ids, do: n["id"]
     arrows = for a <- model.cfg["arcs"], a["id"] in ids or a["from"] in nodes or a["to"] in nodes, do: a["id"]
     gone = nodes ++ arrows
 
-    if view(model) == "map" and gone != [] do
+    if Uses.rows?(view(model)) and gone != [] do
       rest = fn rows -> Enum.reject(rows, &(&1["id"] in gone)) end
-      model = %{model | nodes: rest.(model.nodes), shifts: Map.drop(model.shifts, gone)}
+      model = %{model | nodes: rest.(model.nodes), given: Map.drop(model.given, gone)}
       {update_in(model.cfg["arcs"], rest), gone}
     end
   end
@@ -274,11 +311,11 @@ defmodule FlagHub.Model do
   @doc "Bring back rows `ids` of a former model, each to its place among the others."
   def restore(model, former, ids) do
     place = former |> rows() |> Enum.with_index() |> Map.new(fn {r, i} -> {r["id"], i} end)
-    here = direct_rows(model)
-    there = for r <- here, do: r["id"]
-    back = for r <- direct_rows(former), r["id"] in ids and r["id"] not in there, do: r
+    there = for r <- rows(model), do: r["id"]
+    back = for r <- rows(former), r["id"] in ids and r["id"] not in there, do: r
+    model = %{model | given: Map.merge(Map.take(former.given, ids), model.given)}
     # (what was made since comes after)
-    put_rows(model, Enum.sort_by(here ++ back, &(place[&1["id"]] || map_size(place))))
+    put_rows(model, Enum.sort_by(rows(model) ++ back, &(place[&1["id"]] || map_size(place))))
   end
 
   defp node?(row), do: blank?(row["from"]) and blank?(row["to"]) or (row["id"] == row["from"] and row["id"] == row["to"])
@@ -407,7 +444,7 @@ defmodule FlagHub.Model do
     call = fn row, keys -> Map.new(row, fn {k, v} -> {k, if(k in keys, do: name(names, v), else: v)} end) end
     nodes = Enum.map(model.nodes, &call.(&1, ["id"]))
     arcs = Enum.map(in_order(model.nodes, arcs), &call.(&1, ["id", "from", "to"]))
-    shifts = Map.new(model.shifts, fn {id, v} -> {name(names, id), v} end)
+    given = Map.new(model.given, fn {id, v} -> {name(names, id), v} end)
     # a deleted one's number may now be another's: its moves are not
     taken = MapSet.new(Map.values(names))
     moves = Enum.reject(model.activity, &(name(names, &1["id"]) == &1["id"] and node_of(&1["id"]) in taken))
@@ -418,7 +455,7 @@ defmodule FlagHub.Model do
     entry = %{"time" => System.os_time(:millisecond), "names" => names}
     cfg = if names == %{}, do: cfg, else: Map.update(cfg, "sorted", [entry], &(&1 ++ [entry]))
 
-    model = %{model | nodes: nodes, activity: Enum.map(moves, &call.(&1, ["id"])), cfg: cfg, shifts: shifts, drawn: Map.new(model.drawn, fn {id, v} -> {name(names, id), v} end)}
+    model = %{model | nodes: nodes, activity: Enum.map(moves, &call.(&1, ["id"])), cfg: cfg, given: given, drawn: Map.new(model.drawn, fn {id, v} -> {name(names, id), v} end)}
     put_in(model.cfg["last"], last_used(model, for(r <- nodes ++ arcs, do: r["id"])))
   end
 
@@ -443,15 +480,16 @@ defmodule FlagHub.Model do
   @doc "The map pane message for a client (docs/ui.md pane contract)."
   def map_message(model, rev) do
     shown = shown(model)
-    # `direct` has the moves of `map`, and its own
-    moves = Enum.filter(model.activity, &((&1["view"] || "map") in ["map", shown.view]))
+    # a view has the moves of `map`, and those of its uses
+    uses = for u <- Uses.chain(shown.view), do: u["name"]
+    moves = Enum.filter(model.activity, &((&1["view"] || "map") in uses))
     arcs = for a <- shown.arcs, do: Map.new(a, &look/1)
     def_ = Map.merge(model.cfg, %{"view" => shown.view, "arcs" => arcs, "nodes" => shown.nodes, "activity" => moves})
     def_ = Map.drop(def_, ["last"])
     # (`sorted` goes along: the window reads a former version by it)
-    can = if shown.view == "map", do: ["node.move", "node.add", "arc.add", "row.delete", "select"], else: ["node.move", "select"]
+    can = if Uses.rows?(shown.view), do: ["node.move", "node.add", "arc.add", "row.delete", "select"], else: ["node.move", "select"]
     # the table shows the file of what the map shows
-    files = %{"map" => nodes_path(), "direct" => direct_path()}
+    files = Map.new(views(model), &{&1, view_path(&1)})
     %{"pane" => "map", "rev" => rev, "def" => def_, "can" => can, "files" => files}
   end
 
@@ -480,19 +518,48 @@ defmodule FlagHub.Model do
   def apply(model, _event), do: {model, false}
 
   @doc """
-  Take rows from the table (the file), as `take_rows/2`; a node's move is logged.
-  A node stays one, whatever is typed over its ends: its arrows need it.
+  Take rows from the table, saved while it had the file of `view`: every column is
+  there, and each goes to its own. What the other uses gave stays, by the row's id. A
+  node's move is logged. A node stays one, whatever is typed over its ends: its
+  arrows need it. A column that no row has was hidden in the table, not emptied.
   """
-  def put_rows(model, rows) do
+  def put_rows(model, rows, view \\ "map") do
+    rows = unhide(model, rows, view)
+    rows = attach(rows, model.given, Map.keys(Uses.columns(view)))
     were = MapSet.new(model.nodes, & &1["id"])
     keep = &if(&1["id"] in were, do: Map.merge(&1, %{"from" => &1["id"], "to" => &1["id"]}), else: &1)
     new = take_rows(model, Enum.map(rows, keep))
-    model = put_nodes(%{model | shifts: new.shifts}, new.nodes)
+    model = put_nodes(%{model | given: new.given}, new.nodes)
     %{model | cfg: Map.merge(model.cfg, Map.take(new.cfg, ["arcs", "last"]))}
   end
 
-  @doc "`put_rows/2` with rows of `map`'s file: `direct` keeps its own columns."
-  def put_map_rows(model, rows), do: put_rows(model, attach(rows, model.shifts))
+  # The table saves the columns it shows. One that is hidden there is in no row, where
+  # an empty one is in all: it is as it was. (One of no use may have been renamed:
+  # then there is another.)
+  defp unhide(model, rows, view) do
+    case hidden(model, rows, view) do
+      [] ->
+        rows
+
+      ["id" | _] ->
+        view_rows(model, view)
+
+      columns ->
+        was = Map.new(view_rows(model, view), &{&1["id"], Map.take(&1, columns)})
+        for r <- rows, do: Map.merge(was[r["id"]] || %{}, r)
+    end
+  end
+
+  defp hidden(_model, [], _view), do: []
+
+  defp hidden(model, rows, view) do
+    there = for r <- rows, {c, _} <- r, into: MapSet.new(), do: c
+    ours = for r <- view_rows(model, view), {c, v} <- r, v != nil, into: MapSet.new(), do: c
+    known = ["id", "from", "to" | Uses.columns_of_rows()]
+    renamed = Enum.any?(there, &(&1 not in known and &1 not in ours))
+    gone = for c <- ours, c not in there, c in known or not renamed, do: c
+    if "id" in gone, do: ["id" | gone], else: gone
+  end
 
   @doc """
   Take new nodes, logging each node whose place changed as a move
@@ -531,13 +598,12 @@ defmodule FlagHub.Model do
   def shift(model, moves, origins) do
     ids = MapSet.new(rows(model), & &1["id"])
 
-    shifts =
-      for {_, %{"row" => row, "column" => c, "by" => by}} <- moves, row in ids and c in @shifts, reduce: model.shifts do
-        all -> Map.put(all, row, moved(Map.put(all[row] || %{}, c, by)))
+    model =
+      for {_, %{"row" => row, "column" => c, "by" => by}} <- moves, row in ids and Uses.shift?(c), reduce: model do
+        model -> give(model, row, c, by)
       end
 
-    shifts = Map.reject(shifts, fn {_, own} -> own == %{} end)
-    log(%{model | shifts: shifts}, for({id, m} <- moves, do: {id, m["at"]}), &origins[&1], %{"view" => "direct"})
+    log(model, for({id, m} <- moves, do: {id, m["at"]}), &origins[&1], %{"view" => "direct"})
   end
 
   @doc "Put a value in one cell; an empty one clears it. As a table edit would."
@@ -545,74 +611,95 @@ defmodule FlagHub.Model do
     value = if value == "", do: nil, else: value
     set = fn row -> if row["id"] == id, do: Map.put(row, column, value), else: row end
 
-    if Enum.any?(model.nodes, &(&1["id"] == id)),
-      do: put_nodes(model, Enum.map(model.nodes, set)),
-      else: update_in(model.cfg["arcs"], fn arcs -> Enum.map(arcs, set) end)
+    cond do
+      column in @upper -> give(model, id, column, value)
+      Enum.any?(model.nodes, &(&1["id"] == id)) -> put_nodes(model, Enum.map(model.nodes, set))
+      true -> update_in(model.cfg["arcs"], fn arcs -> Enum.map(arcs, set) end)
+    end
+  end
+
+  # one value of a use over `map`
+  defp give(model, id, column, value) do
+    own = own(Map.put(model.given[id] || %{}, column, value))
+    %{model | given: if(own == %{}, do: Map.delete(model.given, id), else: Map.put(model.given, id, own))}
   end
 
   defp place?([a, b]) when is_number(a) and is_number(b), do: true
   defp place?(_), do: false
 
-  # --- what is shown: `map`, or `direct`, which stands on it -------------------
+  # --- what is shown: `map`, or what stands on it --------------------------------
 
-  @doc "What is shown: `map` or `direct`."
-  def view(model), do: if(model.cfg["view"] == "direct", do: "direct", else: "map")
+  @doc "What is shown: a use, or several (`color+direct`)."
+  def view(model), do: Uses.view(model.cfg["view"]) || "map"
 
-  @doc "Show the other."
-  def set_view(model, view) when view in ["map", "direct"], do: put_in(model.cfg["view"], view)
+  @doc "Show another."
+  def set_view(model, view), do: if(v = Uses.view(view), do: put_in(model.cfg["view"], v), else: model)
 
   @doc """
-  What the map shows, `%{view, nodes, arcs}`: the same rows in either. In `direct`
-  an arrow is drawn as a node, and has the column `node`; where two or more arrive
-  they are merged, and that node has the column `merge`; both are empty until it is
-  moved. The window draws the rest from these (docs/ptopmap.md#d-views).
+  What the map shows, `%{view, nodes, arcs}`: the same rows in any view, with the
+  columns of its uses. In `direct` an arrow is drawn as a node, and has the column
+  `node`; where two or more arrive they are merged, and that node has the column
+  `merge`; both are empty until it is moved. The window draws the rest from these
+  (docs/ptopmap.md#d-views).
   """
   def shown(model) do
     {nodes, arcs} = held(model)
-    if view(model) == "direct", do: directed(model, nodes, arcs), else: %{view: "map", nodes: nodes, arcs: arcs}
+    view = view(model)
+    more = extra(model, view)
+    # (an empty shift says that there is something to move; an empty colour nothing)
+    full = fn rows -> for r <- rows, do: Map.merge(r, Map.reject(more.(r["id"]), fn {c, v} -> v == nil and not Uses.shift?(c) end)) end
+    %{view: view, nodes: full.(nodes), arcs: full.(arcs)}
   end
 
-  # its own columns, empty where nothing was moved
-  defp directed(model, nodes, arcs) do
-    on = on(nodes, arcs)
-
-    own = fn row ->
-      for {c, for_} <- FlagHub.Uses.columns("direct"), row["id"] in on[for_], into: row, do: {c, model.shifts[row["id"]][c]}
-    end
-
-    %{view: "direct", nodes: Enum.map(nodes, own), arcs: Enum.map(arcs, own)}
+  # by a row's id, the columns that the uses of a view have there, empty ones too
+  defp extra(model, view) do
+    on = on(model)
+    columns = Uses.columns(view)
+    # (a row that a column is not for now keeps what it had)
+    fn id -> for {c, for_} <- columns, v = {model.given[id][c]}, id in on[for_] or v != {nil}, into: %{}, do: {c, elem(v, 0)} end
   end
 
-  # the ids of the rows that a column may be for (docs/ptopmap.md#d-adjoint), of the
-  # nodes and the arrows that are not containment, as `held/1` has them
-  defp on(nodes, relations) do
+  # the ids of the rows that a column may be for (docs/ptopmap.md#d-adjoint)
+  defp on(model) do
+    {nodes, relations} = held(model)
     arrive = Enum.frequencies_by(relations, & &1["to"])
     ids = fn rows -> for r <- rows, into: MapSet.new(), do: r["id"] end
-    %{"node" => ids.(nodes), "relation" => ids.(relations), "merged" => for({id, n} <- arrive, n >= 2, into: MapSet.new(), do: id)}
+
+    %{
+      "node" => ids.(nodes),
+      "arrow" => ids.(model.cfg["arcs"]),
+      "row" => ids.(rows(model)),
+      "relation" => ids.(relations),
+      "merged" => for({id, n} <- arrive, n >= 2, into: MapSet.new(), do: id)
+    }
   end
 
-  @doc "Every row of `direct`: those of `map`, and its own columns."
-  def direct_rows(model) do
-    {nodes, arcs} = held(model)
-    made = directed(model, nodes, arcs)
-    said = for r <- made.nodes ++ made.arcs, into: %{}, do: {r["id"], Map.take(r, @shifts)}
-    # (one that is not drawn now keeps what it had)
-    for r <- rows(model), do: r |> Map.merge(model.shifts[r["id"]] || %{}) |> Map.merge(said[r["id"]] || %{})
+  @doc "Every row, with the columns a view has over those of `map`."
+  def view_rows(model, view) do
+    more = extra(model, view)
+    for r <- rows(model), do: Map.merge(r, more.(r["id"]))
   end
 
   @doc """
-  The rows as the table has them, for `map` or `direct`: with the shown columns, whose
-  values the window computes and says (`drawn`, by id).
+  The rows as the table has them in a view: with the shown columns, whose values the
+  window computes and says (`drawn`, by id).
   """
   def table_rows(model, view) do
-    {nodes, arcs} = held(model)
-    on = on(nodes, arcs)
-    shown = FlagHub.Uses.shown(view)
+    on = on(model)
+    shown = Uses.shown(view)
 
-    for r <- if(view == "direct", do: direct_rows(model), else: rows(model)) do
+    for r <- view_rows(model, view) do
       # an arrow may still bear a node's name for an instant: a node's row is a node's
       for {c, for_} <- shown, r["id"] in on[for_], into: r, do: {c, model.drawn[r["id"]][c]}
     end
+  end
+
+  @doc "Do these rows, saved in a view, say of its uses what the model has?"
+  def same_columns?(model, rows, view) do
+    columns = Map.keys(Uses.columns(view))
+    whole = hidden(model, rows, view) == []
+    said = fn rows, columns -> Enum.sort(for r <- rows, own = Map.reject(Map.take(r, columns), fn {_, v} -> v == nil end), own != %{}, do: {r["id"], own}) end
+    whole and said.(rows, @upper) == said.(view_rows(model, view), columns)
   end
 
   @doc "Does this text of a file say these rows, the shown columns too?"
@@ -625,11 +712,11 @@ defmodule FlagHub.Model do
 
   @doc "Take what the window computed, `%{id => %{column => value}}`."
   def draw(model, drawn) do
-    known = Map.keys(FlagHub.Uses.shown(view(model)))
+    known = Map.keys(Uses.shown(view(model)))
     %{model | drawn: for({id, row} <- drawn, is_map(row), into: %{}, do: {id, Map.take(row, known)})}
   end
 
-  defp looks(arc), do: Map.drop(arc, ["id", "from", "to", "label", "color"])
+  defp looks(arc), do: Map.drop(arc, ["id", "from", "to", "label"])
 
   # run `flag-direct VERB` over nodes and arcs
   defp engine(verb, nodes, arcs) do
@@ -637,7 +724,7 @@ defmodule FlagHub.Model do
 
     nodes =
       for n <- nodes do
-        n = Map.take(n, ["id", "label", "color", "within", "derived"])
+        n = Map.take(n, ["id", "label", "within", "derived"])
         if n["within"] in ids, do: n, else: Map.delete(n, "within")
       end
 
@@ -659,16 +746,9 @@ defmodule FlagHub.Model do
 
   # --- the node rows as raw text (the shared file) --------------------------
 
-  def read_nodes_raw do
-    case File.read(nodes_path()) do
-      {:ok, s} -> s
-      _ -> ""
-    end
-  end
-
   @doc "The rows in a file's text, without the columns that are computed."
   def parse_nodes(raw) do
-    for row <- read_rows(raw), do: row |> Map.reject(fn {c, _} -> FlagHub.Uses.computed?(c) end) |> typed_place()
+    for row <- read_rows(raw), do: row |> Map.reject(fn {c, _} -> Uses.computed?(c) end) |> typed_place()
   end
 
   defp read_rows(raw) do
@@ -682,7 +762,7 @@ defmodule FlagHub.Model do
   # VisiData saves a retyped `at` cell as text ("[2, 3]"): read it as the place
   defp typed_place(row) do
     Map.new(row, fn {k, v} ->
-      with true <- k in ["at" | @shifts] and is_binary(v), {:ok, at} <- JSON.decode(v), true <- place?(at) do
+      with true <- (k == "at" or Uses.shift?(k)) and is_binary(v), {:ok, at} <- JSON.decode(v), true <- place?(at) do
         {k, at}
       else
         _ -> {k, v}
@@ -710,9 +790,24 @@ defmodule FlagHub.Model do
     "{" <> Enum.map_join(keys, ",", &(JSON.encode!(&1) <> ":" <> JSON.encode!(row[&1]))) <> "}"
   end
 
-  def write_nodes(model) do
-    raw = nodes_to_raw(table_rows(model, "map"))
-    File.write!(nodes_path(), raw)
+  @doc "The views whose files are kept: each use's, and the one shown."
+  def views(model), do: Enum.uniq(Uses.names() ++ [view(model)])
+
+  @doc "The file of a view: `map`'s is the node store, the others are beside it (`orders.color.jsonl`)."
+  def view_path("map"), do: nodes_path()
+  def view_path(view), do: String.replace_suffix(beside(nodes_path(), view), ".json", ".jsonl")
+
+  def read_view(view) do
+    case File.read(view_path(view)) do
+      {:ok, s} -> s
+      _ -> ""
+    end
+  end
+
+  @doc "Write the file of a view; what was written."
+  def write_view(model, view) do
+    raw = nodes_to_raw(table_rows(model, view))
+    File.write!(view_path(view), raw)
     raw
   end
 
@@ -732,22 +827,6 @@ defmodule FlagHub.Model do
   def write_plain(model) do
     raw = plain_to_raw(model)
     replace(plain_path(), raw)
-    raw
-  end
-
-  @doc "The file of `direct`, beside it too (`orders.direct.jsonl`)."
-  def direct_path, do: String.replace_suffix(beside(nodes_path(), "direct"), ".json", ".jsonl")
-
-  def read_direct_raw do
-    case File.read(direct_path()) do
-      {:ok, s} -> s
-      _ -> ""
-    end
-  end
-
-  def write_direct(model) do
-    raw = nodes_to_raw(table_rows(model, "direct"))
-    File.write!(direct_path(), raw)
     raw
   end
 
@@ -827,7 +906,7 @@ defmodule FlagHub.Model do
       # fresh rows start from the example's arcs, not a former map's, unmoved
       File.rm(beside(store, "map"))
       File.rm(beside(store, "activity"))
-      for what <- ["plain", "direct"], do: File.rm(Path.rootname(beside(store, what)) <> ".jsonl")
+      for what <- ["plain" | tl(Uses.names())], do: File.rm(Path.rootname(beside(store, what)) <> ".jsonl")
       File.write!(store, @example_nodes)
     end
 

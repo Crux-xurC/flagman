@@ -18,7 +18,7 @@ defmodule FlagHub.Dictionary do
 
   @doc "The dictionary pane's `def` for a cell, or nil if there is no such row."
   def definition(model, id, column) do
-    with %{} = row <- Enum.find(FlagHub.Model.rows(model), &(&1["id"] == id)) do
+    with %{} = row <- Enum.find(FlagHub.Model.view_rows(model, FlagHub.Model.view(model)), &(&1["id"] == id)) do
       {source, candidates} =
         cond do
           FlagHub.Uses.computed?(column) -> {"none", []}

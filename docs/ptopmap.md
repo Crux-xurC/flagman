@@ -208,8 +208,8 @@ A' ──────────→  B'
 made of it; no table with everything in it stands behind the others. What two give together is a new map, made from
 them: where only one of them changed a value (the places, say), that one's is taken.
 
-**`map`** (a provisional name) is the first complexification, and the one that is drawn: the plain map with places,
-names, colours and the arrows' looks.
+**`map`** (a provisional name) is the first complexification: the plain map with places,
+names and the arrows' looks. Colours are the use `color` on it, which a map is opened in (`#d-candidates`).
 
 | file | what it has |
 |---|---|
@@ -237,11 +237,11 @@ What a use keeps is its own choice, as with a map of the globe. Angles given for
 where arrows close a loop; a scale that differs across and down keeps no angles; polar coordinates only write the
 same places another way.
 
-**Not yet so in the program:** two complexifications cannot be composed yet, as `direct` is the only one on `map`.
+The first composition is `color + direct` (`#d-views`).
 
 ## A use as an adjunction: what is given, what is shown  {#d-adjoint}
 
-*Decided with taro. `map` and `direct` are so, by `window/uses.json`; the next uses are not built yet.*
+*Decided with taro. `map`, `color` and `direct` are so, by `window/uses.json`; the next uses are not built yet.*
 
 ```
         F: add the columns, all empty
@@ -295,7 +295,7 @@ open they stay as they were. A new use needs its entry in `window/uses.json`, an
 
 ## Candidates, and what each needs  {#d-candidates}
 
-*`text`, `shape` and `color` are decided with taro; the others are candidates. Of these only `direct` is built.*
+*`text`, `shape` and `color` are decided with taro; the others are candidates. Built are `color` and `direct`.*
 
 A use that needs much is cut into uses that need little, each on the one before: gathering by colour is a use of a map that
 has colours, not one that gives them. **Given**: columns a person fills. **Taken**: columns of what it stands on. **For the whole**:
@@ -306,7 +306,7 @@ one value for the map. **Reach**: what a value is computed from (`#d-adjoint`).
 | `cycle` | plain | — | `from` `to` `in` | — | `cycle_` | all |
 | `rank` | `cycle` | — | `from` `to` `in` `cycle_` | `count`: longest / shortest | `rank_` | all |
 | `ends` | `cycle` | — | `from` `to` `in` `cycle_` | — | `end_`: start / end | ends |
-| `color` | `map` | `color` (row) | — | — | — | row |
+| `color` (built) | `map` | `color` (row) | — | — | — | row |
 | `paint` | `map` + `rank` | — | `rank_` | `palette` | `color_` | row |
 | `flow` | `map` + `rank` + `ends` | — | `at_` `rank_` `end_` | `towards`, `step` | `at_` | all |
 | `gather` | `color` | — | `at_` `color` | `gap` | `at_` | all |
@@ -329,9 +329,10 @@ one value for the map. **Reach**: what a value is computed from (`#d-adjoint`).
 
 ### `color` is not `map`'s
 
-What is called `map` now is `color` made on `map`: places and names, and colours over them. So `color` becomes a use of its own, with
-its one column, and `map` alone is drawn in one colour. What is coloured now keeps its colours, by `id`. `direct` stands on `map`
-and has none: with colours it is the composition `color + direct`, which is thus the first one to be built. A column
+What was called `map` was `color` made on `map`: places and names, and colours over them. So `color` is a use of its own, with
+its one column, and `map` alone is drawn in one colour. A store from before is parted when the hub starts: the colours go to
+`orders.color.jsonl` by `id`, the former files stay as `*.old`, and what was open is opened with its colours. `direct` stands on `map`
+and has none: with colours it is the composition `color + direct`, the first one built. A column
 that no use names stays in `map`, as it was given.
 
 ### `text` and `shape`
@@ -343,10 +344,14 @@ rectangle. The identity arrow goes round the outline.
   the line comes out. The head cannot be hidden, and is put where the line crosses the outline.
 - `shape` widens the cell by one factor for both sides, so straight lines keep their direction. `text` may change it.
 
-## `map` and `direct`  {#d-views}
+## Views: `map`, `color`, `direct`, `color + direct`  {#d-views}
 
-Rows are added and deleted in `map` only, which stands on the plain map (`#d-complexify`). `direct` stands on `map`
-in the same way: a file of its own, `orders.direct.jsonl`, with every row and column of `map` and two columns more.
+A **view** is a use, or several joined over what they stand on. Its file has every row and column of `map` and those of its uses:
+`orders.color.jsonl`, `orders.direct.jsonl`, and `orders.color+direct.jsonl`, which is made when it is opened. In the hub a use's values are
+kept by the row's `id`, once, and each file is written from them; a composition has nothing of its own.
+
+Rows are added and deleted in `map` and `color`, where there is a point for each node and a line for each arrow. `direct` draws more than
+there are rows, so not there (`"rows": "fixed"` in `uses.json`). It adds two columns:
 
 | column | on | what is drawn |
 |---|---|---|
@@ -357,9 +362,10 @@ The value is how far a person moved that point, in cells, from where it stands b
 So it follows when these are moved. The columns are empty until then, and `node_at_` and `merge_at_` say where the point is drawn; what
 was moved by hand stays under its `id`. The halves of the arrows and the merges are no rows: the window draws them.
 
-Everything else is `map`'s, so a node moved while `direct` is shown is moved in `map` (`place` too). The table has the
-file of what the map shows, with all its columns; an edit there goes to the one whose column it is. The reflected versions are
-kept apart; the logged moves of `map` are shown in both. The lattice and the cell size are shared.
+Places are `map`'s, so a node moved while `direct` is shown is moved in `map` (`place` too). The table has the
+file of what the map shows, with all its columns; an edit there goes to the one whose column it is. A column hidden there is in no row of what
+it saves: that is read as unchanged, not as emptied. The reflected versions are
+kept apart for `direct`, as they are compared by places, which the others share; the logged moves of `map` are shown in all. The lattice and the cell size are shared.
 
 A store from before the views, with `direct` written over it, is taken back to what it was when the hub
 starts (`flag-direct undirect`); the former files stay beside it as `*.old`.
