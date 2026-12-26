@@ -1,6 +1,6 @@
 """flagman: the table pane's VisiData config (vd --config this FILE nodes.jsonl).
 
-Three things, so the table and the map stay in step through the shared file (the
+Four things, so the table and the map stay in step through the shared file (the
 hub is its one map-writer; docs/structure.md D-pane-view, docs/ui.md
 D-table-visidata):
 
@@ -11,7 +11,8 @@ D-table-visidata):
                       watches the file and broadcasts. This keeps it within the
                       table pane: no new event, no hub change;
   * flagman_open_cell — Shift+Right: ask the hub to open the dictionary on the
-                      current cell; what is picked comes back through the file.
+                      current cell; what is picked comes back through the file;
+  * flagman_listen  — put the cursor on the row of the node selected on the map.
 
 Imports live inside the functions: @VisiData.api rebinds their globals to
 VisiData's module, so module-level imports here would not be in scope."""
@@ -84,31 +85,67 @@ def flagman_open_cell(vd, sheet, row, col):
     """Send the cell to the hub ($FLAGMAN_HUB), which opens the dictionary on it."""
     import json
     import os
-    import socket
-    import threading
 
     if not str(getattr(sheet, "source", "")).endswith(".jsonl"):
         sheet.execCommand("slide-right")  # not the map's rows: the usual key
         return
-    hub = os.environ.get("FLAGMAN_HUB")
-    if not hub:
+    if not os.environ.get("FLAGMAN_HUB"):
         vd.warning("the dictionary needs the hub (run/flagman)")
         return
     event = {"pane": "table", "on": "cell.open", "id": row.get("id"), "column": col.name}
+    try:
+        vd.flagman_hub.sendall((json.dumps(event) + "\n").encode())
+    except (AttributeError, OSError):  # not connected, or no longer
+        vd.warning("the hub does not answer")
 
-    def send():
-        try:
-            with socket.socket(socket.AF_UNIX) as s:
-                s.settimeout(3)
-                s.connect(hub)
-                s.sendall((json.dumps(event) + "\n").encode())
-                s.shutdown(socket.SHUT_WR)
-                while s.recv(65536):  # closing on unread data could lose the event
-                    pass
-        except OSError as e:
-            vd.status(f"the hub did not answer: {e}")
 
-    threading.Thread(target=send, daemon=True).start()
+vd.flagman_hub = None  # the socket to the hub, while connected
+
+
+@VisiData.api
+def flagman_listen(vd):
+    """Stay connected to the hub ($FLAGMAN_HUB), as a pane: a node selected on the
+    map moves the cursor to its row. Connects again when the hub is restarted."""
+    import json
+    import os
+    import socket
+    import threading
+    import time
+
+    hub = os.environ.get("FLAGMAN_HUB")
+    if not hub:
+        return
+
+    def select(node):
+        for _ in range(20):  # up to 1 s: a new row comes with the next reload
+            for sheet in vd.sheets:
+                if not str(getattr(sheet, "source", "")).endswith(".jsonl") or sheet.currentThreads:
+                    continue
+                for i, row in enumerate(sheet.rows):
+                    if row.get("id") == node:
+                        sheet.cursorRowIndex = i
+                        return
+            time.sleep(0.05)
+
+    def loop():
+        while True:
+            try:
+                with socket.socket(socket.AF_UNIX) as s:
+                    s.connect(hub)
+                    vd.flagman_hub = s
+                    for line in s.makefile("r", encoding="utf-8"):
+                        try:
+                            msg = json.loads(line)
+                            if msg.get("pane") == "table" and msg.get("on") == "select":
+                                select(msg.get("id"))
+                        except Exception:
+                            pass  # one bad message must not end the listening
+            except OSError:
+                pass
+            vd.flagman_hub = None
+            time.sleep(1)
+
+    threading.Thread(target=loop, daemon=True).start()
 
 
 Sheet.addCommand("Shift+Right", "flagman-dictionary",
@@ -121,3 +158,4 @@ vd.curses_timeout = 400  # ms between idle redraws, to stay light (100 by defaul
 
 vd.flagman_watch()
 vd.flagman_autosave()
+vd.flagman_listen()

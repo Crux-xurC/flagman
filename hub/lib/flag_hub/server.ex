@@ -11,7 +11,8 @@ defmodule FlagHub.Server do
     text it last knows, so there is no loop;
   - it runs the dictionary's round: the table opens a cell (`cell.open`), the
     dictionary pane gets its candidates, and a `pick` is written to that cell.
-    The hub says which pane has the focus, as it knows the layout.
+    The hub says which pane has the focus, as it knows the layout;
+  - a node selected on the map is passed on to the table (`select`).
   """
   use GenServer
   require Logger
@@ -88,6 +89,13 @@ defmodule FlagHub.Server do
     broadcast(st.panes, model, rev)
     Logger.info("flag-hub: guide -> #{l} (rev #{rev})")
     {:noreply, %{st | model: model, rev: rev}}
+  end
+
+  # a node picked on the map: the table puts its cursor on the row
+  @impl true
+  def handle_cast({:event, %{"pane" => "map", "on" => "select", "id" => id}}, st) do
+    tell(st, %{"pane" => "table", "on" => "select", "id" => id})
+    {:noreply, st}
   end
 
   @impl true
@@ -168,9 +176,11 @@ defmodule FlagHub.Server do
   end
 
   defp tell_dictionary(st, def_, focus) do
-    msg = %{"pane" => "dictionary", "def" => def_, "can" => ["pick", "leave"], "focus" => focus}
-    Enum.each(st.panes, &:gen_tcp.send(&1, JSON.encode!(msg) <> "\n"))
+    tell(st, %{"pane" => "dictionary", "def" => def_, "can" => ["pick", "leave"], "focus" => focus})
   end
+
+  # every pane hears it, and takes what is addressed to it
+  defp tell(st, msg), do: Enum.each(st.panes, &:gen_tcp.send(&1, JSON.encode!(msg) <> "\n"))
 
   defp broadcast(panes, model, rev) do
     msg = line(model, rev)

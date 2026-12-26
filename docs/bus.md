@@ -48,10 +48,11 @@ The dictionary's round — the hub says which pane has the focus:
 
 ## Map and table, linked
 
-A map `select {id}` is routed by the hub to VisiData (through tmux — send-keys or a small
-command), which moves its cursor to that node's row; the dictionary's `Shift+→` routes the
-other way, from the table's cell to the candidates and back (`ui.md`). Both go through the hub,
-so the picture and the table stay on one selection.
+A map `select {id}` is passed on by the hub to the table (`{"pane": "table", "on": "select",
+"id": "acc"}`), and VisiData moves its cursor to that node's row. VisiData is connected to the hub
+as a pane for this (`window/visidata/flagman_vd.py`); keys sent through tmux would end up in a cell
+being edited. The dictionary's `Shift+→` goes the other way, from the table's cell to the
+candidates and back (`ui.md`). Both go through the hub, so the picture and the table stay on one selection.
 
 ## Interop with tezcatlipoca
 

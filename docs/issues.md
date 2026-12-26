@@ -190,8 +190,10 @@ The **dictionary** pane works on the table's cell (`ui.md`, `bus.md`): `Shift+â†
 `cell.open`, the hub (`FlagHub.Dictionary`) answers with the column's candidates, and a pick is
 written to the cell. It needs the hub. In a directed map a changed `within` takes its containment
 arc along, so the next `direct` does not take the old one for a relation.
+A **click** on a node moves the table's cursor to its row (`bus.md`); the focus stays on the map, for its
+verbs.
 Still to come: more commands in the catalog (`place`, `fit`, a sequence); concentric placement by structure (depth â†’ ring) rather than node
 order; honeycomb; adding words from the dictionary
-pane; a click on the map moving the table's cursor; and `fit` proper (cell size from the labels). `direct` is idempotent (it first takes a
+pane; and `fit` proper (cell size from the labels). `direct` is idempotent (it first takes a
 directed map back to its source, `undirect`), and the hub carries an arc's `dash` / `head` onto
 the two arcs it is reified into (what leaves a merge node is shared, so it takes the defaults); `reflect` is window-local (the hub does not own the versions store yet).

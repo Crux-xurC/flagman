@@ -125,7 +125,7 @@ What the hub sends the map pane (the view of L2; the circle + id + colour glyph 
 ## Map and table, linked by the bus
 
 A click on a node in the map is a `select {id}` event; the hub routes the id to VisiData, which
-moves its cursor to that node's row (through tmux, bus-mediated). So picking in the picture and
+moves its cursor to that node's row (over the hub's socket, `bus.md`). So picking in the picture and
 editing in the table meet: click a node and its row is there to recolour — edit the `color` cell,
 or `Shift+→` to the colour candidates. The dictionary's `Shift+→` (table → dictionary → back to
 the cell) and this (map → table) are the two directions of the one link.
