@@ -175,6 +175,51 @@ Interop with tezcatlipoca's `FILE.objects.jsonl` is a goal for L2, but by a **pa
 command** (the bus's tool protocol), not by flagman writing tezcatlipoca's files; whether L2
 *is* that format is open (`issues.md`).
 
+## Complexification: columns, never rows  {#d-complexify}
+
+*Decided with taro; not built yet. What the program does today is in `#d-identity` and `#d-views`, and the
+differences are listed at the end.*
+
+1. **The plain map is three columns**: `id`, `from`, `to`. It says what is joined to what, and nothing else.
+   Containment is an arrow's row like any other; that it is one is said in an added column.
+2. **Only a person adds or removes rows** (`i`, `a`, the table). No transform does.
+3. **A complexification adds columns, by `id`, and takes away neither rows nor columns.** Leave its columns
+   out and the map it was made from is there again. Every use has its own: a place (`at`), an icon, an angle for
+   each arrow. One may stand on another (icons on places) and then has all of that one's columns.
+4. **Independent ones compose.** Two that add different columns to the same map are joined by `id`, in either
+   order, with one result. What both stand on is shared, not doubled: icons and colours, each on the
+   places, give one map with `at`, `icon` and `color`. Two that would write the same column are not independent:
+   each names its own, or one stands on the other.
+
+So when a person's edit takes `A` to `B`, and `A'` is a complexification of `A`, then `B'` is settled: a row that
+was there keeps its values, a new one gets its by the use's rule, a deleted one is gone.
+
+```
+A  ── edit ──→  B
+│               │      the same for each use, and so for uses composed
+↓               ↓
+A' ──────────→  B'
+```
+
+As category theory: a complexification is a map over the plain one, two independent ones compose as their
+fibre product over what they share, and a person's edit is carried to it by the ids.
+
+`direct` needs no row of its own. An arrow's node is the arrow's row, `A → f → B`, drawn as a point; its two
+halves follow from `from` and `to`; the merge before `B` is there when two or more arrive, one to a node, so
+its place is a column of `B`'s row.
+
+A use fills its columns from a rule, by hand, or from a source with the same ids: mermaid's own for
+nodes, and for arrows, which have none there, what they join. What belongs to no one row is not a complexification:
+it is computed when drawn (where two arrows cross), or it is another plain map (several maps made one).
+
+What a use keeps is its own choice, as with a map of the globe. Angles given for every arrow cannot all be kept
+where arrows close a loop; a scale that differs across and down keeps no angles; polar coordinates only write the
+same places another way.
+
+**Not yet so in the program:** the rows hold more than the three columns, and `within` is a column; the hub adds
+rows for `direct` to what it sends the window (it stores none), and keeps absolute places for that view, which do not
+follow when the plain map's node is moved.
+
 ## The plain map and its views  {#d-views}
 
 What is stored is the **plain** map, as it was written or imported. It is the only one that is edited

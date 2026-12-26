@@ -63,6 +63,7 @@ canvas's objects in tezcatlipoca.
 | `D-identity` | every row is an arrow (`id`, `from`, `to`); a node is the one from itself to itself | `ptopmap.md#d-identity` |
 | `D-views` | the plain map is what is stored and edited; `direct` and the like are views, computed from it | `ptopmap.md#d-views` |
 | `D-sort` | numbers are closed up only by the `sort` command, which refuses a node joined to nothing | `ptopmap.md#d-sort` |
+| `D-complexify` | the plain map is `id`, `from`, `to`; a complexification adds columns, never rows, and independent ones compose (decided, not built) | `ptopmap.md#d-complexify` |
 | `D-uniform-node` | one node kind, one size; relations and merges are nodes | `ptopmap.md#d-uniform-node` |
 | `D-connection-invariant` | every node wired; no type needed | `ptopmap.md#d-connection-invariant` |
 | `D-containment-morphism` | `within` is an inclusion morphism = a connection | `ptopmap.md#d-containment-morphism` |
