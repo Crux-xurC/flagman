@@ -117,6 +117,102 @@ pub fn place(
     pos
 }
 
+/// Every id on the grid, box by box down the page and, in each, along the flow of
+/// the arcs, so that the boxes keep apart and most arcs lead onward. An inner box
+/// comes under the nodes its outer one holds itself. A container has the middle
+/// of what it holds.
+pub fn by_boxes(
+    ids: &[String],
+    within: &HashMap<String, String>,
+    arcs: &[(String, String)],
+) -> HashMap<String, (f64, f64)> {
+    let rank = flow(ids, arcs);
+    let known: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let mut held: HashMap<Option<&str>, Vec<&str>> = HashMap::new();
+    for id in ids {
+        // a loop of containers has no outermost one: take its members as loose
+        let up = |id: &str| within.get(id).map(String::as_str).filter(|p| known.contains(p));
+        let looped = std::iter::successors(up(id), |p| up(p)).take(ids.len()).any(|p| p == id);
+        held.entry(if looped { None } else { up(id) }).or_default().push(id);
+    }
+    let mut pos = HashMap::new();
+    seat(None, &held, &rank, &mut 0, &mut pos);
+    pos
+}
+
+/// Seat what `of` holds from row `next` down; how deep the boxes in it nest.
+fn seat<'a>(
+    of: Option<&'a str>,
+    held: &HashMap<Option<&'a str>, Vec<&'a str>>,
+    rank: &HashMap<&str, usize>,
+    next: &mut i64,
+    pos: &mut HashMap<String, (f64, f64)>,
+) -> i64 {
+    let Some(kids) = held.get(&of) else { return 0 };
+    let (inner, mut own): (Vec<&str>, Vec<&str>) = kids.iter().partition(|k| held.contains_key(&Some(**k)));
+    own.sort_by_key(|k| rank[k]); // stable: else as listed
+    let from = *next;
+    for (i, id) in own.iter().enumerate() {
+        let i = i as i64;
+        pos.insert(id.to_string(), ((i % GRID_WIDTH) as f64, (from + i / GRID_WIDTH) as f64));
+    }
+    *next += (own.len() as i64 + GRID_WIDTH - 1) / GRID_WIDTH;
+    let mut depth = 0;
+    for id in inner {
+        let blank = if *next > from { 1 + depth / 2 } else { 0 };
+        *next += blank;
+        let first = *next;
+        let below = seat(Some(id), held, rank, next, pos);
+        // a deeper one has more borders above it, too
+        if first > 0 && below > 1 {
+            let more = below / 2;
+            for p in pos.values_mut().filter(|p| p.1 >= first as f64) {
+                p.1 += more as f64;
+            }
+            *next += more;
+        }
+        depth = depth.max(below);
+    }
+    if let Some(id) = of {
+        let all: Vec<(f64, f64)> = kids.iter().filter_map(|k| pos.get(*k).copied()).collect();
+        let mid = |v: fn(&(f64, f64)) -> f64| {
+            let (lo, hi) = all.iter().map(v).fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(x), b.max(x)));
+            (lo + hi) / 2.0
+        };
+        pos.insert(id.to_string(), (mid(|p| p.0), mid(|p| p.1)));
+    }
+    depth + 1
+}
+
+/// How far down the flow each id is: past everything that leads to it, but for
+/// arcs that close a loop.
+fn flow<'a>(ids: &'a [String], arcs: &'a [(String, String)]) -> HashMap<&'a str, usize> {
+    let mut rank: HashMap<&str, usize> = ids.iter().map(|id| (id.as_str(), 0)).collect();
+    let mut into: HashMap<&str, usize> = HashMap::new();
+    let mut out: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (a, b) in arcs.iter().filter(|(a, b)| a != b) {
+        *into.entry(b).or_default() += 1;
+        out.entry(a).or_default().push(b);
+    }
+    let mut left: Vec<&str> = ids.iter().map(String::as_str).collect();
+    while !left.is_empty() {
+        // the first that nothing left leads to, or, in a loop, the first
+        let i = left.iter().position(|id| into.get(id).is_none_or(|n| *n == 0)).unwrap_or(0);
+        let id = left.remove(i);
+        let next = rank[id] + 1;
+        for b in out.remove(id).unwrap_or_default() {
+            if let Some(n) = into.get_mut(b) {
+                *n = n.saturating_sub(1);
+            }
+            if left.contains(&b) {
+                let r = rank.entry(b).or_default();
+                *r = next.max(*r);
+            }
+        }
+    }
+    rank
+}
+
 /// The average place of a node's placed arc-neighbours, if it has any.
 fn neighbours_mean(
     id: &str,
@@ -227,5 +323,28 @@ mod tests {
         let pos = place(&ids, &within, &arcs, &fixed);
 
         assert!((pos["r"].0 - 2.0).abs() < 0.01 && pos["r"].1.abs() < 0.01, "r at midpoint, got {:?}", pos["r"]);
+    }
+
+    #[test]
+    fn boxes_are_seated_apart_and_along_the_flow() {
+        let all = ids(&["c", "p", "b", "a", "q", "x", "y", "loose"]);
+        let within: HashMap<String, String> =
+            [("a", "p"), ("b", "p"), ("c", "p"), ("q", "p"), ("x", "q"), ("y", "q")]
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .into();
+        // a loop back from c does not upset the order
+        let arcs = [("a", "b"), ("b", "c"), ("c", "a"), ("y", "x"), ("x", "x")]
+            .map(|(a, b)| (a.to_string(), b.to_string()));
+        let at = by_boxes(&all, &within, &arcs);
+        assert_eq!(at.len(), all.len());
+        assert!(at["b"].0 != at["c"].0 && at["y"].0 < at["x"].0);
+        // rows: loose, then p's own, then q's, a row free between them
+        let rows = |ids: &[&str]| ids.iter().map(|i| at[*i].1).collect::<Vec<_>>();
+        assert_eq!(rows(&["a", "b", "c"]), [at["a"].1; 3]);
+        assert!(at["a"].1 >= at["loose"].1 + 2.0 && at["x"].1 >= at["a"].1 + 2.0);
+        assert_eq!(at["q"], ((at["x"].0 + at["y"].0) / 2.0, at["x"].1));
+        // containers in a loop do not hang it, and everyone has a place
+        let round = [("a", "b"), ("b", "a")].map(|(k, v)| (k.to_string(), v.to_string())).into();
+        assert_eq!(by_boxes(&ids(&["a", "b"]), &round, &[]).len(), 2);
     }
 }

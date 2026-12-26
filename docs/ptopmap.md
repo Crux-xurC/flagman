@@ -105,6 +105,14 @@ A line that is not understood is an error with its number, and there is no resul
 silence. An id that is only named in an arrow is noted, as a mistyped one would be. Colours and
 styles (`classDef`, `style`) are passed over.
 
+**To an SVG.** `flagman import FILE...` (decided with taro: a command, not a window) copies the file,
+makes the list from the copy, lays it out and draws it, all kept in
+`$XDG_DATA_HOME/flagman/imports/<name>/` (`<name>.mmd`, `.list.jsonl`, `.svg`, and `source`, the path it
+came from; another file of the same name gets `<name>-2`). It needs no display and no hub. A file with a
+mistake in it leaves its last good import as it was. The nodes are seated box by box down the page and,
+in each, along the flow of the arcs (`place::by_boxes`, also `place` on the grid); the cell grows until
+nodes and arc texts have room. The drawing is that of the diagram as written: `direct` is not run.
+
 Checked against mermaid's own parser, on real files and generated ones, it differs in two places. In
 `a---order`, with no space, mermaid takes the `o` (or an `x`) for the arrow's head and names the node
 `rder`; here it is `order`. And a node that only a `style` line names is not made.

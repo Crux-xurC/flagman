@@ -17,6 +17,9 @@ Needs [Nix](https://nixos.org) with flakes.
 - **Install**: `nix profile add .` — then `flagman`, or flagman in the application menu. (To
   try it first: `nix run .`; to take a newer checkout: `nix profile upgrade flagman`.)
 - **From the checkout**: `./run/flagman`, or `nix develop .#window -c cargo run` in `window/`
+- **Import a mermaid flowchart**: `flagman import FILE...` draws each as an SVG and prints where it is:
+  `~/.local/share/flagman/imports/<name>/`, beside a copy of the file and the list of its objects. The
+  file itself is not changed. A line that is not understood is named, and nothing is drawn.
 - **Another map**: set `FLAGMAN_NODES` (and `FLAGMAN_MAP`) to its files. Each map has a window, a hub and
   a table of its own.
 - **The engine's tests**: `nix develop .#default -c bash -c 'cd haskell && cabal test'`
@@ -77,7 +80,7 @@ pipeline runs through the hub.
 ## Status
 
 Early. The pipeline, the window, the hub and the table work end to end, both directions live.
-Still to come: the honeycomb lattice and curved arcs. See `docs/issues.md`.
+Still to come: the honeycomb lattice. See `docs/issues.md`.
 
 ## Read in this order
 

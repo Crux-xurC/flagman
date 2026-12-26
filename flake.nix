@@ -56,7 +56,8 @@
         '';
       };
 
-      # The window; VisiData and tmux, the table's programs, on its PATH.
+      # The window; VisiData and tmux, the table's programs, on its PATH, and the
+      # engine, for `import`.
       window = pkgs.rustPlatform.buildRustPackage {
         pname = "flagman-window";
         version = "0.1.0";
@@ -75,17 +76,26 @@
         '';
         preFixup = ''
           gappsWrapperArgs+=(
-            --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.visidata pkgs.tmux ]}
+            --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.visidata pkgs.tmux engine ]}
             --set-default FLAGMAN_VD $out/share/flagman/flagman_vd.py
           )
         '';
       };
 
-      # What `flagman` starts: the window, which starts its hub.
+      # What `flagman` starts: the window, which starts its hub; or `import`, which
+      # needs neither.
       launcher = pkgs.writeShellApplication {
         name = "flagman";
         text = ''
           export FLAGMAN_HUB_BIN="''${FLAGMAN_HUB_BIN:-${hub}/bin/flagman-hub}"
+          if [ "''${1:-}" = import ]; then
+            # what fontconfig says of the system's own files would bury the notes
+            {
+              ${window}/bin/flagman-window "$@" 2>&1 >&3 |
+                { ${pkgs.gnugrep}/bin/grep -v '^Fontconfig ' >&2 || true; }
+            } 3>&1
+            exit
+          fi
           exec ${window}/bin/flagman-window "$@"
         '';
       };

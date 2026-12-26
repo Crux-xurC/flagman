@@ -209,6 +209,10 @@ goes inward, relations outward, and a search along the rings lowers crossings, a
 nodes in foreign regions. It is a pure function of the graph, run by `place`.
 **Layers** (`Layer` in `main.rs`, `ui.md#layers`): what is laid with the map (guide, version, moves) is
 drawn apart from it and never acted on.
+**Arcs** are straight, unless that would lead them through another node or along the arc that comes
+back: then they are bent as little as will do (`window/src/route.rs`). An arc to its own node is a loop;
+its text, a second head and a thick line are drawn. A region has its container's label for a title and
+holds the text of its nodes. A long id or label is broken into lines.
 Still to come: a sequence of commands in the catalog; honeycomb; adding words from the dictionary
 pane. `direct` is idempotent (it first takes a
 directed map back to its source, `undirect`), and the hub carries an arc's `dash` / `head` onto

@@ -39,14 +39,18 @@ use guide::Guide;
 
 mod guide;
 mod hub;
+mod import;
 mod place;
 mod rings;
+mod route;
 
 const APP_ID: &str = "org.flagman.Window";
 const MARGIN: f64 = 36.0;
 const NODE_R: f64 = 16.0;
 /// The height of a line of text under a node.
 const LINE: f64 = 14.0;
+/// A longer line of text is broken.
+const LINE_MAX: f64 = 180.0;
 /// `fit` tries cells in steps of this, up to the largest.
 const CELL_STEP: f64 = 8.0;
 const CELL_MAX: f64 = 400.0;
@@ -112,6 +116,13 @@ struct Node {
     derived: serde_json::Value,
 }
 
+impl Node {
+    /// What a container is called: its label, else its id.
+    fn title(&self) -> &str {
+        self.label.as_deref().filter(|l| !l.is_empty()).unwrap_or(&self.id)
+    }
+}
+
 #[derive(serde::Deserialize, serde::Serialize)]
 struct ArcDef {
     from: String,
@@ -120,6 +131,13 @@ struct ArcDef {
     head: bool,
     #[serde(default)]
     dash: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    thick: bool,
+    /// a head at the start too
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    both: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
 }
 
 /// One entry of the command catalog (`commands.json`): the dropdown lists these
@@ -330,7 +348,7 @@ impl Ui {
     /// structure. (A container is a region: it has no place to give.)
     fn place_on_guide(&self) -> HashMap<String, [f64; 2]> {
         let mut at = match self.guide() {
-            Guide::Grid => self.lay_out(&HashMap::new()),
+            Guide::Grid => self.by_boxes(),
             Guide::Rings(short) => {
                 let made = self.nodes.iter().filter(|n| n.derived == json!(true));
                 let graph = rings::Graph {
@@ -346,6 +364,13 @@ impl Ui {
         let parents = self.parents();
         at.retain(|id, _| !parents.contains(id));
         at
+    }
+
+    /// Every node on the grid, box by box and along the flow.
+    fn by_boxes(&self) -> HashMap<String, [f64; 2]> {
+        let ids: Vec<String> = self.nodes.iter().map(|n| n.id.clone()).collect();
+        let at = place::by_boxes(&ids, &self.within(), &self.arcs());
+        at.into_iter().map(|(id, (c, r))| (id, [c, r])).collect()
     }
 
     /// Give nodes these `at`s, here and through the hub, as one change.
@@ -458,17 +483,113 @@ impl Ui {
         true
     }
 
-    /// The containers' regions: a box around the children of each.
+    /// The containers' regions, outer ones first: a box around what each holds,
+    /// the text and the regions of inner ones too, with room for its title.
     fn regions(&self) -> Vec<(String, Rect)> {
-        let pad = NODE_R + 18.0;
-        let around = |p: String| {
-            let kids = self.children_of(&p);
-            let spots = kids.iter().filter_map(|n| self.center(&n.id));
-            let one = |(x, y)| Rect { x0: x - pad, y0: y - pad, x1: x + pad, y1: y + pad };
-            let all = spots.map(one).reduce(|a, b| a.join(&b))?;
-            Some((p, all))
+        let parents = self.parents();
+        let boxes = self.boxes();
+        let drawn = self.nodes.iter().filter(|n| !parents.contains(&n.id) && self.center(&n.id).is_some());
+        let mut held: HashMap<&str, Vec<Rect>> = HashMap::new();
+        for (n, b) in drawn.zip(&boxes) {
+            if let (Some(p), Some((x, y))) = (n.within.as_deref(), self.center(&n.id)) {
+                let pad = NODE_R + 18.0;
+                let circle = Rect { x0: x - pad, y0: y - pad, x1: x + pad, y1: y + pad };
+                let text = Rect { x0: b.x0 - 6.0, y0: b.y0, x1: b.x1 + 6.0, y1: b.y1 + 4.0 };
+                held.entry(p).or_default().push(circle.join(&text));
+            }
+        }
+        // from the innermost out: each once all that it holds is known
+        let depth = |id: &str| {
+            let up = |id: &str| self.nodes.iter().find(|n| n.id == id)?.within.as_deref();
+            std::iter::successors(up(id), |p| up(p)).take(self.nodes.len()).count()
         };
-        self.parents().into_iter().filter_map(around).collect()
+        let mut inward: Vec<&Node> = self.nodes.iter().filter(|n| parents.contains(&n.id)).collect();
+        inward.sort_by_key(|n| std::cmp::Reverse(depth(&n.id)));
+        let ruler = measure();
+        let mut out = Vec::new();
+        for n in inward {
+            let Some(mut b) = held.remove(n.id.as_str()).and_then(|v| v.into_iter().reduce(|a, b| a.join(&b))) else {
+                continue;
+            };
+            if let Some(cr) = &ruler {
+                b.x1 = b.x1.max(b.x0 + 12.0 + text_width(cr, &self.font, n.title(), false));
+            }
+            if let Some(p) = n.within.as_deref() {
+                let around = Rect { x0: b.x0 - 10.0, y0: b.y0 - 22.0, x1: b.x1 + 10.0, y1: b.y1 + 10.0 };
+                held.entry(p).or_default().push(around);
+            }
+            out.push((n.id.clone(), b));
+        }
+        out.reverse();
+        out
+    }
+
+    /// The way of each arc between its nodes' centres (none if one is not there).
+    fn routes(&self) -> Vec<Option<route::Route>> {
+        let parents = self.parents();
+        let at: HashMap<&str, (f64, f64)> =
+            self.nodes.iter().filter_map(|n| Some((n.id.as_str(), self.center(&n.id)?))).collect();
+        let ends = |a: &ArcDef| Some((*at.get(a.from.as_str())?, *at.get(a.to.as_str())?));
+        let back: HashSet<(&str, &str)> =
+            self.cfg.arcs.iter().map(|a| (a.to.as_str(), a.from.as_str())).collect();
+        let one = |a: &ArcDef| {
+            let (p, q) = ends(a)?;
+            let others: Vec<(f64, f64)> = at
+                .iter()
+                .filter(|(id, _)| **id != a.from && **id != a.to && !parents.contains(**id))
+                .map(|(_, c)| *c)
+                .collect();
+            Some(route::route(p, q, &others, back.contains(&(a.from.as_str(), a.to.as_str()))))
+        };
+        self.cfg.arcs.iter().map(one).collect()
+    }
+
+    /// The arcs' texts, in lines, and where they go: each by its arc, near the
+    /// middle, where it covers no node and no other text. Also how many found no
+    /// such place.
+    fn arc_texts(&self, routes: &[Option<route::Route>]) -> (Vec<(Rect, Vec<&str>)>, usize) {
+        let mut out: Vec<(Rect, Vec<&str>)> = Vec::new();
+        let mut crowded = 0;
+        if self.cfg.arcs.iter().all(|a| a.label.is_none()) {
+            return (out, crowded);
+        }
+        let Some(cr) = measure() else { return (out, crowded) };
+        let mut taken = self.boxes();
+        for (a, route) in self.cfg.arcs.iter().zip(routes) {
+            let (Some(text), Some(route)) = (a.label.as_deref(), route) else { continue };
+            let lines = wrap(&cr, &self.font, text, false);
+            let w = lines.iter().map(|l| text_width(&cr, &self.font, l, false)).fold(0.0, f64::max) + 6.0;
+            let h = LINE * lines.len() as f64 + 2.0;
+            let spot = |(part, up): (f64, f64)| {
+                let ((x, y), _) = route.at(route.length() * part);
+                let y = y + up * h;
+                Rect { x0: x - w / 2.0, y0: y - h / 2.0, x1: x + w / 2.0, y1: y + h / 2.0 }
+            };
+            let parts = [0.5, 0.42, 0.58, 0.34, 0.66, 0.26, 0.74, 0.18, 0.82];
+            let spots = [0.0, -0.7, 0.7].iter().flat_map(|up| parts.map(|p| spot((p, *up))));
+            let on = |s: &Rect| taken.iter().filter(|t| t.meets(s)).count();
+            let (n, b) = spots.map(|s| (on(&s), s)).min_by_key(|(n, _)| *n).expect("there are spots");
+            crowded += (n > 0) as usize;
+            taken.push(b);
+            out.push((b, lines));
+        }
+        (out, crowded)
+    }
+
+    /// `fit_cell`, and then larger until the arcs' texts have room. False if some
+    /// node or text still covers another.
+    fn fit_all(&mut self) -> bool {
+        let apart = self.fit_cell();
+        let least = self.cfg.cell;
+        while self.arc_texts(&self.routes()).1 > 0 {
+            let cell = self.cfg.cell.map(|v| ((v * 1.12) / CELL_STEP).ceil() * CELL_STEP);
+            if cell[0].max(cell[1]) > CELL_MAX * 1.5 {
+                self.set_cell(least);
+                return false;
+            }
+            self.set_cell(cell);
+        }
+        apart
     }
 
     /// Whether some node's circle is on a region of a container that does not
@@ -633,10 +754,6 @@ impl Ui {
         self.nodes.iter().filter_map(|n| n.within.clone()).collect()
     }
 
-    fn children_of(&self, p: &str) -> Vec<&Node> {
-        self.nodes.iter().filter(|n| n.within.as_deref() == Some(p)).collect()
-    }
-
     /// The leaf node under a pixel point (containers, drawn as regions, are not
     /// hit here).
     fn hit(&self, x: f64, y: f64) -> Option<String> {
@@ -730,10 +847,29 @@ fn node_text<'a>(
     let inside = text_width(cr, font, id, true) <= 2.0 * NODE_R - 2.0;
     let mut under = Vec::new();
     if !inside {
-        under.push((id, true));
+        under.extend(wrap(cr, font, id, true).into_iter().map(|l| (l, true)));
     }
-    under.extend(label.filter(|l| !l.is_empty()).map(|l| (l, false)));
+    let label = label.filter(|l| !l.is_empty()).map(|l| wrap(cr, font, l, false));
+    under.extend(label.into_iter().flatten().map(|l| (l, false)));
     (inside, under)
+}
+
+/// A text in lines of up to `LINE_MAX`, broken after a space or a mark if there is
+/// one in the line's second half.
+fn wrap<'a>(cr: &Context, font: &str, text: &'a str, bold: bool) -> Vec<&'a str> {
+    let mut lines = Vec::new();
+    let mut rest = text;
+    // a little over, and it stays whole: no line of one bracket
+    while text_width(cr, font, rest, bold) > LINE_MAX + 24.0 {
+        let ends: Vec<usize> = rest.char_indices().map(|(i, c)| i + c.len_utf8()).collect();
+        let fit = ends.partition_point(|e| text_width(cr, font, &rest[..*e], bold) <= LINE_MAX).max(1);
+        let mark = |e: &&usize| rest[..**e].ends_with([' ', '_', '.', '/', '・', '、', '：', '→']);
+        let end = *ends[fit / 2..fit].iter().rev().find(mark).unwrap_or(&ends[fit - 1]);
+        lines.push(rest[..end].trim_end());
+        rest = rest[end..].trim_start();
+    }
+    lines.push(rest);
+    lines
 }
 
 fn rgb(color: &str) -> (f64, f64, f64) {
@@ -911,7 +1047,8 @@ fn draw_regions(ui: &Ui, cr: &Context) {
         cr.set_font_size(11.0);
         cr.set_source_rgb(0.34, 0.85, 0.55);
         cr.move_to(x0 + 6.0, y0 + 14.0);
-        let _ = cr.show_text(&p);
+        let title = ui.nodes.iter().find(|n| n.id == p).map_or(p.as_str(), Node::title);
+        let _ = cr.show_text(title);
     }
 }
 
@@ -919,9 +1056,10 @@ fn draw_regions(ui: &Ui, cr: &Context) {
 fn draw_graph(ui: &Ui, cr: &Context) {
     let ruler = measure();
     let parents = ui.parents();
-    for a in &ui.cfg.arcs {
-        if let (Some(from), Some(to)) = (ui.center(&a.from), ui.center(&a.to)) {
-            draw_arc(cr, from, to, a.head, a.dash, ui.cell()[0].max(16.0));
+    let routes = ui.routes();
+    for (a, route) in ui.cfg.arcs.iter().zip(&routes) {
+        if let Some(route) = route {
+            draw_arc(cr, route, a, ui.cell()[0].max(16.0));
         }
     }
 
@@ -934,49 +1072,69 @@ fn draw_graph(ui: &Ui, cr: &Context) {
         let sel = ui.selected.as_deref() == Some(n.id.as_str());
         draw_node(cr, ruler.as_ref().unwrap_or(cr), c, &n.color, &n.id, n.label.as_deref(), &ui.font, sel);
     }
+    draw_arc_texts(ui, cr, &routes);
 }
 
-fn draw_arc(cr: &Context, (x1, y1): (f64, f64), (x2, y2): (f64, f64), head: bool, dash: bool, cell: f64) {
-    let (dx, dy) = (x2 - x1, y2 - y1);
-    let len = (dx * dx + dy * dy).sqrt();
-    if len < 1.0 {
-        return;
-    }
-    let (ux, uy) = (dx / len, dy / len);
-    let tip = if head { 6.0 } else { 0.0 };
-    let (sx, sy) = (x1 + ux * NODE_R, y1 + uy * NODE_R);
-    let (ex, ey) = (x2 - ux * (NODE_R + tip), y2 - uy * (NODE_R + tip));
-
+fn draw_arc(cr: &Context, route: &route::Route, arc: &ArcDef, cell: f64) {
     cr.set_source_rgb(0.541, 0.659, 0.604); // grey line
-    cr.set_line_width(1.4);
-    if dash {
+    cr.set_line_width(if arc.thick { 2.8 } else { 1.4 });
+    if arc.dash {
         cr.set_dash(&[5.0, 4.0], 0.0);
     }
-    cr.move_to(sx, sy);
-    cr.line_to(ex, ey);
+    let tip = |head: bool| NODE_R + if head { 6.0 } else { 0.0 };
+    let line = route.between(tip(arc.both), tip(arc.head));
+    cr.new_path();
+    for (x, y) in &line {
+        cr.line_to(*x, *y);
+    }
     let _ = cr.stroke();
     cr.set_dash(&[], 0.0);
 
     // ticks: one per cell crossed, a short perpendicular mark
-    let (px, py) = (-uy, ux);
+    cr.set_line_width(1.4);
+    let len = route.length();
     let mut d = cell;
     while d < len - NODE_R {
-        if d > NODE_R {
-            let (tx, ty) = (x1 + ux * d, y1 + uy * d);
-            cr.move_to(tx - px * 3.0, ty - py * 3.0);
-            cr.line_to(tx + px * 3.0, ty + py * 3.0);
-            let _ = cr.stroke();
-        }
+        let ((x, y), (ux, uy)) = route.at(d);
+        cr.move_to(x + uy * 3.0, y - ux * 3.0);
+        cr.line_to(x - uy * 3.0, y + ux * 3.0);
+        let _ = cr.stroke();
         d += cell;
     }
 
-    if head {
-        let (bx, by) = (ex - ux * 7.0, ey - uy * 7.0);
-        cr.move_to(ex, ey);
-        cr.line_to(bx + px * 4.0, by + py * 4.0);
-        cr.line_to(bx - px * 4.0, by - py * 4.0);
-        cr.close_path();
+    if let (true, [.., p, q]) = (arc.head, line.as_slice()) {
+        draw_head(cr, *q, *p);
+    }
+    if let (true, [p, q, ..]) = (arc.both, line.as_slice()) {
+        draw_head(cr, *p, *q);
+    }
+}
+
+/// An arrow's head: its point, and where the line comes from.
+fn draw_head(cr: &Context, (x, y): (f64, f64), from: (f64, f64)) {
+    let len = (x - from.0).hypot(y - from.1).max(1e-6);
+    let (ux, uy) = ((x - from.0) / len, (y - from.1) / len);
+    let (bx, by) = (x - ux * 7.0, y - uy * 7.0);
+    cr.new_path();
+    cr.move_to(x, y);
+    cr.line_to(bx - uy * 4.0, by + ux * 4.0);
+    cr.line_to(bx + uy * 4.0, by - ux * 4.0);
+    cr.close_path();
+    let _ = cr.fill();
+}
+
+/// What the arcs say, over them and the nodes.
+fn draw_arc_texts(ui: &Ui, cr: &Context, routes: &[Option<route::Route>]) {
+    cr.select_font_face(&ui.font, FontSlant::Normal, FontWeight::Normal);
+    for (b, lines) in ui.arc_texts(routes).0 {
+        cr.set_source_rgba(0.039, 0.059, 0.051, 0.85);
+        cr.rectangle(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
         let _ = cr.fill();
+        cr.set_source_rgb(0.890, 0.698, 0.290);
+        for (i, line) in lines.iter().enumerate() {
+            cr.move_to(b.x0 + 3.0, b.y0 + LINE * (i + 1) as f64 - 2.0);
+            let _ = cr.show_text(line);
+        }
     }
 }
 
@@ -1007,6 +1165,7 @@ fn draw_node(cr: &Context, ruler: &Context, (cx, cy): (f64, f64), color: &str, i
         let (x, y) = (cx - text_width(cr, font, text, bold) / 2.0, cy + NODE_R + LINE * (i + 1) as f64);
         // a rim of the background, so an arc behind does not cross the letters
         cr.move_to(x, y);
+        cr.set_line_join(gtk::cairo::LineJoin::Round); // else the outline has spikes
         cr.text_path(text);
         cr.set_source_rgb(0.039, 0.059, 0.051);
         cr.set_line_width(4.0);
@@ -1884,14 +2043,31 @@ fn listen_hub(
 /// How many version pairs to keep (FIFO, oldest pushed out), as in tezcatl.
 const KEEP_VERSIONS: usize = 8;
 
+/// How large a picture is made.
+#[derive(Clone, Copy)]
+enum Page {
+    /// 1200 x 900, or as large as the map needs: versions of a map are alike
+    Usual,
+    /// what the map takes up
+    Tight,
+}
+
 /// Render the current map to an SVG file (cairo's SVG surface), at its own size
 /// (not the current pan / zoom), without a compared version or moves.
-fn render_svg(ui: &mut Ui, path: &Path) -> Result<(), String> {
-    // the usual page, or as large as the map needs; what lies left of or above
-    // the page is brought onto it
-    let b = ui.bounds();
-    let shift = ((-b.x0).max(0.0), (-b.y0).max(0.0));
-    let (w, h) = ((b.x1 + shift.0).max(1200.0).ceil(), (b.y1 + shift.1).max(900.0).ceil());
+fn render_svg(ui: &mut Ui, path: &Path, page: Page) -> Result<(), String> {
+    let routes = ui.routes();
+    let lines = routes.iter().flatten().map(route::Route::extent).map(|((x0, y0), (x1, y1))| Rect { x0, y0, x1, y1 });
+    let around = ui.regions().into_iter().map(|(_, r)| r).chain(lines);
+    let around = around.chain(ui.arc_texts(&routes).0.into_iter().map(|(r, _)| r));
+    let b = around.fold(ui.bounds(), |b, r| {
+        b.join(&Rect { x0: r.x0 - 8.0, y0: r.y0 - 8.0, x1: r.x1 + 8.0, y1: r.y1 + 8.0 })
+    });
+    let (shift, least) = match page {
+        // what lies left of or above the page is brought onto it
+        Page::Usual => (((-b.x0).max(0.0), (-b.y0).max(0.0)), (1200.0, 900.0)),
+        Page::Tight => ((-b.x0, -b.y0), (1.0, 1.0)),
+    };
+    let (w, h) = ((b.x1 + shift.0).max(least.0).ceil(), (b.y1 + shift.1).max(least.1).ceil());
     let surface =
         gtk::cairo::SvgSurface::new(w, h, Some(path)).map_err(|e| e.to_string())?;
     let cr = Context::new(&surface).map_err(|e| e.to_string())?;
@@ -1906,13 +2082,15 @@ fn render_svg(ui: &mut Ui, path: &Path) -> Result<(), String> {
 }
 
 fn versions_dir() -> PathBuf {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| ".".into()))
-                .join(".local/share")
-        });
-    base.join("flagman").join("versions")
+    data_dir().join("versions")
+}
+
+/// Where flagman keeps its files.
+fn data_dir() -> PathBuf {
+    let base = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| {
+        PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| ".".into())).join(".local/share")
+    });
+    base.join("flagman")
 }
 
 /// The reflected JSON: the current realization — the diagram (ids + arcs, the
@@ -1962,7 +2140,7 @@ fn reflect(ui: &mut Ui) -> Result<PathBuf, String> {
     let svg = dir.join(format!("{base}.{seq}.svg"));
     let jsonp = dir.join(format!("{base}.{seq}.json"));
 
-    render_svg(ui, &svg)?;
+    render_svg(ui, &svg, Page::Usual)?;
     std::fs::write(&jsonp, snapshot_json(ui)).map_err(|e| e.to_string())?;
 
     // FIFO: drop the oldest pairs beyond KEEP_VERSIONS
@@ -2060,13 +2238,7 @@ fn beside(nodes_path: &Path, what: &str) -> PathBuf {
 /// one file without a flag: `$XDG_DATA_HOME/flagman/orders.nodes.jsonl` (else
 /// `~/.local/share/...`). The committed example is only a read-only seed.
 fn default_store() -> PathBuf {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| ".".into()))
-                .join(".local/share")
-        });
-    base.join("flagman").join("orders.nodes.jsonl")
+    data_dir().join("orders.nodes.jsonl")
 }
 
 /// The on-disk node rows the map and VisiData share: `$FLAGMAN_NODES`, else the
@@ -2220,6 +2392,10 @@ fn build_ui(app: &Application) {
 }
 
 fn main() -> glib::ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "import") {
+        return if import::run(&args[1..]) { glib::ExitCode::SUCCESS } else { glib::ExitCode::FAILURE };
+    }
     let key = hub::map_key();
     if std::env::var_os("FLAGMAN_HUB").is_none() {
         // SAFETY: nothing else runs yet
@@ -2255,7 +2431,7 @@ mod tests {
 
         let path = std::env::temp_dir().join("flagman-test-render.svg");
         let _ = std::fs::remove_file(&path);
-        render_svg(&mut ui, &path).unwrap();
+        render_svg(&mut ui, &path, Page::Usual).unwrap();
 
         let svg = std::fs::read_to_string(&path).unwrap();
         assert!(svg.contains("<svg"), "an svg element is written");
@@ -2317,12 +2493,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("flagman-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut ui = row_map(&[("a", 1.0)], &[]);
-        render_svg(&mut ui, &dir.join("plain.svg")).unwrap();
+        render_svg(&mut ui, &dir.join("plain.svg"), Page::Usual).unwrap();
         let old = row_map(&[("a", 2.0), ("gone", 5.0)], &[]);
         ui.overlay = Some(Box::new(Overlay { seq: 1, map: old }));
         ui.activity = vec![moved("a", 1)];
         ui.show_moves = true;
-        render_svg(&mut ui, &dir.join("compared.svg")).unwrap();
+        render_svg(&mut ui, &dir.join("compared.svg"), Page::Usual).unwrap();
         let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap().len();
         assert_eq!(read("plain.svg"), read("compared.svg"));
         assert!(ui.overlay.is_some() && ui.show_moves, "the comparison is still on");
