@@ -21,6 +21,19 @@ defmodule FlagHub.ModelTest do
     model
   end
 
+  test "place gives many nodes a place at once, and nil takes one back" do
+    model = Model.load()
+    [a, b | _] = for n <- model.nodes, do: n["id"]
+    was = Map.new(model.nodes, &{&1["id"], &1["at"]})
+    placed = Model.place(model, %{a => [6.5, 2.25], b => [3, 3]}, %{})
+    now = Map.new(placed.nodes, &{&1["id"], &1["at"]})
+    assert now == Map.merge(was, %{a => [6.5, 2.25], b => [3, 3]})
+    assert Enum.sort(for m <- placed.activity, do: m["id"]) == Enum.sort([a, b])
+    save(placed)
+    assert Map.new(Model.load().nodes, &{&1["id"], &1["at"]}) == now
+    assert %{"at" => nil} = hd(Model.place(placed, %{a => nil}, %{}).nodes)
+  end
+
   test "a directed map and its lattice survive a reload" do
     {:ok, model} = Model.run_direct(Model.load())
     model = save(put_in(model.cfg["lattice"], "concentric"))

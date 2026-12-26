@@ -115,8 +115,7 @@ What the hub sends the map pane (the view of L2; the circle + id + colour glyph 
 }
 ```
 
-- `at` is the lattice coordinate (grid: col, row; hex: axial; concentric: ring, angle) — the
-  renderer knows the lattice.
+- `at` is in cells, `[across, down]`, whichever guide is shown (fractions allowed).
 - a node draws as its circle filled with `color`, the `id` beside it, draggable when `drag`.
 - an arc's `d` is computed fresh from its answers (`ptopmap#d-pipeline`), never stored in L0;
   `dash` / `head` / `ticks` are the look `direct` chose.
@@ -166,6 +165,11 @@ cell) and in the **map** (select → verb). So the button and palette carry only
 - change the **guide** — the lattice (grid / honeycomb / concentric), a guide part
   (`ptopmap.md#d-lattices`);
 - **reflect** — snapshot the current realization as a version.
+
+<a id="layers"></a>**Layers.** The picture is laid in layers, bottom first: the guide, the containers'
+regions, the compared version, the arcs and nodes, the logged moves. Only the map itself (regions,
+arcs, nodes) is acted on. The guide, a former version and the moves are laid with it to look at: no
+click or key reaches them, and no node's place depends on them. A reflected SVG keeps the guide and the map.
 
 **Reflect and versions.** `reflect` writes a `<project>+<name>.<seq>.{json,svg}` pair to
 `$XDG_DATA_HOME/flagman/versions/` and pushes out the oldest beyond a fixed count (FIFO, as in

@@ -169,9 +169,12 @@ The **button** pane (`2.1.1`, was `command`) carries map-level commands (`D-butt
   `flag-direct` is on the hub shell's PATH (the flagman package);
 - `grid` / `concentric` — `run {verb: "guide", args: {lattice}}`; the hub sets `cfg.lattice` and
   broadcasts. On **concentric** the window sizes the guide from the object count — `short = N + 2`
-  rings, `short` dots each (decided with taro) — draws the rings and dots, and seats the nodes on
-  them (`at` becomes `[ring, angle]`; `at_px` branches on the lattice). Dragging (`m` / `c`) is a
-  grid gesture, off on the concentric guide for now;
+  rings, `short` dots each (decided with taro) — and draws the rings and dots (`guide.rs`). No node moves, and `m` / `c` work on
+  either guide: `at` is in cells on both, `c` goes to the guide's nearest point. The cell is square on
+  the rings, so that they are round;
+- `place: all nodes on the guide` — a new `at` for every node, by structure (rings) or by neighbours
+  (grid), sent as one `run {verb: "place", args: {at, from}}`; `place: undo` gives the former ones
+  back, for as long as the window is open;
 - `reflect` — snapshot the current realization as a version (`ui.md#commands`): a
   `flagman+<name>.<seq>.{json,svg}` pair under `$XDG_DATA_HOME/flagman/versions/`, FIFO
   (`KEEP_VERSIONS = 8`). The SVG is cairo's render of the map; the JSON is the diagram with its
@@ -203,8 +206,10 @@ circle is drawn under it: every node stays one size. The cell is only how large 
 so a compared version is drawn in the live cell. A reflected SVG is as large as its map.
 **Concentric placement** is by structure (`window/src/rings.rs`, `ptopmap.md#d-lattices`): containment
 goes inward, relations outward, and a search along the rings lowers crossings, arcs through nodes and
-nodes in foreign regions. It is a pure function of the graph, made again only when the graph changes.
-Still to come: more commands in the catalog (`place`, a sequence); honeycomb; adding words from the dictionary
+nodes in foreign regions. It is a pure function of the graph, run by `place`.
+**Layers** (`Layer` in `main.rs`, `ui.md#layers`): what is laid with the map (guide, version, moves) is
+drawn apart from it and never acted on.
+Still to come: a sequence of commands in the catalog; honeycomb; adding words from the dictionary
 pane. `direct` is idempotent (it first takes a
 directed map back to its source, `undirect`), and the hub carries an arc's `dash` / `head` onto
 the two arcs it is reified into (what leaves a merge node is shared, so it takes the defaults); `reflect` is window-local (the hub does not own the versions store yet).

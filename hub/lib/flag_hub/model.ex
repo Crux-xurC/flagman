@@ -81,6 +81,12 @@ defmodule FlagHub.Model do
     end
   end
 
+  @doc "Give each node named in `at` its new place (nil: none of its own)."
+  def place(model, at, origins) do
+    put = fn n -> if Map.has_key?(at, n["id"]), do: Map.put(n, "at", at[n["id"]]), else: n end
+    put_nodes(model, Enum.map(model.nodes, put), origins)
+  end
+
   @doc "Put a value in one cell; an empty one clears it. As a table edit would."
   def set_cell(model, id, column, value) do
     value = if value == "", do: nil, else: value

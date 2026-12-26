@@ -12,7 +12,8 @@
 //! window/examples/orders.*, overridable with $FLAGMAN_NODES / $FLAGMAN_MAP).
 //! Interaction (docs/ui.md#d-map-interaction): click selects a node; with one
 //! selected, `m` moves it (drag; click/Enter commit, Esc cancels) and `c` snaps
-//! it to the nearest lattice point. select / node.move go to the hub (else the
+//! it to the guide's nearest point. The picture is drawn in layers (`Layer`),
+//! and only the map's own nodes are acted on: the rest is to look at. select / node.move go to the hub (else the
 //! log). The table pane is VisiData under tmux on the same node file.
 
 use std::cell::RefCell;
@@ -34,6 +35,9 @@ use gtk::{
 use serde_json::json;
 use vte::prelude::*;
 
+use guide::Guide;
+
+mod guide;
 mod hub;
 mod place;
 mod rings;
@@ -208,11 +212,10 @@ fn yes() -> bool {
 struct Ui {
     cfg: MapConfig,
     nodes: Vec<Node>,
-    /// Positions `place` computed for nodes without an `at` (lattice coords).
+    /// Positions `place` computed for nodes without an `at` (in cells).
     placed: HashMap<String, [f64; 2]>,
-    /// the graph `placed` was made from on the concentric guide: arranging the
-    /// rings is a search, so not again for a change of colour.
-    arranged: Option<rings::Graph>,
+    /// each node's `at` before the last `place` command, to undo it.
+    before_place: Option<HashMap<String, Option<[f64; 2]>>>,
     font: String,
     hub: Option<UnixStream>,
     selected: Option<String>,
@@ -262,7 +265,7 @@ impl Ui {
             cfg,
             nodes,
             placed: HashMap::new(),
-            arranged: None,
+            before_place: None,
             font,
             hub,
             selected: None,
@@ -287,83 +290,80 @@ impl Ui {
         ((x - self.pan.0) / self.zoom, (y - self.pan.1) / self.zoom)
     }
 
+    /// The guide layer, as the map config names it.
+    fn guide(&self) -> Guide {
+        Guide::new(&self.cfg.lattice, self.nodes.len())
+    }
+
+    /// The cell the map is drawn in: square on the rings, so that they are round.
+    fn cell(&self) -> [f64; 2] {
+        let [w, h] = self.cfg.cell.map(|v| v.max(8.0));
+        if self.guide() == Guide::Grid { [w, h] } else { [w.max(h); 2] }
+    }
+
+    fn within(&self) -> HashMap<String, String> {
+        self.nodes.iter().filter_map(|n| Some((n.id.clone(), n.within.clone()?))).collect()
+    }
+
+    fn arcs(&self) -> Vec<(String, String)> {
+        self.cfg.arcs.iter().map(|a| (a.from.clone(), a.to.clone())).collect()
+    }
+
     /// Fill in a position for every node without an `at` (docs: computed, not
-    /// stored). Called after the model changes.
+    /// stored). Called after the model changes. The guide has no say in it.
     fn recompute_layout(&mut self) {
+        let fixed = self.nodes.iter().filter_map(|n| n.at.map(|a| (n.id.clone(), (a[0], a[1]))));
+        self.placed = self.lay_out(&fixed.collect());
+    }
+
+    fn lay_out(&self, fixed: &HashMap<String, (f64, f64)>) -> HashMap<String, [f64; 2]> {
         let ids: Vec<String> = self.nodes.iter().map(|n| n.id.clone()).collect();
-        let within: HashMap<String, String> = self
-            .nodes
-            .iter()
-            .filter_map(|n| n.within.clone().map(|p| (n.id.clone(), p)))
-            .collect();
-        let arcs: Vec<(String, String)> =
-            self.cfg.arcs.iter().map(|a| (a.from.clone(), a.to.clone())).collect();
+        let at = place::place(&ids, &self.within(), &self.arcs(), fixed);
+        at.into_iter().map(|(k, (c, r))| (k, [c, r])).collect()
+    }
 
-        // The concentric guide seats every node on the rings, by structure (its
-        // grid `at` is not a concentric coordinate).
-        if self.is_concentric() {
-            let made = self.nodes.iter().filter(|n| n.derived == json!(true));
-            let derived = made.map(|n| n.id.clone()).collect();
-            let graph = rings::Graph { ids, within, derived, arcs };
-            if self.arranged.as_ref() != Some(&graph) {
-                self.placed = rings::place(&graph, self.short());
-                self.arranged = Some(graph);
+    /// The `place` command: a new `at` on the guide's points for every node, by
+    /// structure. (A container is a region: it has no place to give.)
+    fn place_on_guide(&self) -> HashMap<String, [f64; 2]> {
+        let mut at = match self.guide() {
+            Guide::Grid => self.lay_out(&HashMap::new()),
+            Guide::Rings(short) => {
+                let made = self.nodes.iter().filter(|n| n.derived == json!(true));
+                let graph = rings::Graph {
+                    ids: self.nodes.iter().map(|n| n.id.clone()).collect(),
+                    derived: made.map(|n| n.id.clone()).collect(),
+                    within: self.within(),
+                    arcs: self.arcs(),
+                };
+                let dots = rings::place(&graph, short);
+                dots.into_iter().map(|(id, d)| (id, Guide::dot(short, d))).collect()
             }
-            return;
+        };
+        let parents = self.parents();
+        at.retain(|id, _| !parents.contains(id));
+        at
+    }
+
+    /// Give nodes these `at`s, here and through the hub, as one change.
+    fn put_places(&mut self, to: HashMap<String, Option<[f64; 2]>>) {
+        // a node `place` had seated has no `at` in the rows: say where it was
+        let from: HashMap<&String, _> = to.keys().map(|id| (id, self.eff_at(id))).collect();
+        self.emit(json!({"pane": "map", "on": "run", "verb": "place", "args": {"at": to, "from": from}}));
+        self.before_place = Some(to.keys().map(|id| (id.clone(), self.at_field(id))).collect());
+        for (id, at) in to {
+            self.set_at_field(&id, at);
         }
-        self.arranged = None;
-
-        let fixed: HashMap<String, (f64, f64)> = self
-            .nodes
-            .iter()
-            .filter_map(|n| n.at.map(|a| (n.id.clone(), (a[0], a[1]))))
-            .collect();
-        self.placed = place::place(&ids, &within, &arcs, &fixed)
-            .into_iter()
-            .map(|(k, (c, r))| (k, [c, r]))
-            .collect();
+        self.recompute_layout();
     }
 
-    fn is_concentric(&self) -> bool {
-        self.cfg.lattice == "concentric"
-    }
-
-    /// The short-side count: the objects could line up straight, plus a cell of
-    /// margin each end. The concentric guide is this many rings, with this many
-    /// dots on each (decided with taro).
-    fn short(&self) -> usize {
-        self.nodes.len() + 2
-    }
-
-    fn ring_spacing(&self) -> f64 {
-        self.cfg.cell[1].max(8.0)
-    }
-
-    /// The concentric guide's centre, placed so its outermost ring clears the
-    /// top-left margin.
-    fn concentric_center(&self) -> (f64, f64) {
-        let r = self.short() as f64 * self.ring_spacing();
-        (MARGIN + r, MARGIN + r)
-    }
-
-    /// A node's effective lattice coordinate. On the concentric guide the
-    /// coordinate is `[ring, angle-index]` and always computed; on the grid it
-    /// is `[col, row]`, the node's own `at` or what `place` gave it.
+    /// Where a node is, in cells: its own `at`, or what `place` gave it.
     fn eff_at(&self, id: &str) -> Option<[f64; 2]> {
         let n = self.nodes.iter().find(|n| n.id == id)?;
-        if self.is_concentric() {
-            self.placed.get(id).copied()
-        } else {
-            n.at.or_else(|| self.placed.get(id).copied())
-        }
+        n.at.or_else(|| self.placed.get(id).copied())
     }
 
     /// The moves to draw: since the base version, of nodes that are still drawn.
-    /// A move is a grid gesture, so the concentric guide shows none.
     fn moves(&self) -> Vec<&Move> {
-        if self.is_concentric() {
-            return Vec::new();
-        }
         let since = self.moves_base.map_or(0, |(_, time)| time);
         let parents = self.parents();
         let drawn = |id: &String| !parents.contains(id) && self.nodes.iter().any(|n| n.id == *id);
@@ -410,14 +410,12 @@ impl Ui {
         Rect { x0: all.x0 - pad, y0: all.y0 - pad, x1: all.x1 + pad, y1: all.y1 + pad }
     }
 
-    /// What the picture takes up: the nodes, and all the concentric guide's rings.
+    /// What the picture takes up: the nodes, and the guide if it has an end.
     fn bounds(&self) -> Rect {
         let all = self.extent();
-        if !self.is_concentric() {
-            return all;
-        }
-        let ((cx, cy), r) = (self.concentric_center(), self.short() as f64 * self.ring_spacing());
-        all.join(&Rect { x0: cx - r, y0: cy - r, x1: cx + r, y1: cy + r })
+        let Some((from, to)) = self.guide().reach() else { return all };
+        let ((x0, y0), (x1, y1)) = (self.at_px(from), self.at_px(to));
+        all.join(&Rect { x0, y0, x1, y1 })
     }
 
     /// `fit`: the smallest cell in which one-cell neighbours have room for the
@@ -496,14 +494,13 @@ impl Ui {
 
     fn sync_overlay(&mut self) {
         if let Some(o) = &mut self.overlay {
-            if o.map.cfg.lattice == self.cfg.lattice {
-                o.map.cfg.cell = self.cfg.cell;
-            }
+            o.map.cfg.cell = self.cfg.cell;
+            o.map.cfg.lattice.clone_from(&self.cfg.lattice);
         }
     }
 
     /// Pan and zoom so every node shows in a pane of this size, never larger than
-    /// life. (The outer rings of the concentric guide, mostly empty, may not.)
+    /// life. (The guide, mostly empty further out, may not.)
     fn show_all(&mut self, w: f64, h: f64) {
         let b = self.extent();
         let (bw, bh) = (b.x1 - b.x0, b.y1 - b.y0);
@@ -517,8 +514,7 @@ impl Ui {
         );
     }
 
-    /// What changed since `old`. Places are compared in pixels, so two lattices
-    /// compare too; a container has no place of its own (it is a region).
+    /// What changed since `old`. Places are compared as drawn; a container has no place of its own (it is a region).
     fn diff_from(&self, old: &Ui) -> Diff {
         let ids = |u: &Ui| u.nodes.iter().map(|n| n.id.clone()).collect::<HashSet<_>>();
         let arcs = |u: &Ui| {
@@ -553,19 +549,68 @@ impl Ui {
     }
 
     fn at_px(&self, at: [f64; 2]) -> (f64, f64) {
-        if self.is_concentric() {
-            let (cx, cy) = self.concentric_center();
-            let s = self.ring_spacing();
-            let (x, y) = rings::dot(at, self.short());
-            (cx + x * s, cy + y * s)
-        } else {
-            (MARGIN + at[0] * self.cfg.cell[0], MARGIN + at[1] * self.cfg.cell[1])
-        }
+        let [w, h] = self.cell();
+        (MARGIN + at[0] * w, MARGIN + at[1] * h)
     }
 
-    /// The lattice coordinate a pixel point falls on (the inverse of `at_px`).
+    /// The place a pixel point falls on (the inverse of `at_px`).
     fn px_at(&self, x: f64, y: f64) -> [f64; 2] {
-        [(x - MARGIN) / self.cfg.cell[0], (y - MARGIN) / self.cfg.cell[1]]
+        let [w, h] = self.cell();
+        [(x - MARGIN) / w, (y - MARGIN) / h]
+    }
+
+    /// A key on the map, for the selected node: m move, c snap to the guide,
+    /// Enter commit, Esc cancel. False if it is none of these.
+    fn key(&mut self, key: gtk::gdk::Key) -> bool {
+        let selected = self.selected.clone();
+        match (key.to_lower().to_unicode(), key) {
+            (Some('m'), _) => {
+                if let (Some(id), None) = (selected, &self.moving) {
+                    self.move_from = self.at_of(&id);
+                    self.moving = Some(self.at_field(&id)); // remember the original at
+                }
+            }
+            (Some('c'), _) => {
+                if let Some((id, at)) = selected.and_then(|id| Some((id.clone(), self.at_of(&id)?))) {
+                    if self.moving.take().is_none() {
+                        self.move_from = Some(at);
+                    }
+                    self.set_at(&id, self.guide().snap(at));
+                    self.recompute_layout();
+                    commit_move(self);
+                }
+            }
+            (_, gtk::gdk::Key::Escape) => {
+                if let (Some(orig), Some(id)) = (self.moving.take(), selected) {
+                    self.set_at_field(&id, orig);
+                    self.recompute_layout();
+                }
+            }
+            (_, gtk::gdk::Key::Return) => {
+                self.commit();
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// End a move where the node is now. False if none is under way.
+    fn commit(&mut self) -> bool {
+        let moving = self.moving.take().is_some();
+        if moving {
+            self.recompute_layout();
+            commit_move(self);
+        }
+        moving
+    }
+
+    /// The pointer is here (screen pixels); true if a node being moved follows it.
+    fn point(&mut self, x: f64, y: f64) -> bool {
+        self.pointer = (x, y);
+        let (Some(_), Some(id)) = (&self.moving, self.selected.clone()) else { return false };
+        let (wx, wy) = self.to_world(x, y);
+        self.set_at(&id, self.px_at(wx, wy));
+        true
     }
 
     fn parents(&self) -> HashSet<String> {
@@ -698,87 +743,72 @@ impl Between {
 
 // --- drawing ----------------------------------------------------------------
 
-fn draw(ui: &Ui, cr: &Context, w: i32, h: i32) {
-    let (w, h) = (w as f64, h as f64);
+/// What the picture is made of, one laid over another. Only `Graph` and its
+/// `Regions` are the map; the others are laid with it to look at: a pointer or a
+/// key never acts on them, and no node's place depends on them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Layer {
+    /// the grid lines or the rings (guide.rs)
+    Guide,
+    /// the containers
+    Regions,
+    /// the compared version, faintly, with what is gone from it ringed
+    Version,
+    /// the arcs and nodes, with the new ones ringed when comparing
+    Graph,
+    /// the logged moves
+    Moves,
+}
 
+/// The layers in the window, bottom first, and those a reflected SVG keeps.
+const LAYERS: [Layer; 5] = [Layer::Guide, Layer::Regions, Layer::Version, Layer::Graph, Layer::Moves];
+const REFLECTED: [Layer; 3] = [Layer::Guide, Layer::Regions, Layer::Graph];
+
+fn draw(ui: &Ui, cr: &Context, w: i32, h: i32, layers: &[Layer]) {
     // background fills the whole widget (screen space)
     cr.set_source_rgb(0.039, 0.059, 0.051);
     let _ = cr.paint();
 
-    // everything else is drawn in world coordinates, under the view transform
+    // the layers are drawn in world coordinates, under the view transform
     let _ = cr.save();
     cr.translate(ui.pan.0, ui.pan.1);
     cr.scale(ui.zoom, ui.zoom);
-
-    // the guide: the concentric rings + dots, or the grid lines (many more of
-    // them, so fainter)
-    if ui.is_concentric() {
-        cr.set_source_rgb(0.180, 0.330, 0.260);
-    } else {
-        cr.set_source_rgb(0.098, 0.165, 0.137);
-    }
-    cr.set_line_width(1.0 / ui.zoom);
-    if ui.is_concentric() {
-        let (cx, cy) = ui.concentric_center();
-        let s = ui.ring_spacing();
-        let short = ui.short();
-        for ring in 1..=short {
-            cr.arc(cx, cy, ring as f64 * s, 0.0, TAU);
-            let _ = cr.stroke();
-        }
-        for ring in 1..=short {
-            for k in 0..short {
-                let (dx, dy) = ui.at_px([ring as f64, k as f64]);
-                cr.new_sub_path();
-                cr.arc(dx, dy, 2.5 / ui.zoom, 0.0, TAU);
-                let _ = cr.fill();
+    let view = (ui.to_world(0.0, 0.0), ui.to_world(w as f64, h as f64));
+    let compared = layers.contains(&Layer::Version).then_some(ui.overlay.as_ref()).flatten();
+    let diff = compared.map(|o| ui.diff_from(&o.map));
+    for layer in layers {
+        match layer {
+            Layer::Guide => ui.guide().draw(cr, |at| ui.at_px(at), view, ui.zoom),
+            Layer::Regions => draw_regions(ui, cr),
+            Layer::Version => {
+                if let (Some(o), Some(diff)) = (compared, &diff) {
+                    cr.push_group();
+                    draw_regions(&o.map, cr);
+                    draw_graph(&o.map, cr);
+                    if cr.pop_group_to_source().is_ok() {
+                        let _ = cr.paint_with_alpha(0.35);
+                    }
+                    draw_rings(&o.map, cr, &diff.removed, (0.898, 0.376, 0.376)); // red
+                }
+            }
+            Layer::Graph => {
+                draw_graph(ui, cr);
+                if let Some(diff) = &diff {
+                    draw_rings(ui, cr, &diff.added, (0.341, 0.851, 0.545)); // green
+                }
+            }
+            Layer::Moves => {
+                for m in ui.show_moves.then(|| ui.moves()).unwrap_or_default() {
+                    draw_move(cr, ui.at_px(m.from), ui.at_px(m.to));
+                }
             }
         }
-    } else {
-        let (cw, ch) = (ui.cfg.cell[0].max(8.0), ui.cfg.cell[1].max(8.0));
-        let (wx0, wy0) = ui.to_world(0.0, 0.0);
-        let (wx1, wy1) = ui.to_world(w, h);
-        let mut x = MARGIN + ((wx0 - MARGIN) / cw).floor() * cw;
-        while x < wx1 {
-            cr.move_to(x, wy0);
-            cr.line_to(x, wy1);
-            x += cw;
-        }
-        let mut y = MARGIN + ((wy0 - MARGIN) / ch).floor() * ch;
-        while y < wy1 {
-            cr.move_to(wx0, y);
-            cr.line_to(wx1, y);
-            y += ch;
-        }
-        let _ = cr.stroke();
     }
-
-    draw_regions(ui, cr);
-
-    // the compared version: under the arcs and nodes, over the opaque regions
-    let diff = ui.overlay.as_ref().map(|o| ui.diff_from(&o.map));
-    if let (Some(o), Some(diff)) = (&ui.overlay, &diff) {
-        cr.push_group();
-        draw_regions(&o.map, cr);
-        draw_graph(&o.map, cr);
-        if cr.pop_group_to_source().is_ok() {
-            let _ = cr.paint_with_alpha(0.35);
-        }
-        draw_rings(&o.map, cr, &diff.removed, (0.898, 0.376, 0.376)); // red
-    }
-
-    draw_graph(ui, cr);
-    if let Some(diff) = &diff {
-        draw_rings(ui, cr, &diff.added, (0.341, 0.851, 0.545)); // green
-    }
-    let moves = if ui.show_moves { ui.moves() } else { Vec::new() };
-    for m in &moves {
-        draw_move(cr, ui.at_px(m.from), ui.at_px(m.to));
-    }
-
     let _ = cr.restore();
+}
 
-    // the comparison and the moves in numbers, in screen space
+/// The comparison and the moves in numbers, in screen space over the picture.
+fn draw_notes(ui: &Ui, cr: &Context, h: f64) {
     cr.select_font_face(&ui.font, FontSlant::Normal, FontWeight::Normal);
     cr.set_font_size(12.0);
     if ui.alone {
@@ -790,9 +820,10 @@ fn draw(ui: &Ui, cr: &Context, w: i32, h: i32) {
     if ui.show_moves {
         let since = ui.moves_base.map_or("in the log".into(), |(s, _)| format!("since version {s}"));
         cr.move_to(10.0, 38.0);
-        let _ = cr.show_text(&format!("moves {since}: {}", moves.len()));
+        let _ = cr.show_text(&format!("moves {since}: {}", ui.moves().len()));
     }
-    if let (Some(o), Some(d)) = (&ui.overlay, &diff) {
+    if let Some(o) = &ui.overlay {
+        let d = ui.diff_from(&o.map);
         cr.move_to(10.0, 20.0);
         let _ = cr.show_text(&format!(
             "vs version {}: {} moved, nodes +{} -{}, arcs +{} -{}",
@@ -874,7 +905,7 @@ fn draw_graph(ui: &Ui, cr: &Context) {
     let parents = ui.parents();
     for a in &ui.cfg.arcs {
         if let (Some(from), Some(to)) = (ui.center(&a.from), ui.center(&a.to)) {
-            draw_arc(cr, from, to, a.head, a.dash, ui.cfg.cell[0].max(16.0));
+            draw_arc(cr, from, to, a.head, a.dash, ui.cell()[0].max(16.0));
         }
     }
 
@@ -1104,6 +1135,21 @@ fn dispatch(ui: &Rc<RefCell<Ui>>, area: &DrawingArea, cmd: &Cmd) {
                 u.show_all(area.width() as f64, area.height() as f64);
                 // the hub keeps the size with the map
                 u.emit(json!({"pane": "map", "on": "run", "verb": "cell", "args": {"cell": u.cfg.cell}}));
+            }
+            "place" => {
+                let mut u = ui.borrow_mut();
+                let to = u.place_on_guide().into_iter().map(|(id, at)| (id, Some(at))).collect();
+                u.put_places(to);
+                u.show_all(area.width() as f64, area.height() as f64);
+            }
+            // undone twice, it is placed again
+            "unplace" => {
+                let mut u = ui.borrow_mut();
+                if let Some(mut to) = u.before_place.take() {
+                    to.retain(|id, _| u.nodes.iter().any(|n| n.id == *id));
+                    u.put_places(to);
+                    u.show_all(area.width() as f64, area.height() as f64);
+                }
             }
             "moves" => {
                 let mut u = ui.borrow_mut();
@@ -1567,12 +1613,7 @@ fn load_version(ui: &Ui, seq: u64) -> Result<Overlay, String> {
 
 fn overlay_from(src: &str, seq: u64, font: &str) -> Result<Overlay, String> {
     let def: HubDef = serde_json::from_str(src).map_err(|e| e.to_string())?;
-    let mut map = Ui::new(def.cfg, def.nodes, font.to_string(), None);
-    if map.is_concentric() {
-        // where the nodes were then, not where they would be put now
-        let then: Vec<_> = map.nodes.iter().filter_map(|n| Some((n.id.clone(), n.at?))).collect();
-        map.placed.extend(then);
-    }
+    let map = Ui::new(def.cfg, def.nodes, font.to_string(), None);
     Ok(Overlay { seq, map })
 }
 
@@ -1593,17 +1634,23 @@ fn map_pane(ui: Rc<RefCell<Ui>>) -> (GtkBox, DrawingArea) {
 
     {
         let ui = ui.clone();
-        area.set_draw_func(move |_, cr, w, h| draw(&ui.borrow(), cr, w, h));
+        area.set_draw_func(move |_, cr, w, h| {
+            draw(&ui.borrow(), cr, w, h, &LAYERS);
+            draw_notes(&ui.borrow(), cr, h as f64);
+        });
     }
 
-    // a map saved on the concentric guide lies away from the corner: go to it
+    // a map that would open partly out of sight: show it all
     {
         let ui = ui.clone();
         let first = std::cell::Cell::new(true);
         area.connect_resize(move |_, w, h| {
             let mut u = ui.borrow_mut();
-            if first.replace(false) && u.is_concentric() {
-                u.show_all(w as f64, h as f64);
+            let (b, w, h) = (u.extent(), w as f64, h as f64);
+            let pad = MARGIN; // the extent has a margin that may be out of sight
+            let out = b.x0 < -pad || b.y0 < -pad || b.x1 > w + pad || b.y1 > h + pad;
+            if first.replace(false) && out {
+                u.show_all(w, h);
             }
         });
     }
@@ -1617,10 +1664,7 @@ fn map_pane(ui: Rc<RefCell<Ui>>) -> (GtkBox, DrawingArea) {
         click.connect_pressed(move |_, _, x, y| {
             area.grab_focus();
             let mut u = ui.borrow_mut();
-            if u.moving.take().is_some() {
-                u.recompute_layout();
-                commit_move(&u);
-            } else {
+            if !u.commit() {
                 let (wx, wy) = u.to_world(x, y);
                 let hit = u.hit(wx, wy);
                 u.selected = hit.clone();
@@ -1640,52 +1684,7 @@ fn map_pane(ui: Rc<RefCell<Ui>>) -> (GtkBox, DrawingArea) {
         let ui = ui.clone();
         let area = area.clone();
         keys.connect_key_pressed(move |_, keyval, _, _| {
-            let mut u = ui.borrow_mut();
-            let uni = keyval.to_unicode();
-            let handled = if uni == Some('m') || uni == Some('M') {
-                // moving is a grid gesture; the concentric guide seats nodes itself
-                if !u.is_concentric() {
-                    if let Some(id) = u.selected.clone() {
-                        if u.moving.is_none() {
-                            u.moving = Some(u.at_field(&id)); // remember the original at
-                            u.move_from = u.at_of(&id);
-                        }
-                    }
-                }
-                true
-            } else if uni == Some('c') || uni == Some('C') {
-                if !u.is_concentric() {
-                    if let Some(id) = u.selected.clone() {
-                        if let Some([ax, ay]) = u.at_of(&id) {
-                            if u.moving.is_none() {
-                                u.move_from = Some([ax, ay]);
-                            }
-                            u.set_at(&id, [ax.round(), ay.round()]);
-                            u.moving = None;
-                            u.recompute_layout();
-                            commit_move(&u);
-                        }
-                    }
-                }
-                true
-            } else if keyval == gtk::gdk::Key::Escape {
-                if let Some(orig) = u.moving.take() {
-                    if let Some(id) = u.selected.clone() {
-                        u.set_at_field(&id, orig);
-                        u.recompute_layout();
-                    }
-                }
-                true
-            } else if keyval == gtk::gdk::Key::Return {
-                if u.moving.take().is_some() {
-                    u.recompute_layout();
-                    commit_move(&u);
-                }
-                true
-            } else {
-                false
-            };
-            drop(u);
+            let handled = ui.borrow_mut().key(keyval);
             if handled {
                 area.queue_draw();
                 glib::Propagation::Stop
@@ -1702,16 +1701,8 @@ fn map_pane(ui: Rc<RefCell<Ui>>) -> (GtkBox, DrawingArea) {
         let ui = ui.clone();
         let area = area.clone();
         motion.connect_motion(move |_, x, y| {
-            let mut u = ui.borrow_mut();
-            u.pointer = (x, y);
-            if u.moving.is_some() {
-                if let Some(id) = u.selected.clone() {
-                    let (wx, wy) = u.to_world(x, y);
-                    let at = u.px_at(wx, wy);
-                    u.set_at(&id, at);
-                    drop(u);
-                    area.queue_draw();
-                }
+            if ui.borrow_mut().point(x, y) {
+                area.queue_draw();
             }
         });
     }
@@ -1814,7 +1805,7 @@ fn listen_hub(
                 let mut u = ui.borrow_mut();
                 // don't clobber a move the user is in the middle of
                 if u.moving.is_none() {
-                    let guide = std::mem::take(&mut u.cfg.lattice);
+                    let cell = u.cell();
                     u.cfg = env.def.cfg;
                     u.nodes = env.def.nodes;
                     u.activity = env.def.activity;
@@ -1825,8 +1816,8 @@ fn listen_hub(
                         }
                     }
                     u.recompute_layout();
-                    // another guide puts the nodes elsewhere: go there
-                    if u.cfg.lattice != guide {
+                    // drawn in another size: keep the nodes in sight
+                    if u.cell() != cell {
                         u.show_all(area.width() as f64, area.height() as f64);
                     }
                 }
@@ -1862,11 +1853,7 @@ fn render_svg(ui: &mut Ui, path: &Path) -> Result<(), String> {
     let (pan, zoom) = (ui.pan, ui.zoom);
     ui.pan = shift;
     ui.zoom = 1.0;
-    let overlay = ui.overlay.take();
-    let show_moves = std::mem::take(&mut ui.show_moves);
-    draw(ui, &cr, w as i32, h as i32);
-    ui.overlay = overlay;
-    ui.show_moves = show_moves;
+    draw(ui, &cr, w as i32, h as i32, &REFLECTED);
     ui.pan = pan;
     ui.zoom = zoom;
     surface.finish();
@@ -2196,7 +2183,11 @@ fn main() -> glib::ExitCode {
     // one window for each map; the plain id is what the desktop entry names
     let id = if key.is_empty() { APP_ID.to_string() } else { format!("{APP_ID}.m{}", &key[1..]) };
     let app = Application::builder().application_id(id).build();
-    app.connect_startup(|_| load_css());
+    app.connect_startup(|_| {
+        load_css();
+        // the taskbar's icon, also for another map's window
+        gtk::Window::set_default_icon_name(APP_ID);
+    });
     app.connect_activate(build_ui);
     let code = app.run();
     hub::stop();
@@ -2257,8 +2248,6 @@ mod tests {
         assert_eq!(ids(&ui), ["a", "b"]);
         ui.moves_base = Some((1, 10));
         assert_eq!(ids(&ui), ["b"]);
-        ui.cfg.lattice = "concentric".into();
-        assert!(ids(&ui).is_empty());
     }
 
     #[test]
@@ -2350,20 +2339,67 @@ mod tests {
         assert!(!ui.fit_cell(), "all on one spot of the grid");
         assert!(ui.cfg.cell[0] < 200.0, "no use in a huge cell: {:?}", ui.cfg.cell);
         ui.cfg.lattice = "concentric".into();
-        ui.recompute_layout();
+        ui.put_places(ui.place_on_guide().into_iter().map(|(id, at)| (id, Some(at))).collect());
         assert!(ui.fit_cell());
         assert!(!overlapping(&ui));
     }
 
     #[test]
-    fn a_version_on_the_rings_keeps_its_places() {
+    fn a_guide_moves_no_node_and_the_keys_work_on_each() {
+        use gtk::gdk::Key;
+        for lattice in ["grid", "concentric"] {
+            let mut ui = row_map(&[("a", 1.0), ("b", 3.0)], &[("a", "b")]);
+            let before = [ui.eff_at("a"), ui.eff_at("b")];
+            ui.cfg.lattice = lattice.into();
+            ui.recompute_layout();
+            assert_eq!([ui.eff_at("a"), ui.eff_at("b")], before);
+
+            // m, the pointer, Enter: it stays where the pointer was
+            ui.selected = Some("a".into());
+            assert!(!ui.point(200.0, 230.0), "nothing follows before m");
+            assert!(ui.key(Key::m) && ui.point(200.0, 230.0) && ui.key(Key::Return));
+            let (x, y) = ui.center("a").unwrap();
+            assert!((x - 200.0).hypot(y - 230.0) < 1e-6, "{lattice}");
+            assert_eq!(ui.hit(200.0, 230.0).as_deref(), Some("a"));
+
+            // c: onto the guide, once
+            assert!(ui.key(Key::c));
+            let on = ui.eff_at("a").unwrap();
+            assert_eq!(ui.guide().snap(on), on);
+            assert!(ui.key(Key::c) && ui.eff_at("a") == Some(on));
+
+            // Esc: back
+            assert!(ui.key(Key::M) && ui.point(10.0, 10.0) && ui.key(Key::Escape));
+            assert_eq!(ui.eff_at("a"), Some(on));
+        }
+    }
+
+    #[test]
+    fn place_seats_every_node_on_the_guide_and_is_undone() {
+        for lattice in ["grid", "concentric"] {
+            let mut ui = row_map(&[("a", 1.3), ("in", 2.2), ("box", 3.0)], &[("a", "in")]);
+            ui.nodes[1].within = Some("box".into());
+            ui.nodes[0].at = None;
+            ui.cfg.lattice = lattice.into();
+            ui.recompute_layout();
+            let was: Vec<_> = ui.nodes.iter().map(|n| n.at).collect();
+            let to = ui.place_on_guide();
+            assert!(to.len() == 2 && to.values().all(|at| ui.guide().snap(*at) == *at), "{lattice} {to:?}");
+            ui.put_places(to.into_iter().map(|(id, at)| (id, Some(at))).collect());
+            let back = ui.before_place.take().unwrap();
+            ui.put_places(back);
+            assert_eq!(ui.nodes.iter().map(|n| n.at).collect::<Vec<_>>(), was);
+        }
+    }
+
+    #[test]
+    fn a_version_compares_whatever_guide_is_shown() {
         let mut ui = row_map(&[("a", 1.0), ("b", 2.0), ("c", 3.0)], &[("a", "b")]);
+        ui.cfg.cell = [96.0, 64.0];
+        ui.overlay = Some(Box::new(overlay_from(&snapshot_json(&ui), 1, "monospace").unwrap()));
         ui.cfg.lattice = "concentric".into();
-        ui.recompute_layout();
-        ui.placed.insert("a".into(), [3.0, 4.0]); // as another arrangement had it
-        let version = overlay_from(&snapshot_json(&ui), 1, "monospace").unwrap();
-        assert_eq!(version.map.eff_at("a"), Some([3.0, 4.0]));
-        assert_eq!(ui.diff_from(&version.map), Diff::default());
+        ui.sync_overlay();
+        assert_eq!(ui.diff_from(&ui.overlay.as_ref().unwrap().map), Diff::default());
     }
 
     #[test]

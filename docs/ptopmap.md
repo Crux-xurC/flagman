@@ -117,8 +117,8 @@ command** (the bus's tool protocol), not by flagman writing tezcatlipoca's files
 - **concentric** (radial) — a centre and rings; suits a hub and its spokes (point to point) and
   depth: `within` can read as an inner ring. Sized from the object count: `short = N + 2` (the
   objects could line up straight, with a cell of margin each end), so the guide is `short` rings
-  with `short` dots on each (`at` is `[ring, angle]`). Built in the window (`place`).
-  The ring follows the structure: the deeper a node is nested the further in, a relation or merge
+  with `short` dots on each. Built in the window (`guide.rs`).
+  `place` seats the nodes on the dots, and the ring follows the structure: the deeper a node is nested the further in, a relation or merge
   node outside every container furthest out. A container, drawn as a region, takes no dot: it is
   in the middle of what it holds.
 
@@ -131,3 +131,7 @@ A lattice is a **guide part**: either **acquired** (a user-defined JSON, as a de
 kind is in tezcatl) or **generated** (computed by a tool at a granularity), then composed with
 the map and run. So grid / honeycomb / concentric are the first generated parts, and a hand-made
 guide drops in the same way.
+
+The guide is a **layer** (`ui.md#layers`): it is drawn, and it says which of its points is nearest
+(`c`). It does not decide where a node is: an `at` is in cells, `[across, down]`, on every guide, so
+changing the guide moves nothing. Only `place` lays the nodes out on it, and that can be undone.

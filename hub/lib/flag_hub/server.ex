@@ -106,6 +106,14 @@ defmodule FlagHub.Server do
     {:noreply, configure(st, "cell", [w, h])}
   end
 
+  # new places for many nodes at once, computed in the window
+  @impl true
+  def handle_cast({:event, %{"on" => "run", "verb" => "place", "args" => %{"at" => at} = args}}, st)
+      when is_map(at) do
+    Logger.info("flag-hub: place #{map_size(at)} nodes")
+    {:noreply, commit(st, FlagHub.Model.place(st.model, at, args["from"] || %{}))}
+  end
+
   # a node picked on the map: the table puts its cursor on the row
   @impl true
   def handle_cast({:event, %{"pane" => "map", "on" => "select", "id" => id}}, st) do
