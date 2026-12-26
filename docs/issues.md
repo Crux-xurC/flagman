@@ -196,8 +196,10 @@ verbs.
 shows every node, and has the hub keep the size (`run {verb: "cell"}`). An id too long for the
 circle is drawn under it: every node stays one size. The cell is only how large the map is drawn,
 so a compared version is drawn in the live cell. A reflected SVG is as large as its map.
-Still to come: more commands in the catalog (`place`, a sequence); concentric placement by structure (depth → ring) rather than node
-order; honeycomb; adding words from the dictionary
+**Concentric placement** is by structure (`window/src/rings.rs`, `ptopmap.md#d-lattices`): containment
+goes inward, relations outward, and a search along the rings lowers crossings, arcs through nodes and
+nodes in foreign regions. It is a pure function of the graph, made again only when the graph changes.
+Still to come: more commands in the catalog (`place`, a sequence); honeycomb; adding words from the dictionary
 pane. `direct` is idempotent (it first takes a
 directed map back to its source, `undirect`), and the hub carries an arc's `dash` / `head` onto
 the two arcs it is reified into (what leaves a merge node is shared, so it takes the defaults); `reflect` is window-local (the hub does not own the versions store yet).

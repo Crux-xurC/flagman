@@ -118,6 +118,9 @@ command** (the bus's tool protocol), not by flagman writing tezcatlipoca's files
   depth: `within` can read as an inner ring. Sized from the object count: `short = N + 2` (the
   objects could line up straight, with a cell of margin each end), so the guide is `short` rings
   with `short` dots on each (`at` is `[ring, angle]`). Built in the window (`place`).
+  The ring follows the structure: the deeper a node is nested the further in, a relation or merge
+  node outside every container furthest out. A container, drawn as a region, takes no dot: it is
+  in the middle of what it holds.
 
 The background is laid the tezcatlipoca way — a one-cell SVG tiled and overlaid
 (`tezcatlipoca …#d-grid-cell`) — square reusing it directly, honeycomb and concentric each

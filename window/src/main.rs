@@ -17,7 +17,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::f64::consts::{PI, TAU};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -35,6 +35,7 @@ use serde_json::json;
 use vte::prelude::*;
 
 mod place;
+mod rings;
 
 const APP_ID: &str = "org.flagman.Window";
 const MARGIN: f64 = 36.0;
@@ -96,6 +97,10 @@ struct Node {
     label: Option<String>,
     #[serde(default)]
     within: Option<String>,
+    /// made by `direct` (a relation or a merge). As written: the table may hold
+    /// a blank, and only `true` says yes.
+    #[serde(default)]
+    derived: serde_json::Value,
 }
 
 #[derive(serde::Deserialize, serde::Serialize)]
@@ -204,6 +209,9 @@ struct Ui {
     nodes: Vec<Node>,
     /// Positions `place` computed for nodes without an `at` (lattice coords).
     placed: HashMap<String, [f64; 2]>,
+    /// the graph `placed` was made from on the concentric guide: arranging the
+    /// rings is a search, so not again for a change of colour.
+    arranged: Option<rings::Graph>,
     font: String,
     hub: Option<UnixStream>,
     selected: Option<String>,
@@ -251,6 +259,7 @@ impl Ui {
             cfg,
             nodes,
             placed: HashMap::new(),
+            arranged: None,
             font,
             hub,
             selected: None,
@@ -277,19 +286,6 @@ impl Ui {
     /// Fill in a position for every node without an `at` (docs: computed, not
     /// stored). Called after the model changes.
     fn recompute_layout(&mut self) {
-        // The concentric guide seats every node on the rings (its grid `at` is
-        // not a concentric coordinate), filling `short` dots per ring outward.
-        if self.is_concentric() {
-            let short = self.short();
-            self.placed = self
-                .nodes
-                .iter()
-                .enumerate()
-                .map(|(i, n)| (n.id.clone(), [(1 + i / short) as f64, (i % short) as f64]))
-                .collect();
-            return;
-        }
-
         let ids: Vec<String> = self.nodes.iter().map(|n| n.id.clone()).collect();
         let within: HashMap<String, String> = self
             .nodes
@@ -298,6 +294,21 @@ impl Ui {
             .collect();
         let arcs: Vec<(String, String)> =
             self.cfg.arcs.iter().map(|a| (a.from.clone(), a.to.clone())).collect();
+
+        // The concentric guide seats every node on the rings, by structure (its
+        // grid `at` is not a concentric coordinate).
+        if self.is_concentric() {
+            let made = self.nodes.iter().filter(|n| n.derived == json!(true));
+            let derived = made.map(|n| n.id.clone()).collect();
+            let graph = rings::Graph { ids, within, derived, arcs };
+            if self.arranged.as_ref() != Some(&graph) {
+                self.placed = rings::place(&graph, self.short());
+                self.arranged = Some(graph);
+            }
+            return;
+        }
+        self.arranged = None;
+
         let fixed: HashMap<String, (f64, f64)> = self
             .nodes
             .iter()
@@ -406,28 +417,70 @@ impl Ui {
     }
 
     /// `fit`: the smallest cell in which one-cell neighbours have room for the
-    /// longest text, and no two nodes of this map overlap. False if no cell parts
+    /// longest text, no two nodes of this map overlap, and, if it can be had, no
+    /// node is on the region of a container that does not hold it. False if no cell parts
     /// them (two in one place): then only the neighbours' room is given.
     fn fit_cell(&mut self) -> bool {
         let up = |v: f64| (v / CELL_STEP).ceil() * CELL_STEP;
         let boxes = self.boxes();
         let widest = boxes.iter().map(|b| b.x1 - b.x0).fold(2.0 * NODE_R, f64::max);
         let tallest = boxes.iter().map(|b| b.y1 - b.y0).fold(2.0 * NODE_R, f64::max);
+        let first = |ui: &mut Ui, from: [f64; 2], good: &dyn Fn(&Ui) -> bool| {
+            let mut cell = from;
+            while cell[0].max(cell[1]) <= CELL_MAX {
+                ui.set_cell(cell);
+                if good(ui) {
+                    return Some(cell);
+                }
+                cell = [cell[0] + CELL_STEP, cell[1] + CELL_STEP];
+            }
+            None
+        };
         let least = [up(widest + 8.0).max(48.0), up(tallest + 8.0).max(48.0)];
-        let mut cell = least;
-        loop {
+        let apart = |ui: &Ui| {
+            let boxes = ui.boxes();
+            (0..boxes.len()).all(|i| boxes[i + 1..].iter().all(|b| !b.meets(&boxes[i])))
+        };
+        let Some(cell) = first(self, least, &apart) else {
+            self.set_cell(least);
+            return false;
+        };
+        // and outsiders clear of the regions, where a larger cell can do that
+        if first(self, cell, &|ui| !ui.intruded()).is_none() {
             self.set_cell(cell);
-            let boxes = self.boxes();
-            let clear = (0..boxes.len()).all(|i| boxes[i + 1..].iter().all(|b| !b.meets(&boxes[i])));
-            if clear {
-                return true;
-            }
-            if cell[0].max(cell[1]) >= CELL_MAX {
-                self.set_cell(least);
-                return false;
-            }
-            cell = [cell[0] + CELL_STEP, cell[1] + CELL_STEP];
         }
+        true
+    }
+
+    /// The containers' regions: a box around the children of each.
+    fn regions(&self) -> Vec<(String, Rect)> {
+        let pad = NODE_R + 18.0;
+        let around = |p: String| {
+            let kids = self.children_of(&p);
+            let spots = kids.iter().filter_map(|n| self.center(&n.id));
+            let one = |(x, y)| Rect { x0: x - pad, y0: y - pad, x1: x + pad, y1: y + pad };
+            let all = spots.map(one).reduce(|a, b| a.join(&b))?;
+            Some((p, all))
+        };
+        self.parents().into_iter().filter_map(around).collect()
+    }
+
+    /// Whether some node's circle is on a region of a container that does not
+    /// hold it.
+    fn intruded(&self) -> bool {
+        let parents = self.parents();
+        let up: HashMap<&str, &str> =
+            self.nodes.iter().filter_map(|n| Some((n.id.as_str(), n.within.as_deref()?))).collect();
+        let held = |id: &str, by: &str| {
+            let chain = std::iter::successors(up.get(id), |p| up.get(*p));
+            chain.take(self.nodes.len()).any(|p| *p == by)
+        };
+        let regions = self.regions();
+        self.nodes.iter().filter(|n| !parents.contains(&n.id)).any(|n| {
+            let Some((x, y)) = self.center(&n.id) else { return false };
+            let circle = Rect { x0: x - NODE_R, y0: y - NODE_R, x1: x + NODE_R, y1: y + NODE_R };
+            regions.iter().any(|(p, r)| circle.meets(r) && !held(&n.id, p))
+        })
     }
 
     /// The cell is how large the map is drawn, not where a node is: a compared
@@ -499,8 +552,8 @@ impl Ui {
         if self.is_concentric() {
             let (cx, cy) = self.concentric_center();
             let s = self.ring_spacing();
-            let a = TAU * at[1] / self.short() as f64 - FRAC_PI_2;
-            (cx + at[0] * s * a.cos(), cy + at[0] * s * a.sin())
+            let (x, y) = rings::dot(at, self.short());
+            (cx + x * s, cy + y * s)
         } else {
             (MARGIN + at[0] * self.cfg.cell[0], MARGIN + at[1] * self.cfg.cell[1])
         }
@@ -783,18 +836,7 @@ fn draw_rings(ui: &Ui, cr: &Context, ids: &[String], (r, g, b): (f64, f64, f64))
 
 /// Containment regions: a parent shown as a shaded box around its children.
 fn draw_regions(ui: &Ui, cr: &Context) {
-    let parents = ui.parents();
-    for p in &parents {
-        let kids = ui.children_of(p);
-        let centers: Vec<(f64, f64)> = kids.iter().filter_map(|n| ui.center(&n.id)).collect();
-        if centers.is_empty() {
-            continue;
-        }
-        let pad = NODE_R + 18.0;
-        let x0 = centers.iter().map(|c| c.0).fold(f64::INFINITY, f64::min) - pad;
-        let y0 = centers.iter().map(|c| c.1).fold(f64::INFINITY, f64::min) - pad;
-        let x1 = centers.iter().map(|c| c.0).fold(f64::NEG_INFINITY, f64::max) + pad;
-        let y1 = centers.iter().map(|c| c.1).fold(f64::NEG_INFINITY, f64::max) + pad;
+    for (p, Rect { x0, y0, x1, y1 }) in ui.regions() {
         cr.rectangle(x0, y0, x1 - x0, y1 - y0);
         cr.set_source_rgba(0.067, 0.137, 0.102, 1.0);
         let _ = cr.fill_preserve();
@@ -807,7 +849,7 @@ fn draw_regions(ui: &Ui, cr: &Context) {
         cr.set_font_size(11.0);
         cr.set_source_rgb(0.34, 0.85, 0.55);
         cr.move_to(x0 + 6.0, y0 + 14.0);
-        let _ = cr.show_text(p);
+        let _ = cr.show_text(&p);
     }
 }
 
@@ -1473,7 +1515,13 @@ fn load_version(ui: &Ui, seq: u64) -> Result<Overlay, String> {
 
 fn overlay_from(src: &str, seq: u64, font: &str) -> Result<Overlay, String> {
     let def: HubDef = serde_json::from_str(src).map_err(|e| e.to_string())?;
-    Ok(Overlay { seq, map: Ui::new(def.cfg, def.nodes, font.to_string(), None) })
+    let mut map = Ui::new(def.cfg, def.nodes, font.to_string(), None);
+    if map.is_concentric() {
+        // where the nodes were then, not where they would be put now
+        let then: Vec<_> = map.nodes.iter().filter_map(|n| Some((n.id.clone(), n.at?))).collect();
+        map.placed.extend(then);
+    }
+    Ok(Overlay { seq, map })
 }
 
 /// The map pane: a tag over a cairo DrawingArea that draws the scene and reads
@@ -1777,6 +1825,9 @@ fn snapshot_json(ui: &Ui) -> String {
             }
             if let Some(w) = &n.within {
                 o.insert("within".into(), json!(w));
+            }
+            if n.derived == json!(true) {
+                o.insert("derived".into(), json!(true));
             }
             serde_json::Value::Object(o)
         })
@@ -2205,6 +2256,32 @@ mod tests {
         ui.recompute_layout();
         assert!(ui.fit_cell());
         assert!(!overlapping(&ui));
+    }
+
+    #[test]
+    fn a_version_on_the_rings_keeps_its_places() {
+        let mut ui = row_map(&[("a", 1.0), ("b", 2.0), ("c", 3.0)], &[("a", "b")]);
+        ui.cfg.lattice = "concentric".into();
+        ui.recompute_layout();
+        ui.placed.insert("a".into(), [3.0, 4.0]); // as another arrangement had it
+        let version = overlay_from(&snapshot_json(&ui), 1, "monospace").unwrap();
+        assert_eq!(version.map.eff_at("a"), Some([3.0, 4.0]));
+        assert_eq!(ui.diff_from(&version.map), Diff::default());
+    }
+
+    #[test]
+    fn fit_keeps_outsiders_off_a_region_where_it_can() {
+        let mut ui = row_map(&[("in", 1.0), ("box", 1.0), ("out", 2.0)], &[]);
+        ui.nodes[0].within = Some("box".into());
+        ui.cfg.cell = [48.0, 48.0];
+        assert!(ui.intruded());
+        assert!(ui.fit_cell() && !ui.intruded());
+        // one that lies between two children can not be kept off
+        let mut ui = row_map(&[("a", 1.0), ("b", 3.0), ("box", 1.0), ("out", 2.0)], &[]);
+        ui.nodes[0].within = Some("box".into());
+        ui.nodes[1].within = Some("box".into());
+        assert!(ui.fit_cell() && ui.intruded());
+        assert!(ui.cfg.cell[0] < 100.0);
     }
 
     #[test]
