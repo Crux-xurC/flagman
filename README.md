@@ -37,6 +37,7 @@ An optional desktop entry can register it in your application menu (`Exec` point
 - **reflect** — snapshot the current map as a versioned `JSON + SVG` pair.
 - **compare** — lay a reflected version under the live map, with what was added, removed and
   moved (the `versions` dropdown).
+- **the palette** — every command and version in one searchable list.
 - **moves** — each change of place is logged; show them as arrows since the last (or the
   compared) version.
 
@@ -71,7 +72,7 @@ pipeline runs through the hub.
 ## Status
 
 Early. The pipeline, the window, the hub and the table work end to end, both directions live.
-Still to come: the full command palette, the dictionary,
+Still to come: the dictionary,
 the honeycomb lattice, and packaging (an installable app). See `docs/issues.md`.
 
 ## Read in this order

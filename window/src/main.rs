@@ -51,6 +51,10 @@ window            { font-family: \"Senobi Gothic Mono\"; background-color: #0a10
 .tag              { padding: 6px 10px; background-color: #0c120f;
                     border-bottom: 1px solid #1f362b; }
 .body             { background-color: #0a0f0d; }
+.pane entry       { background: #0c120f; color: #cfe9db; border: 1px solid #1f362b; }
+.pane menubutton > button { background: #16241d; color: #cfe9db; border: 1px solid #1f362b; }
+.palette row      { padding: 5px 10px; color: #cfe9db; }
+.palette row:selected { background-color: #16301f; color: #57d98b; }
 paned > separator { background-color: #16241d; min-width: 3px; min-height: 3px; }
 ";
 
@@ -898,28 +902,165 @@ fn button_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> GtkBox {
     let catalog = commands();
     {
         let (ui, area) = (ui.clone(), area.clone());
-        body.append(&dropdown("commands", move || {
-            catalog
-                .iter()
-                .cloned()
-                .map(|cmd| {
-                    let (ui, area) = (ui.clone(), area.clone());
-                    let label = cmd.label.clone();
-                    let act: Box<dyn Fn()> = Box::new(move || dispatch(&ui, &area, &cmd));
-                    (label, act)
-                })
-                .collect()
-        }));
+        body.append(&dropdown("commands", move || command_items(&catalog, &ui, &area)));
     }
     let area = area.clone();
-    body.append(&dropdown("versions", move || version_items(&ui, &area)));
+    body.append(&dropdown("versions", move || {
+        let mut items = version_items(&ui, &area);
+        if items.is_empty() {
+            items.push(("none yet (run reflect)".into(), Box::new(|| {})));
+        }
+        items
+    }));
 
     b.append(&body);
     b
 }
 
+/// The catalog as items to run: what the `commands` dropdown and the palette show.
+fn command_items(catalog: &[Cmd], ui: &Rc<RefCell<Ui>>, area: &DrawingArea) -> Vec<Item> {
+    catalog
+        .iter()
+        .cloned()
+        .map(|cmd| {
+            let (ui, area) = (ui.clone(), area.clone());
+            let label = cmd.label.clone();
+            let act: Box<dyn Fn()> = Box::new(move || dispatch(&ui, &area, &cmd));
+            (label, act)
+        })
+        .collect()
+}
+
+/// The palette pane: every command and version in one searchable list. Typing
+/// narrows it, Up / Down choose, Enter or a click runs, Esc clears the search.
+fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> GtkBox {
+    let b = GtkBox::new(Orientation::Vertical, 0);
+    b.add_css_class("pane");
+    b.set_hexpand(true);
+    b.set_vexpand(true);
+    b.append(&tag("palette", "2.2.1", "declarative · dialogue swaps in"));
+
+    let entry = gtk::SearchEntry::new();
+    entry.set_placeholder_text(Some("search commands"));
+    entry.set_margin_top(8);
+    entry.set_margin_bottom(8);
+    entry.set_margin_start(8);
+    entry.set_margin_end(8);
+    b.append(&entry);
+
+    let list = gtk::ListBox::new();
+    list.add_css_class("palette");
+    list.add_css_class("body");
+    let scroll = gtk::ScrolledWindow::new();
+    scroll.set_vexpand(true);
+    scroll.set_child(Some(&list));
+    b.append(&scroll);
+
+    // the items shown, in the list's order
+    let shown: Rc<RefCell<Vec<Item>>> = Rc::default();
+
+    let refresh: Rc<dyn Fn()> = {
+        let (list, entry, shown, area) =
+            (list.clone(), entry.downgrade(), shown.clone(), area.clone());
+        let catalog = commands();
+        Rc::new(move || {
+            let Some(entry) = entry.upgrade() else { return };
+            let query = entry.text();
+            let mut items = command_items(&catalog, &ui, &area);
+            items.extend(version_items(&ui, &area));
+            items.retain(|(label, _)| matches(&query, label));
+            // the same list again: keep the row chosen
+            let same = items.iter().map(|i| &i.0).eq(shown.borrow().iter().map(|i| &i.0));
+            if !same {
+                list.remove_all();
+                for (label, _) in &items {
+                    let row = Label::new(Some(label));
+                    row.set_xalign(0.0);
+                    list.append(&row);
+                }
+                list.select_row(list.row_at_index(0).as_ref());
+            }
+            *shown.borrow_mut() = items;
+        })
+    };
+
+    // run a row; the list may change by it (a new version), so look again after
+    let run: Rc<dyn Fn(i32)> = {
+        let (shown, refresh) = (shown.clone(), refresh.clone());
+        Rc::new(move |index| {
+            if let Some((_, act)) = shown.borrow().get(index as usize) {
+                act();
+            }
+            let refresh = refresh.clone();
+            glib::idle_add_local_once(move || refresh());
+        })
+    };
+
+    {
+        let refresh = refresh.clone();
+        entry.connect_changed(move |_| refresh());
+    }
+    {
+        let (list, run) = (list.clone(), run.clone());
+        entry.connect_activate(move |_| {
+            if let Some(row) = list.selected_row() {
+                run(row.index());
+            }
+        });
+    }
+    entry.connect_stop_search(|e| e.set_text(""));
+    list.connect_row_activated(move |_, row| run(row.index()));
+
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    {
+        let list = list.clone();
+        keys.connect_key_pressed(move |_, key, _, _| {
+            let step = match key {
+                gtk::gdk::Key::Down => 1,
+                gtk::gdk::Key::Up => -1,
+                _ => return glib::Propagation::Proceed,
+            };
+            choose(&list, step);
+            glib::Propagation::Stop
+        });
+    }
+    entry.add_controller(keys);
+
+    // versions also come from the button pane: look again when the pane is used
+    let enter = gtk::EventControllerMotion::new();
+    {
+        let refresh = refresh.clone();
+        enter.connect_enter(move |_, _, _| refresh());
+    }
+    b.add_controller(enter);
+    let focus = gtk::EventControllerFocus::new();
+    {
+        let refresh = refresh.clone();
+        focus.connect_enter(move |_| refresh());
+    }
+    b.add_controller(focus);
+
+    refresh();
+    b
+}
+
+/// Choose the row `step` away, stopping at either end.
+fn choose(list: &gtk::ListBox, step: i32) {
+    let at = list.selected_row().map_or(-1, |r| r.index());
+    if let Some(row) = list.row_at_index((at + step).max(0)) {
+        list.select_row(Some(&row));
+    }
+}
+
+/// Whether a label has every word of the query, in any order and case.
+fn matches(query: &str, label: &str) -> bool {
+    let label = label.to_lowercase();
+    query.to_lowercase().split_whitespace().all(|word| label.contains(word))
+}
+
 /// The versions of this map, newest first: each lays itself under the map to
-/// compare; `off` takes the comparison away.
+/// compare; `compare: off` takes the comparison away.
 fn version_items(ui: &Rc<RefCell<Ui>>, area: &DrawingArea) -> Vec<Item> {
     let item = |label: String, seq: Option<u64>| -> Item {
         let (ui, area) = (ui.clone(), area.clone());
@@ -942,10 +1083,7 @@ fn version_items(ui: &Rc<RefCell<Ui>>, area: &DrawingArea) -> Vec<Item> {
     seqs.reverse();
     let mut items = Vec::new();
     if u.overlay.is_some() {
-        items.push(item("off".into(), None));
-    }
-    if seqs.is_empty() {
-        items.push(("none yet (run reflect)".into(), Box::new(|| {}) as Box<dyn Fn()>));
+        items.push(item("compare: off".into(), None));
     }
     items.extend(seqs.into_iter().map(|s| item(format!("compare: {s}"), Some(s))));
     items
@@ -1499,7 +1637,7 @@ fn build_ui(app: &Application) {
     let table = table_pane(&nodes_path);
     let dictionary = pane("dictionary", "1.2.2", "declarative");
     let button = button_pane(ui.clone(), &area);
-    let palette = pane("palette", "2.2.1", "declarative · dialogue swaps in");
+    let palette = palette_pane(ui.clone(), &area);
 
     // Initial divider positions: default-size fractions of the skin ratios.
     let bottom = split(Orientation::Horizontal, &table, &dictionary, 500); // 2:1
@@ -1625,6 +1763,13 @@ mod tests {
         assert_eq!(at(r#"{"id":"a","at":"oops"}"#), None);
         assert_eq!(at(r#"{"id":"a","at":null}"#), None);
         assert_eq!(at(r#"{"id":"a"}"#), None);
+    }
+
+    #[test]
+    fn the_palette_matches_words_in_any_order() {
+        assert!(matches("", "direct"));
+        assert!(matches("CONC gui", "guide: concentric"));
+        assert!(!matches("guide direct", "guide: grid"));
     }
 
     #[test]

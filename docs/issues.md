@@ -184,8 +184,10 @@ A second dropdown, **versions**, compares: it lays a reflected version faintly u
 sends it in the `def`; `moves: show / hide` draws them as amber arrows over the map, since the
 compared version, else since the last reflect. A record, not the rules file that
 tezcatlipoca calls `activity.json`. The window alone (no hub) saves no moves, so it logs none.
+The **palette** pane lists every catalog command and version in one searchable list (Up / Down,
+Enter or a click; Esc clears), running them through the same `dispatch` as the dropdowns.
 Still to come: more commands in the catalog (`place`, `fit`, a sequence); concentric placement by structure (depth → ring) rather than node
-order; honeycomb; the full **palette**; the **dictionary** (the most coupled — VisiData cell ↔ hub
+order; honeycomb; the **dictionary** (the most coupled — VisiData cell ↔ hub
 ↔ pane); and `fit` proper (cell size from the labels). `direct` is idempotent (it first takes a
 directed map back to its source, `undirect`), and the hub carries an arc's `dash` / `head` onto
 the two arcs it is reified into (what leaves a merge node is shared, so it takes the defaults); `reflect` is window-local (the hub does not own the versions store yet).
