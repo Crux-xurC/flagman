@@ -14,6 +14,8 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 const RING_RADIUS: f64 = 1.6;
 /// Grid fallback wraps to a new row after this many columns.
 const GRID_WIDTH: i64 = 6;
+/// Two nodes nearer than this (in cells) hide one another.
+const CLEAR: f64 = 0.5;
 
 /// Point `k` of `n` equidistant on a circle, from a centre and radius. `k = 0`
 /// is at the top; they go clockwise.
@@ -32,6 +34,7 @@ pub fn place(
     fixed: &HashMap<String, (f64, f64)>,
 ) -> HashMap<String, (f64, f64)> {
     let mut pos = fixed.clone();
+    let mut averaged: Vec<&String> = Vec::new();
     let mut occupied: HashSet<(i64, i64)> = pos
         .values()
         .map(|&(c, r)| (c.round() as i64, r.round() as i64))
@@ -63,28 +66,24 @@ pub fn place(
                 }
                 continue; // a child waits for its parent, it is not averaged
             }
-            let (mut sx, mut sy, mut n) = (0.0, 0.0, 0);
-            for (a, b) in arcs {
-                let other = if a == id {
-                    Some(b)
-                } else if b == id {
-                    Some(a)
-                } else {
-                    None
-                };
-                if let Some(&p) = other.and_then(|o| pos.get(o)) {
-                    sx += p.0;
-                    sy += p.1;
-                    n += 1;
-                }
-            }
-            if n > 0 {
-                pos.insert(id.clone(), (sx / n as f64, sy / n as f64));
+            if let Some(p) = neighbours_mean(id, arcs, &pos) {
+                pos.insert(id.clone(), p);
+                averaged.push(id);
                 changed = true;
             }
         }
         if !changed {
             break;
+        }
+    }
+
+    // The first averages knew only the neighbours placed so far (a relation into
+    // a merge sat right on its source): settle them with all known.
+    for _ in 0..50 {
+        for id in &averaged {
+            if let Some(p) = neighbours_mean(id, arcs, &pos) {
+                pos.insert((*id).clone(), p);
+            }
         }
     }
 
@@ -99,7 +98,41 @@ pub fn place(
         }
     }
 
+    // An averaged node may still hide another (a lone neighbour, two relations
+    // between one pair): step it aside. A container is a region, not in the way.
+    let mut seated: Vec<(f64, f64)> = ids
+        .iter()
+        .filter(|id| !averaged.contains(id) && !children.contains_key(id.as_str()))
+        .map(|id| pos[id])
+        .collect();
+    for id in averaged {
+        let at = pos[id];
+        let free = |p: &(f64, f64)| seated.iter().all(|q| (p.0 - q.0).hypot(p.1 - q.1) >= CLEAR);
+        let aside = (1..=4).flat_map(|r| (0..8).map(move |k| ring_point(at, r as f64, k, 8)));
+        let p = std::iter::once(at).chain(aside).find(free).unwrap_or(at);
+        pos.insert(id.clone(), p);
+        seated.push(p);
+    }
+
     pos
+}
+
+/// The average place of a node's placed arc-neighbours, if it has any.
+fn neighbours_mean(
+    id: &str,
+    arcs: &[(String, String)],
+    pos: &HashMap<String, (f64, f64)>,
+) -> Option<(f64, f64)> {
+    let near: Vec<(f64, f64)> = arcs
+        .iter()
+        .filter_map(|(a, b)| match (a == id, b == id) {
+            (true, false) => pos.get(b).copied(),
+            (false, true) => pos.get(a).copied(),
+            _ => None,
+        })
+        .collect();
+    let n = near.len() as f64;
+    (n > 0.0).then(|| (near.iter().map(|p| p.0).sum::<f64>() / n, near.iter().map(|p| p.1).sum::<f64>() / n))
 }
 
 /// The next grid cell not in `occupied`, scanning rows of `GRID_WIDTH`.
@@ -148,6 +181,35 @@ mod tests {
         assert_eq!(pos["a"], (1.0, 1.0), "a fixed node keeps its at");
         let d = ((pos["ord"].0 - pos["svc"].0).powi(2) + (pos["ord"].1 - pos["svc"].1).powi(2)).sqrt();
         assert!(d <= RING_RADIUS + 0.01, "ord rings around its parent svc (d={d})");
+    }
+
+    #[test]
+    fn no_placed_node_hides_another() {
+        // the orders map after `direct`, a lone neighbour, and a doubled relation
+        let ids = ids(&["acc", "place", "b", "acc_place", "b_place", "place_merge", "new", "r1", "r2"]);
+        let arcs: Vec<(String, String)> = [
+            ("acc", "acc_place"), ("acc_place", "place_merge"),
+            ("b", "b_place"), ("b_place", "place_merge"), ("place_merge", "place"),
+            ("b", "new"),
+            ("acc", "r1"), ("r1", "b"), ("acc", "r2"), ("r2", "b"),
+        ]
+        .iter()
+        .map(|(a, b)| (a.to_string(), b.to_string()))
+        .collect();
+        let fixed: HashMap<String, (f64, f64)> =
+            [("acc", (1.0, 1.0)), ("place", (4.0, 1.0)), ("b", (1.0, 5.0))]
+                .map(|(id, p)| (id.to_string(), p))
+                .into();
+
+        let pos = place(&ids, &HashMap::new(), &arcs, &fixed);
+
+        for (i, a) in ids.iter().enumerate() {
+            for b in &ids[i + 1..] {
+                let d = (pos[a].0 - pos[b].0).hypot(pos[a].1 - pos[b].1);
+                assert!(d >= CLEAR, "{a} {:?} hides {b} {:?}", pos[a], pos[b]);
+            }
+        }
+        assert_eq!(pos["acc"], (1.0, 1.0));
     }
 
     #[test]
