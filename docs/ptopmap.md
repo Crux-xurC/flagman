@@ -191,6 +191,19 @@ The lattice and the cell size are shared by all.
 A store from before the views, with `direct` written over it, is taken back to its plain map when the hub
 starts (`flag-direct undirect`); the former files stay beside it as `*.old`.
 
+## Sorting  {#d-sort}
+
+Editing never changes a number or the order: a new row takes the next number. `sort`, a command, closes
+them up when it is asked for (decided with taro): the nodes `n1`, `n2` … in the order they stand in, then the
+arrows by the nodes they join, `f1`, `f2` …. Only such numbers change; a name of another form is somebody's.
+
+It is refused, and nothing changes, while a node is joined to nothing (it has only its identity, holds
+nothing and is in no container; compare `#d-connection-invariant`) or an arrow lacks an end, as when its
+node was deleted. The map names those rows and rings the nodes.
+
+What goes by the names follows: ends, containers, the views' places, the logged moves. Each sort's former and
+new names are kept in the map's config (`sorted`), so that a version reflected before it still compares.
+
 ## The lattice  {#d-lattices}
 
 `place` snaps the nodes to one lattice (one map, one lattice; shown in the map's def, `ui.md`):

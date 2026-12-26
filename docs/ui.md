@@ -171,6 +171,7 @@ colour, a rename, delete, relate, move — is resolved where it is seen: in the 
 cell) and in the **map** (select → verb). So the button and palette carry only map-level work:
 
 - choose the **view** — `plain`, or `direct` (reify / merge), computed from it (`ptopmap.md#d-views`);
+- **sort** — close up the numbers and the order (`ptopmap.md#d-sort`);
 - run the **pipeline** — `place` (lay out on the guide), `fit` — one
   step, or a sequence;
 - change the **guide** — the lattice (grid / honeycomb / concentric), a guide part

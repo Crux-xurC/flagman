@@ -111,6 +111,24 @@ defmodule FlagHub.Server do
     {:noreply, commit(st, FlagHub.Model.place(st.model, at, args["from"] || %{}))}
   end
 
+  # done, or refused with the rows to look at: either way the map says so
+  @impl true
+  def handle_cast({:event, %{"on" => "run", "verb" => "sort"}}, st) do
+    case FlagHub.Model.sort(st.model) do
+      {:ok, model, names} ->
+        same = model == st.model
+        st = if same, do: st, else: commit(st, model)
+        say(st, if(same, do: "sorted already", else: "sorted, #{map_size(names)} renamed"), [])
+        {:noreply, st}
+
+      {:error, alone, open} ->
+        why = for {text, [_ | _] = ids} <- [{"joined to nothing", alone}, {"arrows that lack an end", open}], do: "#{text}: #{few(ids)}"
+        say(st, "not sorted, #{Enum.join(why, "; ")}", alone)
+        tell(st, %{"pane" => "table", "on" => "select", "id" => hd(alone ++ open)})
+        {:noreply, st}
+    end
+  end
+
   # a new node: the hub names it, and tells both panes which it is
   @impl true
   def handle_cast({:event, %{"on" => "node.add", "at" => at}}, st) do
@@ -240,6 +258,14 @@ defmodule FlagHub.Server do
   defp save_beside(old, model) do
     if old.activity != model.activity, do: FlagHub.Model.write_activity(model)
     if old.cfg != model.cfg, do: FlagHub.Model.write_map(model)
+  end
+
+  # a word on what was asked, over the map, with the nodes it is about marked
+  defp say(st, text, marked), do: tell(st, %{"pane" => "map", "on" => "said", "text" => text, "mark" => marked})
+
+  defp few(ids) do
+    {shown, rest} = Enum.split(ids, 6)
+    Enum.join(shown, ", ") <> if(rest == [], do: "", else: " and #{length(rest)} more")
   end
 
   defp tell_dictionary(st, def_, focus) do

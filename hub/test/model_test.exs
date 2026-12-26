@@ -104,6 +104,51 @@ defmodule FlagHub.ModelTest do
     assert Model.add_arc(direct(model), "acc", "b") == nil
   end
 
+  test "sort closes up the numbers, and what goes by them follows" do
+    rows = [
+      %{"id" => "n3", "at" => [1, 1]}, %{"id" => "shop"}, %{"id" => "n7", "within" => "shop"}, %{"id" => "f2"},
+      %{"id" => "f9", "from" => "f2", "to" => "n7", "label" => "last"}, %{"id" => "go", "from" => "n7", "to" => "n3"},
+      %{"id" => "f5", "from" => "n3", "to" => "n7"}, %{"id" => "f4", "from" => "n3", "to" => "f2"}
+    ]
+
+    model = Model.load() |> Model.take_rows(rows) |> direct() |> Model.place(%{"f9" => [2, 2], "n7_merge" => [3, 3]}, %{"f9" => [1, 2]})
+    before = Model.shown(model)
+    {:ok, sorted, names} = Model.sort(model)
+    assert names == %{"n3" => "n1", "n7" => "n2", "f5" => "f1", "f9" => "f4", "f4" => "f3"}
+    assert ids(sorted.nodes) == ["n1", "shop", "n2", "f2"]
+    assert Enum.find(sorted.nodes, &(&1["id"] == "n2"))["within"] == "shop"
+    ends = for a <- sorted.cfg["arcs"], do: {a["id"], a["from"], a["to"]}
+    assert ends == [{"f1", "n1", "n2"}, {"f3", "n1", "f2"}, {"go", "n2", "n1"}, {"f4", "f2", "n2"}]
+    assert List.last(sorted.cfg["arcs"])["label"] == "last"
+    assert sorted.cfg["last"] == %{"n" => 2, "f" => 4}
+    assert [%{"names" => ^names}] = sorted.cfg["sorted"]
+    assert hd(sorted.activity)["id"] == "f4"
+
+    # the view is the same one, renamed, its places with it
+    after_ = Model.shown(sorted)
+    assert at(after_.nodes, "f4") == [2, 2] and at(after_.nodes, "n2_merge") == [3, 3]
+    assert length(after_.nodes) == length(before.nodes) and length(after_.arcs) == length(before.arcs)
+
+    # again, nothing
+    assert Model.sort(sorted) == {:ok, sorted, %{}}
+    save(sorted)
+    assert Model.load() == %{sorted | activity: []}
+    assert {_, "n3"} = Model.add_node(elem(Model.set_view(sorted, "plain"), 1), [0, 0])
+  end
+
+  test "sort is refused while a node is joined to nothing or an arrow lacks an end" do
+    fine = Model.load()
+    assert {:ok, ^fine, %{}} = Model.sort(fine)
+    {model, "n1"} = Model.add_node(fine, [1, 1])
+    assert Model.sort(model) == {:error, ["n1"], []}
+    # its own arrow is one; a container's part is joined to it
+    {own, "f4"} = Model.add_arc(model, "n1", "n1")
+    assert {:ok, _, %{}} = Model.sort(own)
+    assert {:ok, _, %{}} = Model.sort(Model.set_cell(model, "n1", "within", "b"))
+    gone = Enum.reject(Model.rows(fine), &(&1["id"] == "acc"))
+    assert Model.sort(Model.put_rows(fine, gone)) == {:error, [], ["f1"]}
+  end
+
   test "a store that direct was written over is plain again" do
     rows = ~s({"id":"a","from":"a","to":"a","at":[1,1]}\n{"id":"b","from":"b","to":"b","at":[5,1]}\n) <>
       ~s({"id":"f1","from":"f1","to":"f1","label":"go","color":"grey","derived":true,"at":[3,2]}\n) <>

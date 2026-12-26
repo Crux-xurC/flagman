@@ -102,6 +102,30 @@ struct MapConfig {
     cell: [f64; 2],
     #[serde(default)]
     arcs: Vec<ArcDef>,
+    /// the names each `sort` changed, oldest first
+    #[serde(default)]
+    sorted: Vec<Sorted>,
+}
+
+#[derive(serde::Deserialize)]
+struct Sorted {
+    time: u64,
+    /// former name to new one
+    names: HashMap<String, String>,
+}
+
+impl Sorted {
+    /// What `id` is called since; the merge before a node goes by the node's name.
+    fn name(&self, id: &str) -> String {
+        if let Some(new) = self.names.get(id) {
+            return new.clone();
+        }
+        let node = id.rfind("_merge").map(|i| id.split_at(i));
+        match node.and_then(|(node, rest)| Some((self.names.get(node)?, rest))) {
+            Some((new, rest)) => format!("{new}{rest}"),
+            None => id.to_string(),
+        }
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -288,7 +312,9 @@ struct Ui {
     /// `a`: the next click draws an arrow from the selected node.
     linking: bool,
     /// a word on the last key, shown until the next.
-    notice: Option<&'static str>,
+    notice: Option<String>,
+    /// the nodes the word is about, ringed red.
+    marked: Vec<String>,
     /// view transform: a pixel pan and a zoom (screen = world * zoom + pan).
     pan: (f64, f64),
     zoom: f64,
@@ -340,6 +366,7 @@ impl Ui {
             adding: false,
             linking: false,
             notice: None,
+            marked: Vec::new(),
             pan: (0.0, 0.0),
             zoom: 1.0,
             pointer: (0.0, 0.0),
@@ -454,9 +481,7 @@ impl Ui {
             None => version_seqs(&dir, &base).last().copied(),
         };
         self.moves_base = seq.and_then(|s| {
-            let made = std::fs::metadata(dir.join(format!("{base}.{s}.json"))).ok()?.modified().ok()?;
-            let ms = made.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
-            Some((s, ms as u64))
+            Some((s, made_at(&dir.join(format!("{base}.{s}.json")))?))
         });
     }
 
@@ -775,14 +800,14 @@ impl Ui {
         let selected = self.selected.clone();
         let adding = std::mem::take(&mut self.adding);
         let linking = std::mem::take(&mut self.linking);
-        self.notice = None;
+        self.quiet();
         match (key.to_lower().to_unicode(), key) {
             (Some('i' | 'a'), _) if self.cfg.view != "plain" => {
-                self.notice = Some("nodes and arrows are added on the plain map only (view: plain)");
+                self.notice = Some("nodes and arrows are added on the plain map only (view: plain)".into());
             }
             (Some('a'), _) => {
                 if selected.is_none() {
-                    self.notice = Some("a: select a node first, the arrow starts there");
+                    self.notice = Some("a: select a node first, the arrow starts there".into());
                 } else if self.moving.is_none() {
                     self.linking = self.hub.is_some();
                 }
@@ -828,7 +853,7 @@ impl Ui {
     /// A click on the map: it ends a move or an arrow, else makes a node while adding, else
     /// selects the node there (also while adding: none is put on another).
     fn click(&mut self, x: f64, y: f64) {
-        self.notice = None;
+        self.quiet();
         self.pointer = (x, y);
         if self.commit() {
             return;
@@ -850,6 +875,39 @@ impl Ui {
         if let Some(id) = hit {
             self.emit(json!({"pane": "map", "on": "select", "id": id}));
         }
+    }
+
+    fn quiet(&mut self) {
+        self.notice = None;
+        self.marked.clear();
+    }
+
+    /// A def came with more sorts than the `former` ones: what the window keeps by
+    /// name follows.
+    fn take_names(&mut self, former: usize) {
+        let new = self.cfg.sorted.split_off(former.min(self.cfg.sorted.len()));
+        for s in &new {
+            self.selected = self.selected.as_deref().map(|id| s.name(id));
+            if let Some(o) = &mut self.overlay {
+                o.map.rename(s);
+            }
+            if let Some(b) = self.before_place.take() {
+                self.before_place = Some(b.into_iter().map(|(id, at)| (s.name(&id), at)).collect());
+            }
+        }
+        self.cfg.sorted.extend(new);
+    }
+
+    /// Call what is here as the map does since `sorted`.
+    fn rename(&mut self, sorted: &Sorted) {
+        for n in &mut self.nodes {
+            n.id = sorted.name(&n.id);
+            n.within = n.within.as_deref().map(|w| sorted.name(w));
+        }
+        for a in &mut self.cfg.arcs {
+            (a.id, a.from, a.to) = (sorted.name(&a.id), sorted.name(&a.from), sorted.name(&a.to));
+        }
+        self.recompute_layout();
     }
 
     /// End a move where the node is now. False if none is under way.
@@ -1097,6 +1155,7 @@ fn draw_notes(ui: &Ui, cr: &Context, h: f64) {
     }
     if let Some(text) = ui
         .notice
+        .as_deref()
         .or(ui.adding.then_some("add: click to make a node, Esc to end"))
         .or(ui.linking.then_some("arrow: click by the node it goes to, Esc to cancel"))
     {
@@ -1118,6 +1177,7 @@ fn draw_notes(ui: &Ui, cr: &Context, h: f64) {
         draw_rings(ui, cr, &[to], (0.890, 0.698, 0.290));
         let _ = cr.restore();
     }
+    draw_marked(ui, cr);
     if ui.adding {
         // where the next click would make it
         cr.new_path();
@@ -1145,6 +1205,16 @@ fn draw_notes(ui: &Ui, cr: &Context, h: f64) {
             d.arcs_removed
         ));
     }
+}
+
+/// The nodes the hub's word is about, ringed.
+fn draw_marked(ui: &Ui, cr: &Context) {
+    let _ = cr.save();
+    cr.translate(ui.pan.0, ui.pan.1);
+    cr.scale(ui.zoom, ui.zoom);
+    draw_rings(ui, cr, &ui.marked, (0.898, 0.376, 0.376)); // red
+    let _ = cr.restore();
+    cr.set_source_rgb(0.890, 0.698, 0.290);
 }
 
 /// A logged move: an amber arrow from a dot where the node was to the rim of
@@ -1955,7 +2025,19 @@ fn version_items(ui: &Rc<RefCell<Ui>>, area: &DrawingArea) -> Vec<Item> {
 fn load_version(ui: &Ui, seq: u64) -> Result<Overlay, String> {
     let path = versions_dir().join(format!("{}.{seq}.json", version_base(ui)));
     let src = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-    overlay_from(&src, seq, &ui.font).map_err(|e| format!("{}: {e}", path.display()))
+    let mut version = overlay_from(&src, seq, &ui.font).map_err(|e| format!("{}: {e}", path.display()))?;
+    // sorted since it was made: by the names of now
+    let made = made_at(&path).unwrap_or(0);
+    for s in ui.cfg.sorted.iter().filter(|s| s.time > made) {
+        version.map.rename(s);
+    }
+    Ok(version)
+}
+
+/// When a file was made, in ms.
+fn made_at(path: &Path) -> Option<u64> {
+    let made = std::fs::metadata(path).ok()?.modified().ok()?;
+    Some(made.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
 }
 
 fn overlay_from(src: &str, seq: u64, font: &str) -> Result<Overlay, String> {
@@ -2175,6 +2257,14 @@ fn listen_hub(
                 area.queue_draw();
                 continue;
             }
+            // the hub's word on a command
+            if msg["pane"] == "map" && msg["on"] == "said" {
+                let mut u = ui.borrow_mut();
+                u.notice = msg["text"].as_str().map(String::from);
+                u.marked = serde_json::from_value(msg["mark"].clone()).unwrap_or_default();
+                area.queue_draw();
+                continue;
+            }
             let Ok(env) = serde_json::from_value::<HubEnvelope>(msg) else {
                 continue;
             };
@@ -2184,6 +2274,7 @@ fn listen_hub(
                 if u.moving.is_none() {
                     let cell = u.cell();
                     let other = u.cfg.view != env.def.cfg.view;
+                    let former = u.cfg.sorted.len();
                     u.cfg = env.def.cfg;
                     u.nodes = env.def.nodes;
                     u.activity = env.def.activity;
@@ -2194,6 +2285,7 @@ fn listen_hub(
                         u.before_place = None;
                         u.rebase_moves();
                     }
+                    u.take_names(former);
                     u.sync_overlay();
                     if let Some(sel) = u.selected.clone() {
                         if !u.nodes.iter().any(|n| n.id == sel) {
@@ -2851,6 +2943,27 @@ mod tests {
         ui.cfg.view = "direct".into();
         assert!(ui.key(a) && !ui.linking && ui.notice.is_some());
         assert!(said().is_null());
+    }
+
+    #[test]
+    fn a_sort_changes_names_and_nothing_in_a_comparison() {
+        let mut ui = row_map(&[("n3", 1.0), ("n7", 3.0), ("n7_merge", 4.0)], &[("n3", "n7")]);
+        let old = overlay_from(&snapshot_json(&ui), 1, "monospace").unwrap();
+        ui.overlay = Some(Box::new(old));
+        ui.selected = Some("n7".into());
+        ui.before_place = Some(HashMap::from([("n3".to_string(), None)]));
+        // n3 -> n1 frees no name for n7 -> n3: all at once
+        let sorted = || serde_json::from_str::<Sorted>(r#"{"time":5,"names":{"n3":"n1","n7":"n3"}}"#).unwrap();
+        ui.rename(&sorted());
+        ui.cfg.sorted.push(sorted());
+        ui.take_names(0);
+        assert_eq!(ui.nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["n1", "n3", "n3_merge"]);
+        assert_eq!((ui.selected.as_deref(), ui.cfg.sorted.len()), (Some("n3"), 1));
+        assert!(ui.before_place.as_ref().unwrap().contains_key("n1"));
+        assert_eq!(ui.diff_from(&ui.overlay.as_ref().unwrap().map), Diff::default());
+        // the same def again renames nothing twice
+        ui.take_names(1);
+        assert_eq!(ui.selected.as_deref(), Some("n3"));
     }
 
     #[test]

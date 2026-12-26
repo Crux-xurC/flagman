@@ -167,6 +167,9 @@ The **button** pane (`2.1.1`, was `command`) carries map-level commands (`D-butt
   hub runs `flag-direct` over it (on its shell's PATH, the flagman package) and broadcasts the relation and
   merge nodes with the rest, writing none of them. The map says when it shows a view
   (`ptopmap.md#d-views`);
+- `sort` — `run {verb: "sort"}`: the hub closes up the numbers, or refuses (`ptopmap.md#d-sort`). It answers
+  with a word for the map, `{"pane":"map","on":"said","text":…,"mark":[ids]}`: shown until the next key or
+  click, the marked nodes ringed red;
 - `grid` / `concentric` — `run {verb: "guide", args: {lattice}}`; the hub sets `cfg.lattice` and
   broadcasts. On **concentric** the window sizes the guide from the object count — `short = N + 2`
   rings, `short` dots each (decided with taro) — and draws the rings and dots (`guide.rs`). No node moves, and `m` / `c` work on
@@ -213,6 +216,5 @@ between the same two: then they are bent as little as will do (`window/src/route
 its text, a second head and a thick line are drawn. A region has its container's label for a title and
 holds the text of its nodes. A long id or label is broken into lines.
 Still to come: a sequence of commands in the catalog; honeycomb; adding words from the dictionary
-pane; a `sort` that closes up the numbers and refuses a node that is
-joined to nothing. The hub carries an arc's `dash` / `head` onto
+pane; deleting on the map (`x`). The hub carries an arc's `dash` / `head` onto
 the two arcs it is reified into (what leaves a merge node is shared, so it takes the defaults); `reflect` is window-local (the hub does not own the versions store yet).

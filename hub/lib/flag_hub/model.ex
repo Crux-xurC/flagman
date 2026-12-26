@@ -172,6 +172,81 @@ defmodule FlagHub.Model do
     {arcs, %{last | "f" => f}}
   end
 
+  # --- sort: the numbers closed up --------------------------------------------
+
+  @doc """
+  Close up the numbers (docs/ptopmap.md#d-sort): the nodes `n1`, `n2` ... in their
+  order, then the arrows, by the nodes they join, `f1`, `f2` ... Other names stay.
+  `{:ok, model, names}` with what each renamed one was called and is, or
+  `{:error, alone, open}` and nothing changed: the nodes that are joined to
+  nothing and in no container, and the arrows that lack an end.
+  """
+  def sort(model) do
+    arcs = whole_arcs(model)
+    open = for a <- model.cfg["arcs"] -- arcs, do: a["id"]
+
+    case {alone(model.nodes, arcs), open} do
+      {[], []} -> {:ok, closed_up(model, arcs), names(model, arcs)}
+      {alone, open} -> {:error, alone, open}
+    end
+  end
+
+  # An arrow back to its own node is one: only the identity is nothing.
+  defp alone(nodes, arcs) do
+    ids = MapSet.new(nodes, & &1["id"])
+    inside = for n <- nodes, n["within"] in ids, n["within"] != n["id"], id <- [n["id"], n["within"]], do: id
+    joined = MapSet.new(inside ++ for(a <- arcs, id <- [a["from"], a["to"]], do: id))
+    for n <- nodes, n["id"] not in joined, do: n["id"]
+  end
+
+  defp in_order(nodes, arcs) do
+    place = nodes |> Enum.with_index() |> Map.new(fn {n, i} -> {n["id"], i} end)
+    Enum.sort_by(arcs, &{place[&1["from"]], place[&1["to"]]})
+  end
+
+  # former name => new one, of those that change
+  defp names(model, arcs) do
+    groups = [{"n", model.nodes}, {"f", in_order(model.nodes, arcs)}]
+    counted? = fn letter, row -> is_binary(row["id"]) and row["id"] =~ ~r/^#{letter}\d+$/ end
+    kept = for {letter, rows} <- groups, r <- rows, !counted?.(letter, r), into: MapSet.new(), do: r["id"]
+
+    for {letter, rows} <- groups,
+        was = for(r <- rows, counted?.(letter, r), do: r["id"]),
+        free = Stream.iterate(1, &(&1 + 1)) |> Stream.map(&"#{letter}#{&1}") |> Stream.reject(&(&1 in kept)),
+        {old, new} <- Enum.zip(was, free),
+        old != new,
+        into: %{},
+        do: {old, new}
+  end
+
+  defp closed_up(model, arcs) do
+    names = names(model, arcs)
+    call = fn row, keys -> Map.new(row, fn {k, v} -> {k, if(k in keys, do: name(names, v), else: v)} end) end
+    nodes = Enum.map(model.nodes, &call.(&1, ["id", "within"]))
+    arcs = Enum.map(in_order(model.nodes, arcs), &call.(&1, ["id", "from", "to"]))
+    places = for {view, at} <- model.cfg["places"] || %{}, into: %{}, do: {view, Map.new(at, fn {id, v} -> {name(names, id), v} end)}
+
+    cfg = Map.merge(model.cfg, %{"arcs" => arcs, "last" => %{"n" => 0, "f" => 0}})
+    cfg = if places == %{}, do: cfg, else: Map.put(cfg, "places", places)
+
+    # a former version has the former names, and is compared by these
+    entry = %{"time" => System.os_time(:millisecond), "names" => names}
+    cfg = if names == %{}, do: cfg, else: Map.update(cfg, "sorted", [entry], &(&1 ++ [entry]))
+
+    model = %{model | nodes: nodes, activity: Enum.map(model.activity, &call.(&1, ["id"])), cfg: cfg}
+    put_in(model.cfg["last"], last_used(model, for(r <- nodes ++ arcs, do: r["id"])))
+  end
+
+  # the merge before a node is named after it, on a view
+  defp name(names, id) when is_binary(id) do
+    case Regex.run(~r/^(.+)(_merge(?:_\d+)?)$/, id) do
+      [_, node, rest] when is_map_key(names, node) -> names[node] <> rest
+      _ -> names[id] || id
+    end
+  end
+
+  defp name(_names, id), do: id
+
   @doc "Every row, as the file has them: the nodes, then the arcs."
   def rows(model) do
     Enum.map(model.nodes, &Map.merge(&1, %{"from" => &1["id"], "to" => &1["id"]})) ++ model.cfg["arcs"]
@@ -184,6 +259,7 @@ defmodule FlagHub.Model do
     arcs = for a <- shown.arcs, do: Map.new(a, &look/1)
     def_ = Map.merge(model.cfg, %{"view" => shown.view, "arcs" => arcs, "nodes" => shown.nodes, "activity" => moves})
     def_ = Map.drop(def_, ["places", "last"])
+    # (`sorted` goes along: the window reads a former version by it)
     can = if shown.view == "plain", do: ["node.move", "node.add", "arc.add", "select"], else: ["node.move", "select"]
     %{"pane" => "map", "rev" => rev, "def" => def_, "can" => can}
   end
