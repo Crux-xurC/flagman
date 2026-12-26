@@ -126,6 +126,21 @@ defmodule FlagHub.Server do
     end
   end
 
+  # a new arrow: the table goes to its row; the map stays with its node
+  @impl true
+  def handle_cast({:event, %{"on" => "arc.add", "from" => from, "to" => to}}, st) do
+    case FlagHub.Model.add_arc(st.model, from, to) do
+      nil ->
+        Logger.info("flag-hub: no arrow added")
+        {:noreply, st}
+
+      {model, id} ->
+        st = commit(st, model)
+        tell(st, %{"pane" => "table", "on" => "select", "id" => id})
+        {:noreply, st}
+    end
+  end
+
   # a node picked on the map: the table puts its cursor on the row
   @impl true
   def handle_cast({:event, %{"pane" => "map", "on" => "select", "id" => id}}, st) do

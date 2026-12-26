@@ -111,7 +111,7 @@ What the hub sends the map pane (the view of L2; the ring + id + colour glyph is
       { "from": "acc", "to": "place", "d": "M…", "dash": false, "head": true, "ticks": [[x, y]] }
     ]
   },
-  "can": ["node.move", "node.add", "select"]
+  "can": ["node.move", "node.add", "arc.add", "select"]
 }
 ```
 
@@ -144,7 +144,11 @@ selection** — not by a persistent, window-wide mode (`i` is the one that lasts
 - `m` — **move**: the node follows the pointer; a click or `Enter` commits `node.move {id, at}`,
   `Esc` cancels (live locally while dragging; the hub is written on commit);
 - `c` — **closest**: snap the node to the nearest lattice point — one `node.move {id, at}`;
-- later: `a` an arrow to the node nearest the next click, `x` delete … the same way.
+- `a` — **arrow**: the next click draws one from the selected node to the node nearest the click
+  (`arc.add {from, to}`); a dashed arrow shows which that is, `Esc` cancels. To itself only with the click
+  on it. The hub names it `f1`, `f2` … and the table goes to its row; the node stays selected, for another
+  `a`. Another arrow between the same two is drawn beside the first. On the plain map only, and with the hub;
+- later: `x` delete … the same way.
 
 The verbs are read **only while the map holds the selection / focus**, so they never collide with
 the terminal panes' own typing (VisiData, the dialogue). That is why it is select-then-verb and
@@ -213,7 +217,7 @@ over the plain one and sends what comes of it (`ptopmap.md#d-views`).
 
 ```json
 // hub → pane (a definition; rev lets the pane drop a stale draw)
-{ "pane": "map", "rev": 7, "def": { ... pane-specific ... }, "can": ["node.move", "node.add", "select"] }
+{ "pane": "map", "rev": 7, "def": { ... pane-specific ... }, "can": ["node.move", "node.add", "arc.add", "select"] }
 
 // pane → hub (an event)
 { "pane": "map", "on": "node.move", "id": "ord", "at": [8, 5] }

@@ -92,6 +92,18 @@ defmodule FlagHub.ModelTest do
     refute Map.has_key?(Model.map_message(model, 1)["def"], "last")
   end
 
+  test "an arrow is added between nodes that are there, each its own" do
+    {model, "f4"} = Model.add_arc(Model.load(), "acc", "place")
+    {model, "f5"} = Model.add_arc(model, "b", "b")
+    assert Enum.take(model.cfg["arcs"], -2) == [%{"id" => "f4", "from" => "acc", "to" => "place"}, %{"id" => "f5", "from" => "b", "to" => "b"}]
+    assert length(model.nodes) == 5
+    save(model)
+    assert Model.load() == model
+    assert Enum.all?(["f1", "f4", "f5"], &(&1 in ids(Model.shown(direct(model)).nodes)))
+    assert Model.add_arc(model, "acc", "nobody") == nil
+    assert Model.add_arc(direct(model), "acc", "b") == nil
+  end
+
   test "a store that direct was written over is plain again" do
     rows = ~s({"id":"a","from":"a","to":"a","at":[1,1]}\n{"id":"b","from":"b","to":"b","at":[5,1]}\n) <>
       ~s({"id":"f1","from":"f1","to":"f1","label":"go","color":"grey","derived":true,"at":[3,2]}\n) <>

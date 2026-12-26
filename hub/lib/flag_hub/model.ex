@@ -130,6 +130,20 @@ defmodule FlagHub.Model do
     end
   end
 
+  @doc """
+  A new arrow between two nodes, or from one to itself: `{model, id}`. Another
+  between the same two is another arrow. Nil on another view than the plain one.
+  """
+  def add_arc(model, from, to) do
+    ids = for n <- model.nodes, do: n["id"]
+
+    if view(model) == "plain" and from in ids and to in ids do
+      n = model.cfg["last"]["f"] + 1
+      model = put_in(model.cfg["last"]["f"], n)
+      {update_in(model.cfg["arcs"], &(&1 ++ [%{"id" => "f#{n}", "from" => from, "to" => to}])), "f#{n}"}
+    end
+  end
+
   defp node?(row), do: blank?(row["from"]) and blank?(row["to"]) or (row["id"] == row["from"] and row["id"] == row["to"])
   defp blank?(v), do: v in [nil, ""]
 
@@ -170,7 +184,7 @@ defmodule FlagHub.Model do
     arcs = for a <- shown.arcs, do: Map.new(a, &look/1)
     def_ = Map.merge(model.cfg, %{"view" => shown.view, "arcs" => arcs, "nodes" => shown.nodes, "activity" => moves})
     def_ = Map.drop(def_, ["places", "last"])
-    can = if shown.view == "plain", do: ["node.move", "node.add", "select"], else: ["node.move", "select"]
+    can = if shown.view == "plain", do: ["node.move", "node.add", "arc.add", "select"], else: ["node.move", "select"]
     %{"pane" => "map", "rev" => rev, "def" => def_, "can" => can}
   end
 

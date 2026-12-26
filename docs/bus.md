@@ -31,7 +31,7 @@ the others for free: live reflection, and several panes or windows on one model.
 The envelope and event are defined with the panes in `ui.md#the-pane-contract`:
 
 ```json
-{ "pane": "map", "rev": 7, "def": { ... }, "can": ["node.move", "node.add", "select"] }   // hub → pane
+{ "pane": "map", "rev": 7, "def": { ... }, "can": ["node.move", "node.add", "arc.add", "select"] }   // hub → pane
 { "pane": "map", "on": "node.move", "id": "ord", "at": [8, 5] }                 // pane → hub
 ```
 

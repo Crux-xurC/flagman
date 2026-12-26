@@ -9,14 +9,18 @@ const CLEAR: f64 = crate::NODE_R + 5.0;
 /// How far from the straight line its middle may go, tried in this order.
 const BENDS: [f64; 13] = [0.0, 14.0, 28.0, -28.0, 46.0, -46.0, 70.0, -70.0, 100.0, -100.0, 140.0, -140.0, 190.0];
 
+/// How far arcs between the same two nodes are apart.
+const STEP: f64 = 14.0;
+
 /// The line, centre to centre, as points along it.
 pub struct Route(Vec<Point>);
 
-/// From `p` to `q`, past `others`; `back` if there is an arc from `q` to `p` too.
-pub fn route(p: Point, q: Point, others: &[Point], back: bool) -> Route {
+/// From `p` to `q`, past `others`; `aside` of the straight line by so many steps,
+/// as there are other arcs between the two.
+pub fn route(p: Point, q: Point, others: &[Point], aside: usize) -> Route {
     let len = dist(p, q);
     if len < 1.0 {
-        return looped(p);
+        return looped(p, 1.0 + 0.35 * aside as f64);
     }
     // only a node near enough to be reached by some bend matters
     let near: Vec<Point> =
@@ -24,7 +28,10 @@ pub fn route(p: Point, q: Point, others: &[Point], back: bool) -> Route {
     let hits = |r: &Route| {
         near.iter().filter(|o| r.0.windows(2).any(|s| from_line(**o, s[0], s[1]) < CLEAR)).count()
     };
-    let tried = BENDS.iter().skip(back as usize).map(|b| bent(p, q, *b)).map(|r| (hits(&r), r));
+    // aside, all bend to one side: the arcs that come back have the other
+    let least = STEP * aside as f64;
+    let bends = BENDS.iter().copied().filter(|b| aside == 0 || *b > least);
+    let tried = std::iter::once(least).chain(bends).map(|b| bent(p, q, b)).map(|r| (hits(&r), r));
     let mut best: Option<(usize, Route)> = None;
     for (n, r) in tried {
         if best.as_ref().is_none_or(|(least, _)| n < *least) {
@@ -53,9 +60,9 @@ fn bent(p: Point, q: Point, by: f64) -> Route {
     Route((0..=24).map(at).collect())
 }
 
-/// Back to where it starts: a loop over the node.
-fn looped((x, y): Point) -> Route {
-    let r = crate::NODE_R;
+/// Back to where it starts: a loop over the node, the larger for another one.
+fn looped((x, y): Point, size: f64) -> Route {
+    let r = crate::NODE_R * size;
     let at = |i: i32| {
         let t = std::f64::consts::TAU * i as f64 / 24.0;
         (x + r * 0.85 * t.sin(), y - r * 1.25 * (1.0 - t.cos()))
@@ -140,24 +147,31 @@ mod tests {
     #[test]
     fn an_arc_is_straight_unless_a_node_or_its_return_is_in_the_way() {
         let (p, q) = ((0.0, 0.0), (300.0, 0.0));
-        assert_eq!(route(p, q, &[(150.0, 90.0)], false).0, [p, q]);
+        assert_eq!(route(p, q, &[(150.0, 90.0)], 0).0, [p, q]);
         for others in [vec![(150.0, 0.0)], vec![(100.0, 3.0), (200.0, -3.0)], vec![(150.0, 0.0), (150.0, -70.0)]] {
-            let r = route(p, q, &others, false);
+            let r = route(p, q, &others, 0);
             assert_eq!((r.0[0], *r.0.last().unwrap()), (p, q));
             for o in others {
                 assert!(r.0.windows(2).all(|s| from_line(o, s[0], s[1]) >= CLEAR));
             }
         }
         // there and back lie on two sides
-        let (there, back) = (route(p, q, &[], true).at(150.0).0, route(q, p, &[], true).at(150.0).0);
+        let (there, back) = (route(p, q, &[], 1).at(150.0).0, route(q, p, &[], 1).at(150.0).0);
         assert!(there.1 * back.1 < 0.0);
+        // and several lie apart, however many
+        let mut last = -20.0;
+        for n in 0..20 {
+            let y = -route(p, q, &[], n).at(route(p, q, &[], n).length() / 2.0).0.1;
+            assert!(y > last + 10.0);
+            last = y;
+        }
     }
 
     #[test]
     fn an_arc_ends_at_the_rims_and_a_loop_is_seen() {
-        let line = route((0.0, 0.0), (300.0, 0.0), &[], false).between(16.0, 22.0);
+        let line = route((0.0, 0.0), (300.0, 0.0), &[], 0).between(16.0, 22.0);
         assert!((line[0].0 - 16.0).abs() <= 1.0 && (line[line.len() - 1].0 - 278.0).abs() <= 1.0);
-        let r = route((5.0, 5.0), (5.0, 5.0), &[], false);
+        let r = route((5.0, 5.0), (5.0, 5.0), &[], 0);
         assert!(r.length() > 60.0 && r.between(16.0, 22.0).len() > 4);
     }
 }

@@ -285,6 +285,8 @@ struct Ui {
     move_from: Option<[f64; 2]>,
     /// `i`: each click makes a node, until Esc.
     adding: bool,
+    /// `a`: the next click draws an arrow from the selected node.
+    linking: bool,
     /// a word on the last key, shown until the next.
     notice: Option<&'static str>,
     /// view transform: a pixel pan and a zoom (screen = world * zoom + pan).
@@ -336,6 +338,7 @@ impl Ui {
             moving: None,
             move_from: None,
             adding: false,
+            linking: false,
             notice: None,
             pan: (0.0, 0.0),
             zoom: 1.0,
@@ -570,22 +573,46 @@ impl Ui {
 
     /// The way of each arc between its nodes' centres (none if one is not there).
     fn routes(&self) -> Vec<Option<route::Route>> {
+        self.routes_of(self.cfg.arcs.iter().map(|a| (a.from.as_str(), a.to.as_str())).collect())
+    }
+
+    fn routes_of(&self, arcs: Vec<(&str, &str)>) -> Vec<Option<route::Route>> {
         let parents = self.parents();
         let at: HashMap<&str, (f64, f64)> =
             self.nodes.iter().filter_map(|n| Some((n.id.as_str(), self.center(&n.id)?))).collect();
-        let ends = |a: &ArcDef| Some((*at.get(a.from.as_str())?, *at.get(a.to.as_str())?));
-        let back: HashSet<(&str, &str)> =
-            self.cfg.arcs.iter().map(|a| (a.to.as_str(), a.from.as_str())).collect();
-        let one = |a: &ArcDef| {
-            let (p, q) = ends(a)?;
+        let there: HashSet<(&str, &str)> = arcs.iter().copied().collect();
+        let mut before: HashMap<(&str, &str), usize> = HashMap::new();
+        let one = |from: &str, to: &str, aside: usize| {
+            let (p, q) = (*at.get(from)?, *at.get(to)?);
             let others: Vec<(f64, f64)> = at
                 .iter()
-                .filter(|(id, _)| **id != a.from && **id != a.to && !parents.contains(**id))
+                .filter(|(id, _)| **id != from && **id != to && !parents.contains(**id))
                 .map(|(_, c)| *c)
                 .collect();
-            Some(route::route(p, q, &others, back.contains(&(a.from.as_str(), a.to.as_str()))))
+            Some(route::route(p, q, &others, aside))
         };
-        self.cfg.arcs.iter().map(one).collect()
+        let mut routes = Vec::new();
+        for (from, to) in arcs {
+            let nth = before.entry((from, to)).or_default();
+            let back = from != to && there.contains(&(to, from));
+            routes.push(one(from, to, *nth + back as usize));
+            *nth += 1;
+        }
+        routes
+    }
+
+    /// Where the arrow being drawn would go: the node nearest the pointer. Back to
+    /// its own node only with the pointer on that.
+    fn link_target(&self) -> Option<String> {
+        let from = self.selected.as_ref().filter(|_| self.linking)?;
+        let (x, y) = self.to_world(self.pointer.0, self.pointer.1);
+        if self.hit(x, y).as_ref() == Some(from) {
+            return Some(from.clone());
+        }
+        let parents = self.parents();
+        let far = |id: &str| self.center(id).map_or(f64::MAX, |(cx, cy)| (cx - x).hypot(cy - y));
+        let others = self.nodes.iter().map(|n| &n.id).filter(|id| *id != from && !parents.contains(*id));
+        others.min_by(|a, b| far(a).total_cmp(&far(b))).cloned()
     }
 
     /// The arcs' texts, in lines, and where they go: each by its arc, near the
@@ -741,17 +768,27 @@ impl Ui {
     }
 
     /// A key on the map. For the selected node: m move, c snap to the guide, Enter
-    /// commit, Esc cancel. i: add nodes by clicks, until Esc, Enter or another verb.
+    /// commit, Esc cancel, a an arrow from it to the node nearest the next click.
+    /// i: add nodes by clicks, until Esc, Enter or another verb.
     /// False if it is none of these.
     fn key(&mut self, key: gtk::gdk::Key) -> bool {
         let selected = self.selected.clone();
         let adding = std::mem::take(&mut self.adding);
+        let linking = std::mem::take(&mut self.linking);
         self.notice = None;
         match (key.to_lower().to_unicode(), key) {
-            (Some('i'), _) => {
-                if self.cfg.view != "plain" {
-                    self.notice = Some("nodes are added on the plain map only (view: plain)");
+            (Some('i' | 'a'), _) if self.cfg.view != "plain" => {
+                self.notice = Some("nodes and arrows are added on the plain map only (view: plain)");
+            }
+            (Some('a'), _) => {
+                if selected.is_none() {
+                    self.notice = Some("a: select a node first, the arrow starts there");
                 } else if self.moving.is_none() {
+                    self.linking = self.hub.is_some();
+                }
+            }
+            (Some('i'), _) => {
+                if self.moving.is_none() {
                     self.adding = self.hub.is_some(); // it names and keeps them
                 }
             }
@@ -781,19 +818,25 @@ impl Ui {
                 self.commit();
             }
             _ => {
-                self.adding = adding;
+                (self.adding, self.linking) = (adding, linking);
                 return false;
             }
         }
         true
     }
 
-    /// A click on the map: it ends a move, else makes a node while adding, else
+    /// A click on the map: it ends a move or an arrow, else makes a node while adding, else
     /// selects the node there (also while adding: none is put on another).
     fn click(&mut self, x: f64, y: f64) {
         self.notice = None;
         self.pointer = (x, y);
         if self.commit() {
+            return;
+        }
+        if let (Some(to), Some(from)) = (self.link_target(), &self.selected) {
+            // the node stays selected, for another one
+            self.emit(json!({"pane": "map", "on": "arc.add", "from": from, "to": to}));
+            self.linking = false;
             return;
         }
         let (wx, wy) = self.to_world(x, y);
@@ -820,10 +863,10 @@ impl Ui {
     }
 
     /// The pointer is here (screen pixels); true if something is drawn at it: a node
-    /// being moved, or the one a click would make.
+    /// being moved, or what a click would make.
     fn point(&mut self, x: f64, y: f64) -> bool {
         self.pointer = (x, y);
-        let (Some(_), Some(id)) = (&self.moving, self.selected.clone()) else { return self.adding };
+        let (Some(_), Some(id)) = (&self.moving, self.selected.clone()) else { return self.adding || self.linking };
         let (wx, wy) = self.to_world(x, y);
         self.set_at(&id, self.px_at(wx, wy));
         true
@@ -1052,9 +1095,28 @@ fn draw_notes(ui: &Ui, cr: &Context, h: f64) {
         cr.move_to(10.0, h - 12.0);
         let _ = cr.show_text(&format!("view: {} (computed from the plain map)", ui.cfg.view));
     }
-    if let Some(text) = ui.notice.or(ui.adding.then_some("add: click to make a node, Esc to end")) {
+    if let Some(text) = ui
+        .notice
+        .or(ui.adding.then_some("add: click to make a node, Esc to end"))
+        .or(ui.linking.then_some("arrow: click by the node it goes to, Esc to cancel"))
+    {
         cr.move_to(10.0, h - 28.0);
         let _ = cr.show_text(text);
+    }
+    if let (Some(to), Some(from)) = (ui.link_target(), &ui.selected) {
+        // the arrow the next click would make, as it would lie
+        let mut arcs: Vec<_> = ui.cfg.arcs.iter().map(|a| (a.from.as_str(), a.to.as_str())).collect();
+        arcs.push((from, &to));
+        let _ = cr.save();
+        cr.translate(ui.pan.0, ui.pan.1);
+        cr.scale(ui.zoom, ui.zoom);
+        if let Some(Some(route)) = ui.routes_of(arcs).pop() {
+            cr.set_line_width(1.4);
+            cr.set_dash(&[4.0, 4.0], 0.0);
+            draw_line(cr, &route, false, true);
+        }
+        draw_rings(ui, cr, &[to], (0.890, 0.698, 0.290));
+        let _ = cr.restore();
     }
     if ui.adding {
         // where the next click would make it
@@ -1177,14 +1239,7 @@ fn draw_arc(cr: &Context, route: &route::Route, arc: &ArcDef, cell: f64) {
     if arc.dash {
         cr.set_dash(&[5.0, 4.0], 0.0);
     }
-    let tip = |head: bool| NODE_R + if head { 6.0 } else { 0.0 };
-    let line = route.between(tip(arc.both), tip(arc.head));
-    cr.new_path();
-    for (x, y) in &line {
-        cr.line_to(*x, *y);
-    }
-    let _ = cr.stroke();
-    cr.set_dash(&[], 0.0);
+    draw_line(cr, route, arc.both, arc.head);
 
     // ticks: one per cell crossed, a short perpendicular mark
     cr.set_line_width(1.4);
@@ -1197,11 +1252,22 @@ fn draw_arc(cr: &Context, route: &route::Route, arc: &ArcDef, cell: f64) {
         let _ = cr.stroke();
         d += cell;
     }
+}
 
-    if let (true, [.., p, q]) = (arc.head, line.as_slice()) {
+/// An arrow's line between the rims, as the pen is set, and its heads.
+fn draw_line(cr: &Context, route: &route::Route, both: bool, head: bool) {
+    let tip = |head: bool| NODE_R + if head { 6.0 } else { 0.0 };
+    let line = route.between(tip(both), tip(head));
+    cr.new_path();
+    for (x, y) in &line {
+        cr.line_to(*x, *y);
+    }
+    let _ = cr.stroke();
+    cr.set_dash(&[], 0.0);
+    if let (true, [.., p, q]) = (head, line.as_slice()) {
         draw_head(cr, *q, *p);
     }
-    if let (true, [p, q, ..]) = (arc.both, line.as_slice()) {
+    if let (true, [p, q, ..]) = (both, line.as_slice()) {
         draw_head(cr, *p, *q);
     }
 }
@@ -2123,7 +2189,7 @@ fn listen_hub(
                     u.activity = env.def.activity;
                     // a view has its own versions, moves and places
                     if other {
-                        u.adding = false;
+                        (u.adding, u.linking) = (false, false);
                         u.overlay = None;
                         u.before_place = None;
                         u.rebase_moves();
@@ -2132,6 +2198,7 @@ fn listen_hub(
                     if let Some(sel) = u.selected.clone() {
                         if !u.nodes.iter().any(|n| n.id == sel) {
                             u.selected = None;
+                            u.linking = false;
                         }
                     }
                     u.recompute_layout();
@@ -2148,7 +2215,7 @@ fn listen_hub(
             let mut u = ui.borrow_mut();
             u.hub = None;
             u.alone = true;
-            u.adding = false;
+            (u.adding, u.linking) = (false, false);
         }
         area.queue_draw();
     });
@@ -2752,6 +2819,38 @@ mod tests {
         // no hub to name it
         (ui.cfg.view, ui.hub) = (plain(), None);
         assert!(ui.key(key("i").unwrap()) && !ui.adding);
+    }
+
+    #[test]
+    fn an_arrow_goes_to_the_node_nearest_the_click() {
+        let mut ui = row_map(&[("a", 1.0), ("b", 3.0), ("c", 6.0)], &[("a", "b")]);
+        let (ours, hub) = UnixStream::pair().unwrap();
+        hub.set_nonblocking(true).unwrap();
+        ui.hub = Some(ours);
+        let mut hub = BufReader::new(hub);
+        let mut said = || {
+            let mut line = String::new();
+            let _ = hub.read_line(&mut line);
+            serde_json::from_str::<serde_json::Value>(&line).unwrap_or_default()
+        };
+        let a = gtk::gdk::Key::a;
+        assert!(ui.key(a) && !ui.linking && ui.notice.is_some(), "it needs a start");
+        ui.selected = Some("a".into());
+        let own = ui.center("a").unwrap();
+        // by b, by c, beside a itself (b is the nearest other), and on a
+        let b = ui.center("b").unwrap();
+        let clicks = [((b.0 + 30.0, b.1 + 40.0), "b"), ((5000.0, 0.0), "c"), ((own.0, own.1 + 30.0), "b"), (own, "a")];
+        for ((x, y), to) in clicks {
+            assert!(ui.key(a) && ui.linking && ui.point(x, y));
+            assert_eq!(ui.link_target().as_deref(), Some(to));
+            ui.click(x, y);
+            assert_eq!(said(), json!({"pane": "map", "on": "arc.add", "from": "a", "to": to}));
+            assert!(!ui.linking && ui.selected.as_deref() == Some("a"));
+        }
+        assert!(ui.key(a) && ui.key(gtk::gdk::Key::Escape) && ui.link_target().is_none());
+        ui.cfg.view = "direct".into();
+        assert!(ui.key(a) && !ui.linking && ui.notice.is_some());
+        assert!(said().is_null());
     }
 
     #[test]
