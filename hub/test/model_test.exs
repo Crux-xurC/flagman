@@ -411,6 +411,34 @@ defmodule FlagHub.ModelTest do
     assert %{"label" => "makes", "color" => "amber"} = Enum.find(shown.arcs, &(&1["id"] == "f2"))
   end
 
+  test "each row has a name of its own, whatever the table holds" do
+    model = Model.load()
+    rows = Model.rows(model)
+    put = fn id, more -> for r <- rows, do: if(r["id"] == id, do: Map.merge(r, more), else: r) end
+
+    # an id emptied: a node keeps its name, an arrow gets the next number, once
+    assert %{Model.put_rows(model, put.("ord", %{"id" => nil})) | activity: []} == model
+    now = Model.put_rows(model, put.("f1", %{"id" => ""}))
+    assert ids(now.cfg["arcs"]) == ["f5", "f2", "f3", "f4"] and now.cfg["last"]["f"] == 5
+    assert {_, "f6"} = Model.add_arc(now, "acc", "b")
+
+    # one name for two rows: the node keeps it, then the first
+    two = rows ++ [%{"id" => "f1"}, %{"id" => "f2", "from" => "b", "to" => "acc"}, %{"id" => "acc", "from" => "acc", "to" => "acc"}, %{"id" => nil}, %{"id" => 7}]
+    now = Model.put_rows(model, two)
+    assert ids(now.nodes) == ["acc", "place", "b", "ord", "svc", "f1", "n1", "n2", "7"]
+    assert ids(now.cfg["arcs"]) == ["f5", "f2", "f3", "f4", "f6"]
+    assert now.cfg["last"] == %{"n" => 2, "f" => 6}
+    assert {:error, ["f1", "n1", "n2", "7"], []} = Model.sort(now)
+
+    # a store that has two is mended when read, the file as it was kept
+    raw = Model.nodes_to_raw(rows ++ [%{"id" => "f1", "from" => "f1", "to" => "f1"}])
+    File.write!(Model.nodes_path(), raw)
+    for p <- [Model.plain_path(), Model.direct_path()], do: File.rm(p)
+    assert ids(Model.load().cfg["arcs"]) == ["f5", "f2", "f3", "f4"]
+    assert File.read!(Model.nodes_path() <> ".old") == raw
+    assert Model.load() == Model.load()
+  end
+
   test "deleting the rows resets the arcs too" do
     fresh = Model.load()
     model = direct(fresh)

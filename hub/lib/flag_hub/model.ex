@@ -44,7 +44,9 @@ defmodule FlagHub.Model do
       written(model)
     else
       # so has one that said containment in a column
-      if Enum.any?(rows, &(not blank?(&1["within"]))), do: keep_former()
+      # or one name for two rows
+      ids = for r <- rows, not blank?(r["id"]), do: r["id"]
+      if Enum.any?(rows, &(not blank?(&1["within"]))) or ids != Enum.uniq(ids), do: keep_former()
       take_rows(model, rows)
     end
     |> plain_again()
@@ -159,7 +161,8 @@ defmodule FlagHub.Model do
   still has the former one for its ends: what names it follows.
   """
   def take_rows(model, rows) do
-    rows = rows |> rename() |> contain()
+    rows = rows |> Enum.map(&names_as_text/1) |> rename() |> contain()
+    rows = own_names(rows, last_used(model, for(r <- rows, do: r["id"])))
     model = Map.put(model, :shifts, shifts(rows))
     rows = Enum.map(rows, &Map.drop(&1, @shifts))
     {nodes, arcs} = Enum.split_with(rows, &node?/1)
@@ -170,6 +173,35 @@ defmodule FlagHub.Model do
     nodes = Enum.map(nodes, &Map.drop(&1, ["from", "to"]))
     {arcs, last} = named(arcs, last_used(model, ids))
     %{model | nodes: nodes, cfg: Map.merge(model.cfg, %{"arcs" => arcs, "last" => last})}
+  end
+
+  # a name of digits may be typed, and saved, as a number
+  defp names_as_text(row) do
+    Map.new(row, fn {k, v} -> {k, if(k in ["id", "from", "to", "within"] and is_number(v), do: to_string(v), else: v)} end)
+  end
+
+  # Each row its own name, the nodes first: a node without one, or with another's, gets
+  # the next number; so does an arrow (`named/2`), if it has none here.
+  defp own_names(rows, last) do
+    {rows, {_, taken}} =
+      Enum.map_reduce(rows, {last["n"], MapSet.new()}, fn r, {n, taken} ->
+        cond do
+          not node?(r) -> {r, {n, taken}}
+          blank?(r["id"]) or r["id"] in taken -> {Map.merge(r, %{"id" => "n#{n + 1}", "from" => nil, "to" => nil}), {n + 1, taken}}
+          true -> {r, {n, MapSet.put(taken, r["id"])}}
+        end
+      end)
+
+    {rows, _} =
+      Enum.map_reduce(rows, taken, fn r, taken ->
+        cond do
+          node?(r) or blank?(r["id"]) -> {r, taken}
+          r["id"] in taken -> {Map.put(r, "id", nil), taken}
+          true -> {r, MapSet.put(taken, r["id"])}
+        end
+      end)
+
+    rows
   end
 
   # what `direct` has of its own in these rows, by id
@@ -253,6 +285,16 @@ defmodule FlagHub.Model do
   defp blank?(v), do: v in [nil, ""]
 
   defp rename(rows) do
+    # a node whose id was emptied keeps the name that its ends still say
+    there = for r <- rows, not blank?(r["id"]), into: MapSet.new(), do: r["id"]
+
+    rows =
+      for r <- rows do
+        if blank?(r["id"]) and not blank?(r["from"]) and r["from"] == r["to"] and r["from"] not in there,
+          do: Map.put(r, "id", r["from"]),
+          else: r
+      end
+
     ids = for r <- rows, node?(r), into: MapSet.new(), do: r["id"]
     # both ends one node that is not there: the row was that node
     new =
@@ -445,7 +487,8 @@ defmodule FlagHub.Model do
     were = MapSet.new(model.nodes, & &1["id"])
     keep = &if(&1["id"] in were, do: Map.merge(&1, %{"from" => &1["id"], "to" => &1["id"]}), else: &1)
     new = take_rows(model, Enum.map(rows, keep))
-    put_in(put_nodes(%{model | shifts: new.shifts}, new.nodes).cfg["arcs"], new.cfg["arcs"])
+    model = put_nodes(%{model | shifts: new.shifts}, new.nodes)
+    %{model | cfg: Map.merge(model.cfg, Map.take(new.cfg, ["arcs", "last"]))}
   end
 
   @doc "`put_rows/2` with rows of `map`'s file: `direct` keeps its own columns."

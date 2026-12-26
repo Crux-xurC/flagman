@@ -26,7 +26,8 @@ its arrow), and the map a quiver with its identities. So:
 - containment is an arrow too, marked `in` (`#d-containment-morphism`);
 - `direct` makes an arrow the node of its own id: `f1` gets its identity, and `A → f1 → B`.
 
-Ids are shared: no arrow has a node's. An arrow without one gets the next of `f1`, `f2` …, a new node of
+Ids are shared: no arrow has a node's. Of two rows with one id the node keeps it, else the first, and the other
+gets a number; a node whose id is emptied in the table keeps its name. An arrow without one gets the next of `f1`, `f2` …, a new node of
 `n1`, `n2` …; the number of a deleted one is not used again (`last`, in the map's config).
 A node is drawn as what it is, an arrow that goes once round and ends where it starts (`ui.md`).
 

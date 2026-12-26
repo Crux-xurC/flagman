@@ -1756,23 +1756,28 @@ type Item = (String, Box<dyn Fn()>);
 fn dropdown(title: &str, items: impl Fn() -> Vec<Item> + 'static) -> gtk::MenuButton {
     let mb = gtk::MenuButton::new();
     mb.set_label(title);
-    mb.set_create_popup_func(move |mb| {
-        let popover = gtk::Popover::new();
+    // one popover for good, filled anew each time it opens, and closed once the click
+    // on it has been handled
+    let popover = gtk::Popover::new();
+    mb.set_popover(Some(&popover));
+    popover.connect_show(move |popover| {
         let list = GtkBox::new(Orientation::Vertical, 2);
         for (label, act) in items() {
             let item = gtk::Button::with_label(&label);
             item.add_css_class("flat");
-            let popover = popover.downgrade();
+            let (popover, act) = (popover.downgrade(), Rc::new(act));
             item.connect_clicked(move |_| {
-                act();
-                if let Some(p) = popover.upgrade() {
-                    p.popdown();
-                }
+                let (popover, act) = (popover.clone(), act.clone());
+                glib::idle_add_local_once(move || {
+                    if let Some(p) = popover.upgrade() {
+                        p.popdown();
+                    }
+                    act();
+                });
             });
             list.append(&item);
         }
         popover.set_child(Some(&list));
-        mb.set_popover(Some(&popover));
     });
     mb.set_valign(gtk::Align::Start);
     mb
@@ -1918,21 +1923,23 @@ fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> GtkBox {
         });
     }
 
-    // versions also come from the button pane: look again when the pane is used
+    // versions also come from the button pane: look again when the pane is used.
+    // Not in the event itself: GTK is then telling the very rows that the pointer
+    // or the focus came to them, and ends the program if they are gone.
+    refresh();
+    let later: Rc<dyn Fn()> = Rc::new(move || {
+        let refresh = refresh.clone();
+        glib::idle_add_local_once(move || refresh());
+    });
     let enter = gtk::EventControllerMotion::new();
     {
-        let refresh = refresh.clone();
-        enter.connect_enter(move |_, _, _| refresh());
+        let later = later.clone();
+        enter.connect_enter(move |_, _, _| later());
     }
     b.add_controller(enter);
     let focus = gtk::EventControllerFocus::new();
-    {
-        let refresh = refresh.clone();
-        focus.connect_enter(move |_| refresh());
-    }
+    focus.connect_enter(move |_| later());
     b.add_controller(focus);
-
-    refresh();
     b
 }
 
