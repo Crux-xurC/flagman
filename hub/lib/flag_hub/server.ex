@@ -6,6 +6,7 @@ defmodule FlagHub.Server do
   - on a pane's connect it sends the current map `def`;
   - on a `node.move` it updates the model, writes the rows, and broadcasts a
     fresh `def` to every pane (the map's own echo is harmless);
+  - it watches the plain map's file too: rows edited there are edited in `map`;
   - it watches the node file; an external change (a VisiData save) is reloaded
     and broadcast too. The hub tells its own writes from outside ones by the raw
     text it last knows, so there is no loop;
@@ -54,7 +55,7 @@ defmodule FlagHub.Server do
         model = FlagHub.Model.load()
         raw = FlagHub.Model.read_nodes_raw()
         :timer.send_interval(@poll_ms, :poll)
-        {:ok, %{lsock: lsock, path: path, model: model, raw: raw, panes: [], rev: 1, cell: nil}}
+        {:ok, %{lsock: lsock, path: path, model: model, raw: raw, plain: FlagHub.Model.read_plain_raw(), panes: [], rev: 1, cell: nil}}
 
       {:error, reason} ->
         {:stop, {:listen_failed, path, reason}}
@@ -79,7 +80,7 @@ defmodule FlagHub.Server do
 
   @impl true
   def handle_cast({:event, %{"on" => "run", "verb" => "view", "args" => %{"view" => view}}}, st)
-      when view in ["plain", "direct"] do
+      when view in ["map", "direct"] do
     case FlagHub.Model.set_view(st.model, view) do
       {:ok, _} ->
         {:noreply, configure(st, "view", view)}
@@ -224,15 +225,35 @@ defmodule FlagHub.Server do
       rev = st.rev + 1
       broadcast(st.panes, model, rev)
       Logger.info("flag-hub: node file changed outside -> broadcast (rev #{rev})")
-      {:noreply, %{st | model: model, raw: raw, rev: rev}}
+      {:noreply, %{st | model: model, raw: raw, plain: keep_plain(st, model), rev: rev}}
     else
-      _ -> {:noreply, st}
+      _ -> {:noreply, poll_plain(st)}
     end
   end
 
-  defp completed?(rows, model) do
-    ends = fn rows -> for r <- rows, do: {r["id"], r["from"], r["to"], r["within"]} end
-    Enum.sort(ends.(rows)) != Enum.sort(ends.(FlagHub.Model.rows(model)))
+  # the plain map edited: `map` follows it, row by row
+  defp poll_plain(st) do
+    current = FlagHub.Model.read_plain_raw()
+
+    with true <- current != "" and current != st.plain,
+         {:ok, base} <- FlagHub.Model.safe_parse(current) do
+      Logger.info("flag-hub: the plain map changed outside")
+      rows = FlagHub.Model.follow(FlagHub.Model.rows(st.model), base)
+      commit(st, FlagHub.Model.put_rows(st.model, rows))
+    else
+      _ -> st
+    end
+  end
+
+  defp completed?(rows, model),
+    do: FlagHub.Model.ends(rows) != FlagHub.Model.ends(FlagHub.Model.rows(model))
+
+  # the plain map's file, if its rows changed
+  defp keep_plain(old, model) do
+    ends = &FlagHub.Model.ends(FlagHub.Model.rows(&1))
+    if ends.(old.model) != ends.(model) or FlagHub.Model.read_plain_raw() != old.plain,
+      do: FlagHub.Model.write_plain(model),
+      else: old.plain
   end
 
   # change one setting of the map: only the config is written
@@ -252,7 +273,7 @@ defmodule FlagHub.Server do
     rev = st.rev + 1
     broadcast(st.panes, model, rev)
     Logger.info("flag-hub: wrote rows, broadcast (rev #{rev})")
-    %{st | model: model, raw: raw, rev: rev}
+    %{st | model: model, raw: raw, plain: keep_plain(st, model), rev: rev}
   end
 
   defp save_beside(old, model) do

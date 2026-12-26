@@ -79,8 +79,7 @@ guard) and renders to SVG.
    - **Containment is a connection** (decided with taro): a source node's `within: P` is emitted
      as a bare arc `P → child` (the parent's inclusion morphism, `d-containment-morphism`), kept
      unreified and unmerged. As one of `P`'s arcs it takes a ring slot, so `place` can seat the
-     children around `P` by the same ring-split-into-N. The `within` field stays the source of
-     truth for write-back. References are **validated** (a dangling `within` errors); a derived
+     children around `P` by the same ring-split-into-N. (The source is now an arrow's row marked `in`.) References are **validated** (a dangling `within` errors); a derived
      node **inherits** a parent only when its two neighbours agree, as a drawing hint (no arc).
 
 **(b) The table → SVG command**
@@ -163,7 +162,7 @@ zooms with the wheel and pans with its scrollbars or a middle-button drag.
 The **button** pane (`2.1.1`, was `command`) carries map-level commands (`D-button-palette`,
 `D-pipeline-elixir`):
 
-- `view: plain` / `view: direct` — `run {verb: "view", args: {view}}`. The stored map is the plain one; the
+- `view: map` / `view: direct` — `run {verb: "view", args: {view}}`. The map stored is `map`, on the plain one; the
   hub runs `flag-direct` over it (on its shell's PATH, the flagman package) and broadcasts the relation and
   merge nodes with the rest, writing none of them. The map says when it shows a view
   (`ptopmap.md#d-views`);

@@ -54,17 +54,17 @@ defmodule FlagHub.ModelTest do
     assert at(shown.nodes, "f1") == [2, 2] and at(shown.nodes, "acc") == [9, 9]
     # taken back, a node is where the plain map has it
     assert at(Model.shown(Model.place(model, %{"acc" => nil}, %{})).nodes, "acc") == [1, 1]
-    {:ok, back} = Model.set_view(model, "plain")
-    assert Model.shown(back).nodes == plain.nodes
+    {:ok, back} = Model.set_view(model, "map")
+    assert Model.shown(back) == Model.shown(plain)
   end
 
   test "what is added to the plain map is in the view, the rest as it was" do
     before = Model.load() |> direct() |> Model.place(%{"f1" => [2, 2]}, %{})
-    rows = Model.rows(before) ++ [%{"id" => "n1"}, %{"id" => "f4", "from" => "ord", "to" => "n1"}]
+    rows = Model.rows(before) ++ [%{"id" => "n1"}, %{"id" => "f5", "from" => "ord", "to" => "n1"}]
     later = Model.put_rows(before, rows)
     {was, now} = {Model.shown(before), Model.shown(later)}
-    assert was.nodes -- now.nodes == [] and ids(now.nodes -- was.nodes) == ["n1", "f4"]
-    assert was.arcs -- now.arcs == [] and ids(now.arcs -- was.arcs) == ["ord_f4", "f4_n1"]
+    assert was.nodes -- now.nodes == [] and ids(now.nodes -- was.nodes) == ["n1", "f5"]
+    assert was.arcs -- now.arcs == [] and ids(now.arcs -- was.arcs) == ["ord_f5", "f5_n1"]
   end
 
   test "a node is added with an id only, and no number is used twice" do
@@ -73,10 +73,10 @@ defmodule FlagHub.ModelTest do
     {model, "n2"} = Model.add_node(model, [3, 3])
     save(model)
     # the last one deleted in the table, and the hub started again
-    gone = &Enum.reject(Model.rows(&1), fn r -> r["id"] in ["n2", "f3"] end)
+    gone = &Enum.reject(Model.rows(&1), fn r -> r["id"] in ["n2", "f4"] end)
     save(Model.put_rows(Model.load(), gone.(model)))
     model = Model.put_rows(Model.load(), gone.(Model.load()) ++ [%{"from" => "b", "to" => "n1"}])
-    assert List.last(model.cfg["arcs"])["id"] == "f4"
+    assert List.last(model.cfg["arcs"])["id"] == "f5"
     assert {_, "n3"} = Model.add_node(model, [1, 1])
 
     # numbers typed by hand count too, from the start on
@@ -93,13 +93,13 @@ defmodule FlagHub.ModelTest do
   end
 
   test "an arrow is added between nodes that are there, each its own" do
-    {model, "f4"} = Model.add_arc(Model.load(), "acc", "place")
-    {model, "f5"} = Model.add_arc(model, "b", "b")
-    assert Enum.take(model.cfg["arcs"], -2) == [%{"id" => "f4", "from" => "acc", "to" => "place"}, %{"id" => "f5", "from" => "b", "to" => "b"}]
+    {model, "f5"} = Model.add_arc(Model.load(), "acc", "place")
+    {model, "f6"} = Model.add_arc(model, "b", "b")
+    assert Enum.take(model.cfg["arcs"], -2) == [%{"id" => "f5", "from" => "acc", "to" => "place"}, %{"id" => "f6", "from" => "b", "to" => "b"}]
     assert length(model.nodes) == 5
     save(model)
     assert Model.load() == model
-    assert Enum.all?(["f1", "f4", "f5"], &(&1 in ids(Model.shown(direct(model)).nodes)))
+    assert Enum.all?(["f1", "f5", "f6"], &(&1 in ids(Model.shown(direct(model)).nodes)))
     assert Model.add_arc(model, "acc", "nobody") == nil
     assert Model.add_arc(direct(model), "acc", "b") == nil
   end
@@ -114,26 +114,26 @@ defmodule FlagHub.ModelTest do
     model = Model.load() |> Model.take_rows(rows) |> direct() |> Model.place(%{"f9" => [2, 2], "n7_merge" => [3, 3]}, %{"f9" => [1, 2]})
     before = Model.shown(model)
     {:ok, sorted, names} = Model.sort(model)
-    assert names == %{"n3" => "n1", "n7" => "n2", "f5" => "f1", "f9" => "f4", "f4" => "f3"}
+    assert names == %{"n3" => "n1", "n7" => "n2", "f5" => "f1", "f9" => "f5", "f4" => "f3", "f10" => "f4"}
     assert ids(sorted.nodes) == ["n1", "shop", "n2", "f2"]
-    assert Enum.find(sorted.nodes, &(&1["id"] == "n2"))["within"] == "shop"
+    assert Enum.find(elem(Model.held(sorted), 0), &(&1["id"] == "n2"))["within"] == "shop"
     ends = for a <- sorted.cfg["arcs"], do: {a["id"], a["from"], a["to"]}
-    assert ends == [{"f1", "n1", "n2"}, {"f3", "n1", "f2"}, {"go", "n2", "n1"}, {"f4", "f2", "n2"}]
+    assert ends == [{"f1", "n1", "n2"}, {"f3", "n1", "f2"}, {"f4", "shop", "n2"}, {"go", "n2", "n1"}, {"f5", "f2", "n2"}]
     assert List.last(sorted.cfg["arcs"])["label"] == "last"
-    assert sorted.cfg["last"] == %{"n" => 2, "f" => 4}
+    assert sorted.cfg["last"] == %{"n" => 2, "f" => 5}
     assert [%{"names" => ^names}] = sorted.cfg["sorted"]
-    assert hd(sorted.activity)["id"] == "f4"
+    assert hd(sorted.activity)["id"] == "f5"
 
     # the view is the same one, renamed, its places with it
     after_ = Model.shown(sorted)
-    assert at(after_.nodes, "f4") == [2, 2] and at(after_.nodes, "n2_merge") == [3, 3]
+    assert at(after_.nodes, "f5") == [2, 2] and at(after_.nodes, "n2_merge") == [3, 3]
     assert length(after_.nodes) == length(before.nodes) and length(after_.arcs) == length(before.arcs)
 
     # again, nothing
     assert Model.sort(sorted) == {:ok, sorted, %{}}
     save(sorted)
     assert Model.load() == %{sorted | activity: []}
-    assert {_, "n3"} = Model.add_node(elem(Model.set_view(sorted, "plain"), 1), [0, 0])
+    assert {_, "n3"} = Model.add_node(elem(Model.set_view(sorted, "map"), 1), [0, 0])
   end
 
   test "sort is refused while a node is joined to nothing or an arrow lacks an end" do
@@ -142,11 +142,54 @@ defmodule FlagHub.ModelTest do
     {model, "n1"} = Model.add_node(fine, [1, 1])
     assert Model.sort(model) == {:error, ["n1"], []}
     # its own arrow is one; a container's part is joined to it
-    {own, "f4"} = Model.add_arc(model, "n1", "n1")
+    {own, "f5"} = Model.add_arc(model, "n1", "n1")
     assert {:ok, _, %{}} = Model.sort(own)
-    assert {:ok, _, %{}} = Model.sort(Model.set_cell(model, "n1", "within", "b"))
+    {held, id} = Model.add_arc(model, "b", "n1")
+    assert {:ok, _, %{}} = Model.sort(Model.set_cell(held, id, "in", "true"))
     gone = Enum.reject(Model.rows(fine), &(&1["id"] == "acc"))
     assert Model.sort(Model.put_rows(fine, gone)) == {:error, [], ["f1"]}
+  end
+
+  test "the plain map is a file of three columns, and map stands on it" do
+    model = Model.load()
+    plain = Model.parse_nodes(Model.read_plain_raw())
+    assert Enum.all?(plain, &(Enum.sort(Map.keys(&1)) == ["from", "id", "to"]))
+    assert Model.ends(plain) == Model.ends(Model.rows(model)) and length(plain) == 9
+
+    # a row added, one gone, one renamed there: the others keep what map has
+    edited = for(r <- plain, r["id"] != "f3", do: if(r["id"] == "acc", do: %{r | "id" => "account"}, else: r)) ++ [%{"id" => "n1", "from" => "n1", "to" => "n1"}]
+    write = fn -> File.write!(Model.plain_path(), Model.nodes_to_raw(edited)) end
+    write.()
+    # (made later than map's file: edited with no hub there)
+    File.touch!(Model.nodes_path(), System.os_time(:second) - 10)
+    later = Model.load()
+    assert ids(later.nodes) == ["account", "place", "b", "ord", "svc", "n1"]
+    assert hd(later.nodes) == %{hd(model.nodes) | "id" => "account"}
+    assert List.last(later.nodes) == %{"id" => "n1"}
+    assert ids(later.cfg["arcs"]) == ["f1", "f2", "f4"] and hd(later.cfg["arcs"])["from"] == "account"
+    # both files say so now
+    assert Model.ends(Model.parse_nodes(Model.read_nodes_raw())) == Model.ends(Model.parse_nodes(Model.read_plain_raw()))
+    assert Model.load() == later
+
+    # the table saved with no hub there: its rows are the person's too
+    File.write!(Model.nodes_path(), Model.nodes_to_raw(Enum.reject(Model.rows(later), &(&1["id"] == "n1"))))
+    File.touch!(Model.plain_path(), System.os_time(:second) - 10)
+    assert "n1" not in ids(Model.load().nodes)
+    refute Model.read_plain_raw() =~ "n1"
+  end
+
+  test "containment said in a column becomes an arrow, the former file kept" do
+    old = ~s({"id":"a","from":"a","to":"a","label":"A"}\n{"id":"b","from":"b","to":"b","within":"a"}\n{"id":"f2","from":"b","to":"b"}\n)
+    File.write!(Model.nodes_path(), old)
+    model = Model.load()
+    assert model.cfg["arcs"] == [%{"id" => "f2", "from" => "b", "to" => "b"}, %{"id" => "f3", "from" => "a", "to" => "b", "in" => true}]
+    refute Model.read_nodes_raw() =~ "within"
+    assert File.read!(Model.nodes_path() <> ".old") == old
+    assert Model.load() == model
+    # typed in the table: the one arrow there is changes
+    typed = for r <- Model.rows(model), do: if(r["id"] == "b", do: Map.put(r, "within", "c"), else: r)
+    arcs = Model.put_rows(model, typed ++ [%{"id" => "c"}]).cfg["arcs"]
+    assert %{"id" => "f3", "from" => "c", "to" => "b", "in" => true} in arcs and length(arcs) == 2
   end
 
   test "a store that direct was written over is plain again" do
@@ -194,7 +237,7 @@ defmodule FlagHub.ModelTest do
     end
 
     assert moves.(model) == [{"f1", [2.5, 1], [3, 3]}, {"acc", [2, 2], [4, 4]}]
-    {:ok, plain} = Model.set_view(model, "plain")
+    {:ok, plain} = Model.set_view(model, "map")
     assert moves.(plain) == [{"acc", [1, 1], [2.0, 2.0]}, {"b", [1, 5], [0, 5]}]
 
     save(model)
@@ -217,25 +260,32 @@ defmodule FlagHub.ModelTest do
 
     assert words.("acc", "color") == ["blue", "green", "amber", "grey"]
     assert words.("acc", "label") == ["Invoice", "Account", "Order"]
-    assert words.("acc", "within") == ["", "place", "b", "ord", "svc"]
-    # not itself, nor what it holds
-    assert words.("svc", "within") == ["", "acc", "place", "b"]
+    # f4 is svc holding ord; svc holds all but itself
+    assert words.("f4", "from") == ["acc", "place", "b", "svc"]
+    assert words.("f4", "in") == ["true", ""]
     assert words.("acc", "id") == []
     assert FlagHub.Dictionary.definition(model, "nobody", "color") == nil
   end
 
   test "a node put in another container is there in the view" do
-    model = Model.load() |> direct() |> Model.set_cell("ord", "within", "b")
+    model = Model.load() |> direct() |> Model.set_cell("f4", "from", "b")
     pairs = Enum.map(Model.shown(model).arcs, &{&1["from"], &1["to"]})
     assert {"b", "ord"} in pairs and {"svc", "ord"} not in pairs
-    # a container that is not there is no error
-    assert Model.shown(Model.set_cell(model, "ord", "within", "gone")).view == "direct"
+    # a container that is not there is no error, and a second, or a ring, an arrow
+    assert Model.shown(Model.set_cell(model, "f4", "from", "gone")).view == "direct"
+    say = &Model.set_cell(elem(Model.add_arc(&1, &2, &3), 0), "f5", "in", "true")
+    {:ok, plain} = Model.set_view(model, "map")
+    for {p, c} <- [{"svc", "ord"}, {"ord", "b"}] do
+      {nodes, arcs} = Model.held(say.(plain, p, c))
+      assert for(n <- nodes, n["within"], do: {n["id"], n["within"]}) == [{"ord", "b"}]
+      assert {"f5", p, c} in for(a <- arcs, do: {a["id"], a["from"], a["to"]})
+    end
   end
 
   test "rows are written with their columns in one order" do
-    row = %{"zeta" => 1, "within" => "b", "at" => [1, 2], "id" => "a", "color" => "blue"}
+    row = %{"zeta" => 1, "in" => true, "at" => [1, 2], "id" => "a", "color" => "blue"}
     raw = Model.nodes_to_raw([row])
-    assert raw == ~s({"id":"a","color":"blue","at":[1,2],"within":"b","zeta":1}\n)
+    assert raw == ~s({"id":"a","color":"blue","at":[1,2],"in":true,"zeta":1}\n)
     assert Model.parse_nodes(raw) == [row]
   end
 
@@ -244,10 +294,10 @@ defmodule FlagHub.ModelTest do
     rows = Model.parse_nodes(raw)
     assert Enum.all?(rows, &(is_binary(&1["from"]) and is_binary(&1["to"])))
     assert for(%{"id" => i, "from" => i, "to" => i} <- rows, do: i) == ["acc", "place", "b", "ord", "svc"]
-    assert for(r <- rows, r["from"] != r["to"], do: {r["id"], r["from"], r["to"]}) == [{"f1", "acc", "place"}, {"f2", "place", "ord"}, {"f3", "b", "place"}]
+    assert for(r <- rows, r["from"] != r["to"], do: {r["id"], r["from"], r["to"]}) == [{"f1", "acc", "place"}, {"f2", "place", "ord"}, {"f3", "b", "place"}, {"f4", "svc", "ord"}]
     # an arrow to its own node is no node
-    back = Model.take_rows(Model.load(), rows ++ [%{"id" => "f4", "from" => "b", "to" => "b"}])
-    assert length(back.nodes) == 5 and length(back.cfg["arcs"]) == 4
+    back = Model.take_rows(Model.load(), rows ++ [%{"id" => "f5", "from" => "b", "to" => "b"}])
+    assert length(back.nodes) == 5 and length(back.cfg["arcs"]) == 5
   end
 
   test "a store with its arcs in the config is taken over once, the former files kept" do
@@ -275,7 +325,7 @@ defmodule FlagHub.ModelTest do
     model = Model.put_rows(Model.load(), renamed ++ typed)
 
     assert for(n <- model.nodes, do: n["id"]) == ["acc", "place", "b", "ord", "shop", "n1"]
-    assert Enum.find(model.nodes, &(&1["id"] == "ord"))["within"] == "shop"
+    assert Enum.find(elem(Model.held(model), 0), &(&1["id"] == "ord"))["within"] == "shop"
     assert %{"id" => "f8", "from" => "b", "to" => "n1"} in model.cfg["arcs"]
     shown = Model.map_message(model, 1)["def"]["arcs"]
     assert for(a <- shown, do: a["id"]) == ["f1", "f2", "f3", "f8"]
@@ -288,7 +338,7 @@ defmodule FlagHub.ModelTest do
     # a renamed node takes its arrows along
     renamed = Enum.map(rows, &if(&1["id"] == "place", do: %{&1 | "id" => "buy"}, else: &1))
     arcs = Model.put_rows(Model.load(), renamed).cfg["arcs"]
-    assert for(a <- arcs, do: {a["from"], a["to"]}) == [{"acc", "buy"}, {"buy", "ord"}, {"b", "buy"}]
+    assert for(a <- arcs, do: {a["from"], a["to"]}) == [{"acc", "buy"}, {"buy", "ord"}, {"b", "buy"}, {"svc", "ord"}]
   end
 
   test "an arrow's cells are edited like a node's, and its text goes to its node" do

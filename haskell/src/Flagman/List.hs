@@ -80,23 +80,23 @@ sorted d = d
 containers :: Diagram -> M.Map Text Text
 containers d = M.fromList [(arrTo a, arrFrom a) | a <- diaArrows d, arrMeaning a == Contains]
 
--- | The arrows between points, with the ids they get: @f1@, @f2@ … in the
--- source's order, past any that an object has.
-relations :: Diagram -> [(Text, Arrow)]
-relations d = zip free [a | a <- diaArrows d, arrMeaning a == Relates]
+-- | The arrows with the ids they get: @f1@, @f2@ … in the source's order, past any
+-- that an object has; the relations first, then what contains what.
+numbered :: Diagram -> [(Text, Arrow)]
+numbered d = zip free (said Relates ++ said Contains)
   where
+    said m = [a | a <- diaArrows d, arrMeaning a == m]
     taken = S.fromList (map objId (diaObjects d))
     free  = filter (`S.notMember` taken) ["f" <> T.pack (show n) | n <- [1 :: Int ..]]
 
 -- | JSON lines: the map's name, the objects, the arrows. Each but the first has
--- @id@, @from@ and @to@, all three the same for an object. A containment arrow is
--- written as the @within@ of what it leads to, its one place in every form.
+-- @id@, @from@ and @to@, all three the same for an object. A containment arrow
+-- is marked @in@, and comes after the others.
 encodeList :: Diagram -> BL.ByteString
-encodeList d = BL.concat (map line (header : map object (diaObjects d) ++ map arrow (relations d)))
+encodeList d = BL.concat (map line (header : map object (diaObjects d) ++ map arrow (numbered d)))
   where
     line e    = encodingToLazyByteString e <> "\n"
     header    = pairs ("map" .= diaName d)
-    parents   = containers d
 
     object :: Object -> Encoding
     object o = pairs $
@@ -105,16 +105,16 @@ encodeList d = BL.concat (map line (header : map object (diaObjects d) ++ map ar
         <> may "note" (objNote o)
         <> may "shape" (objShape o)
         <> flag "box" (objKind o == Box)
-        <> may "within" (M.lookup (objId o) parents)
         <> "line" .= fst (objPos o)
 
     arrow :: (Text, Arrow) -> Encoding
     arrow (i, a) = pairs $
       ends i (arrFrom a) (arrTo a)
+        <> flag "in" (arrMeaning a == Contains)
         <> may "label" (arrLabel a)
         <> flag "dash" (arrDash a)
         <> flag "thick" (arrThick a)
-        <> (if arrHead a then mempty else "head" .= False)
+        <> (if arrHead a || arrMeaning a == Contains then mempty else "head" .= False)
         <> flag "both" (arrBoth a)
         <> "line" .= fst (arrPos a)
 
@@ -132,6 +132,6 @@ toL0 d = L0
                      | (i, a) <- rels ]
   }
   where
-    rels    = relations d
+    rels    = [r | r@(_, a) <- numbered d, arrMeaning a == Relates]
     back i  = freshId (i <> "_back") (S.fromList (map objId (diaObjects d) ++ map fst rels))
     parents = containers d

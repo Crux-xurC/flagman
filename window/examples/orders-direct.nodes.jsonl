@@ -1,7 +1,7 @@
 {"id":"acc","from":"acc","to":"acc","label":"Account","color":"blue","at":[1,1]}
 {"id":"place","from":"place","to":"place","color":"green","at":[6,1]}
 {"id":"b","from":"b","to":"b","color":"grey","at":[1,6]}
-{"id":"ord","from":"ord","to":"ord","label":"Order","color":"blue","within":"svc","at":[9,6]}
+{"id":"ord","from":"ord","to":"ord","label":"Order","color":"blue","at":[9,6]}
 {"id":"svc","from":"svc","to":"svc","color":"grey","at":[9,6]}
 {"id":"acc_place","from":"acc_place","to":"acc_place","color":"grey","derived":true}
 {"id":"place_ord","from":"place_ord","to":"place_ord","color":"grey","derived":true}
@@ -12,3 +12,4 @@
 {"id":"place_ord_ord","from":"place_ord","to":"ord"}
 {"id":"b_b_place","from":"b","to":"b_place"}
 {"id":"b_place_place","from":"b_place","to":"place"}
+{"id":"f1","from":"svc","to":"ord","in":true}

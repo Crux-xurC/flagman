@@ -129,12 +129,15 @@ mod tests {
 
     const LIST: &str = r#"{"map":"m"}
 {"id":"p","from":"p","to":"p","label":"Outer","box":true,"line":1}
-{"id":"a","from":"a","to":"a","label":"A","shape":"round","within":"p","line":2}
-{"id":"q","from":"q","to":"q","label":"Inner","box":true,"within":"p","line":3}
-{"id":"b","from":"b","to":"b","within":"q","line":4}
+{"id":"a","from":"a","to":"a","label":"A","shape":"round","line":2}
+{"id":"q","from":"q","to":"q","label":"Inner","box":true,"line":3}
+{"id":"b","from":"b","to":"b","line":4}
 {"id":"c","from":"c","to":"c","line":5}
 {"id":"f1","from":"a","to":"b","label":"text","dash":true,"both":true,"line":6}
 {"id":"f2","from":"c","to":"c","thick":true,"line":7}
+{"id":"f3","from":"p","to":"a","in":true,"line":2}
+{"id":"f4","from":"p","to":"q","in":true,"line":3}
+{"id":"f5","from":"q","to":"b","in":true,"line":4}
 "#;
 
     #[test]

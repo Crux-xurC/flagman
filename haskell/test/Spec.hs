@@ -160,10 +160,11 @@ listChecks =
         == BL.unlines
              [ "{\"map\":\"m\"}"
              , "{\"id\":\"f1\",\"from\":\"f1\",\"to\":\"f1\",\"label\":\"F\",\"shape\":\"square\",\"line\":2}"
-             , "{\"id\":\"b\",\"from\":\"b\",\"to\":\"b\",\"within\":\"s\",\"line\":2}"
+             , "{\"id\":\"b\",\"from\":\"b\",\"to\":\"b\",\"line\":2}"
              , "{\"id\":\"s\",\"from\":\"s\",\"to\":\"s\",\"label\":\"s\",\"box\":true,\"line\":3}"
              , "{\"id\":\"f2\",\"from\":\"f1\",\"to\":\"b\",\"label\":\"go\",\"line\":2}"
              , "{\"id\":\"f3\",\"from\":\"b\",\"to\":\"b\",\"line\":6}"
+             , "{\"id\":\"f4\",\"from\":\"s\",\"to\":\"b\",\"in\":true,\"line\":4}"
              ])
   , ("two arrows between one pair are two nodes", fmap (map nodeId . l0Nodes) (fromMermaid "graph LR\na --> b\na --> b" >>= direct)
         == Right ["a", "b", "f1", "f2", "b_merge"])

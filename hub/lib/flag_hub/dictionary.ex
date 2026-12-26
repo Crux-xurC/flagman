@@ -2,8 +2,8 @@ defmodule FlagHub.Dictionary do
   @moduledoc """
   The candidates for one cell of the table (docs/ui.md, "The dictionary"): pure
   suggestions, chosen by a person. The source follows the cell's column: the
-  colours the map draws, the nodes that may contain this one or that an arrow may
-  join, or words.
+  colours the map draws, the nodes an arrow may join (or that may contain a
+  node), or words.
 
   Words come from `$FLAGMAN_DICT`, else `$XDG_DATA_HOME/flagman/dict.json`, in the
   shape of tezcatl's dictionary (`{"lists": {<name>: [{"word", "note"}]}}`, every
@@ -13,13 +13,13 @@ defmodule FlagHub.Dictionary do
   # the names the window's `rgb` knows
   @colours ["blue", "green", "amber", "grey"]
 
-  # an id is what arcs and `within` refer to, a place is the map's to give
+  # an id is what arcs refer to, a place is the map's to give
   @closed ["id", "from", "to", "at", "derived"]
 
   @doc "The dictionary pane's `def` for a cell, or nil if there is no such row."
   def definition(model, id, column) do
     with %{} = row <- Enum.find(FlagHub.Model.rows(model), &(&1["id"] == id)) do
-      {source, candidates} = if arrow?(row), do: for_arrow(model, column), else: candidates(model, id, column)
+      {source, candidates} = if arrow?(row), do: for_arrow(model, row, column), else: candidates(model, id, column)
 
       %{
         "id" => id,
@@ -33,29 +33,26 @@ defmodule FlagHub.Dictionary do
 
   defp arrow?(row), do: !(row["id"] == row["from"] and row["id"] == row["to"])
 
-  defp for_arrow(model, column) when column in ["from", "to"],
+  # what may contain a node is none that it contains
+  defp for_arrow(model, %{"in" => in?, "to" => id}, "from") when in? in [true, "true", "True"] do
+    {nodes, _} = FlagHub.Model.held(model)
+    inside = descendants(nodes, [id], MapSet.new())
+    {"nodes", for(n <- nodes, n["id"] not in inside, do: {n["id"], n["label"] || ""})}
+  end
+
+  defp for_arrow(model, _row, column) when column in ["from", "to"],
     do: {"nodes", for(n <- model.nodes, do: {n["id"], n["label"] || ""})}
 
-  defp for_arrow(_model, column) when column in ["dash", "thick", "both"],
+  defp for_arrow(_model, _row, column) when column in ["dash", "thick", "both", "in"],
     do: {"looks", [{"true", ""}, {"", "no"}]}
 
   # (the colour of its node, in the view that makes it one)
-  defp for_arrow(model, "color"), do: candidates(model, nil, "color")
-  defp for_arrow(model, "label"), do: candidates(model, nil, "label")
-  defp for_arrow(_model, _column), do: {"none", []}
+  defp for_arrow(model, _row, "color"), do: candidates(model, nil, "color")
+  defp for_arrow(model, _row, "label"), do: candidates(model, nil, "label")
+  defp for_arrow(_model, _row, _column), do: {"none", []}
 
   defp candidates(_model, _id, column) when column in @closed, do: {"none", []}
   defp candidates(_model, _id, "color"), do: {"colours", Enum.map(@colours, &{&1, ""})}
-
-  defp candidates(model, id, "within") do
-    inside = descendants(model.nodes, [id], MapSet.new())
-
-    parents =
-      for n <- model.nodes, !n["derived"], n["id"] not in inside, do: {n["id"], n["label"] || ""}
-
-    # the empty word takes the node out of its container
-    {"nodes", [{"", "no container"} | parents]}
-  end
 
   defp candidates(model, _id, column) do
     used = for n <- FlagHub.Model.rows(model), is_binary(n[column]), n[column] != "", do: {n[column], "used"}

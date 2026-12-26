@@ -61,12 +61,12 @@ canvas's objects in tezcatlipoca.
 |---|---|---|
 | `D-new-project` | a separate program, not a mode of tezcatlipoca | this file, below |
 | `D-identity` | every row is an arrow (`id`, `from`, `to`); a node is the one from itself to itself | `ptopmap.md#d-identity` |
-| `D-views` | the plain map is what is stored and edited; `direct` and the like are views, computed from it | `ptopmap.md#d-views` |
+| `D-views` | rows are edited in `map`, on the plain map; `direct` is a view, computed from it | `ptopmap.md#d-views` |
 | `D-sort` | numbers are closed up only by the `sort` command, which refuses a node joined to nothing | `ptopmap.md#d-sort` |
-| `D-complexify` | the plain map is `id`, `from`, `to`; a complexification adds columns, never rows, and independent ones compose (decided, not built) | `ptopmap.md#d-complexify` |
+| `D-complexify` | the plain map, `id`, `from`, `to`, is the base; a complexification (`map` the first) adds columns, never rows, and independent ones compose | `ptopmap.md#d-complexify` |
 | `D-uniform-node` | one node kind, one size; relations and merges are nodes | `ptopmap.md#d-uniform-node` |
 | `D-connection-invariant` | every node wired; no type needed | `ptopmap.md#d-connection-invariant` |
-| `D-containment-morphism` | `within` is an inclusion morphism = a connection | `ptopmap.md#d-containment-morphism` |
+| `D-containment-morphism` | containment is an inclusion morphism = an arrow, marked `in` | `ptopmap.md#d-containment-morphism` |
 | `D-provenance` | a node carries source/derived, not a type | `ptopmap.md#d-provenance` |
 | `D-pipeline` | import → direct → place → fit | `ptopmap.md#d-pipeline` |
 | `D-three-languages` | Haskell engine / Elixir hub / Rust window | this file, above |
@@ -109,7 +109,7 @@ no cross-language call to make. Done in `window/src/place.rs`: nodes that carry 
 the rest are placed (children on a ring around their parent, others at the average of their placed
 neighbours, isolated ones on a grid), computed each time the model changes, not stored.
 
-**The default sides.** A node's `within` arcs — its containment of children — seat **inside** the
+**The default sides.** A node's containment arcs — seat **inside** the
 circle (children nested within the parent's disk); every other arc — its relations to peers —
 seats **outside**. So containment radiates inward and relation outward, and the two never fight
 for the same slots. This is the default a map can later override.

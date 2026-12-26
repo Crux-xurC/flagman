@@ -96,8 +96,8 @@ struct MapConfig {
     #[serde(default)]
     #[allow(dead_code)]
     lattice: String,
-    /// which view of the plain map this is (`direct`); the hub makes it
-    #[serde(default = "plain")]
+    /// `map`, or a view computed from it by the hub (`direct`)
+    #[serde(default = "map")]
     view: String,
     cell: [f64; 2],
     #[serde(default)]
@@ -148,16 +148,23 @@ struct Node {
 
 /// The rows as the map takes them, the nodes and the arcs. Every row is an arrow;
 /// one from itself to itself, `id`, `from` and `to` all the same, is a node, and so
-/// is one with neither end (docs/ptopmap.md#d-identity). An arrow that lacks one
+/// is one with neither end (docs/ptopmap.md#d-identity). An arrow marked `in` is
+/// containment: the node it goes to is `within` the one it comes from. An arrow that lacks one
 /// end is not drawn yet.
 fn split_rows(rows: Vec<serde_json::Value>) -> Result<(Vec<Node>, Vec<ArcDef>), String> {
-    let (mut nodes, mut arcs) = (Vec::new(), Vec::new());
+    let (mut nodes, mut arcs) = (Vec::<Node>::new(), Vec::new());
+    let mut within: HashMap<String, String> = HashMap::new();
     for mut row in rows {
         let ends = ["from", "to"].map(|k| row[k].as_str().filter(|v| !v.is_empty()));
         let bad = |e: serde_json::Error, row: &serde_json::Value| format!("{e}: {row}");
         match (row["id"].as_str(), ends) {
             (_, [None, None]) => {}
             (Some(id), [Some(a), Some(b)]) if id == a && id == b => {}
+            // the first thing said to contain it does
+            (_, [Some(a), Some(b)]) if row["in"] == json!(true) && a != b && !within.contains_key(b) => {
+                within.insert(b.into(), a.into());
+                continue;
+            }
             (_, [Some(_), Some(_)]) => {
                 // the table gives every row every column: a blank says nothing
                 if let Some(row) = row.as_object_mut() {
@@ -169,6 +176,11 @@ fn split_rows(rows: Vec<serde_json::Value>) -> Result<(Vec<Node>, Vec<ArcDef>), 
             _ => continue,
         }
         nodes.push(Node::deserialize(&row).map_err(|e| bad(e, &row))?);
+    }
+    for n in &mut nodes {
+        if let Some(p) = within.remove(&n.id) {
+            n.within = Some(p);
+        }
     }
     Ok((nodes, arcs))
 }
@@ -281,8 +293,8 @@ struct Candidate {
 fn unnamed() -> String {
     "map".into()
 }
-fn plain() -> String {
-    "plain".into()
+fn map() -> String {
+    "map".into()
 }
 fn grey() -> String {
     "grey".into()
@@ -802,8 +814,8 @@ impl Ui {
         let linking = std::mem::take(&mut self.linking);
         self.quiet();
         match (key.to_lower().to_unicode(), key) {
-            (Some('i' | 'a'), _) if self.cfg.view != "plain" => {
-                self.notice = Some("nodes and arrows are added on the plain map only (view: plain)".into());
+            (Some('i' | 'a'), _) if self.cfg.view != "map" => {
+                self.notice = Some("nodes and arrows are added in the view `map` only".into());
             }
             (Some('a'), _) => {
                 if selected.is_none() {
@@ -1149,9 +1161,9 @@ fn draw_notes(ui: &Ui, cr: &Context, h: f64) {
         let _ = cr.show_text("no hub: commands do nothing, and moves are not saved");
     }
     cr.set_source_rgb(0.890, 0.698, 0.290);
-    if ui.cfg.view != "plain" {
+    if ui.cfg.view != "map" {
         cr.move_to(10.0, h - 12.0);
-        let _ = cr.show_text(&format!("view: {} (computed from the plain map)", ui.cfg.view));
+        let _ = cr.show_text(&format!("view: {} (computed from map)", ui.cfg.view));
     }
     if let Some(text) = ui
         .notice
@@ -2434,11 +2446,11 @@ fn reflect(ui: &mut Ui) -> Result<PathBuf, String> {
 }
 
 /// The stem of this map's version files: `flagman+<name>`, and the view if it is
-/// not the plain one.
+/// not `map`.
 fn version_base(ui: &Ui) -> String {
     let safe = |c: char| if c.is_alphanumeric() { c } else { '_' };
     let base = format!("flagman+{}", ui.cfg.name.chars().map(safe).collect::<String>());
-    if ui.cfg.view == "plain" { base } else { format!("{base}.{}", ui.cfg.view) }
+    if ui.cfg.view == "map" { base } else { format!("{base}.{}", ui.cfg.view) }
 }
 
 /// The existing version sequence numbers for `base`, ascending.
@@ -2631,7 +2643,7 @@ fn load_ui(nodes_path: &Path) -> (Ui, Option<BufReader<UnixStream>>) {
     if !arcs.is_empty() {
         cfg.arcs = arcs;
     }
-    cfg.view = plain(); // the others are the hub's to make
+    cfg.view = map(); // the others are the hub's to make
 
     let mut ui = Ui::new(cfg, nodes, font, None);
     ui.activity = std::fs::read_to_string(beside(nodes_path, "activity"))
@@ -2716,7 +2728,9 @@ mod tests {
         let (nodes, arcs) = rows(r#"{"id":"a","from":"a","to":"a","dash":null}
 {"id":"n1","from":null,"to":null}
 {"id":"f1","from":"a","to":"a","dash":null,"label":null,"head":null}
-{"id":"f2","from":"a","to":null}"#).unwrap();
+{"id":"f2","from":"a","to":null}
+{"id":"f3","from":"a","to":"n1","in":true}"#).unwrap();
+        assert_eq!((nodes[0].within.as_deref(), nodes[1].within.as_deref()), (None, Some("a")));
         assert_eq!(nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["a", "n1"]);
         assert_eq!(arcs.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["f1"]);
         assert!(arcs[0].head && !arcs[0].dash);
@@ -2909,7 +2923,7 @@ mod tests {
         ui.click(x, y);
         assert!(said().is_null() && ui.notice.is_none());
         // no hub to name it
-        (ui.cfg.view, ui.hub) = (plain(), None);
+        (ui.cfg.view, ui.hub) = (map(), None);
         assert!(ui.key(key("i").unwrap()) && !ui.adding);
     }
 
@@ -3089,12 +3103,12 @@ mod tests {
         // a view's versions are its own
         let dir = std::env::temp_dir().join(format!("flagman-views-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for (view, seq) in [("plain", 1), ("direct", 1), ("direct", 2)] {
+        for (view, seq) in [("map", 1), ("direct", 1), ("direct", 2)] {
             ui.cfg.view = view.into();
             std::fs::write(dir.join(format!("{}.{seq}.svg", version_base(&ui))), "").unwrap();
         }
         assert_eq!(version_seqs(&dir, &version_base(&ui)), [1, 2]);
-        ui.cfg.view = plain();
+        ui.cfg.view = map();
         assert_eq!(version_seqs(&dir, &version_base(&ui)), [1]);
         std::fs::remove_dir_all(dir).unwrap();
     }

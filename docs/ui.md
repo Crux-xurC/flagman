@@ -79,7 +79,8 @@ The dictionary is tezcatl's suggestion shell applied to the table (`tezcatl …#
 keys itself — the hub, which knows the layout, does.
 
 - **The source switches by the cell's column**: a `color` cell offers a colour palette;
-  `within` offers the nodes that may contain this one (not itself nor what it holds), or none;
+  an arrow's `from` and `to` offer the nodes, and for one marked `in` only those that may contain (not the
+  node itself nor what it holds);
   any other column offers the dictionary's words, then those the column already has. `id`, `at`
   and `derived` offer nothing. One source is shown at a time, named.
 - **The words** are in `$XDG_DATA_HOME/flagman/dict.json` (else `$FLAGMAN_DICT`), in the shape of
@@ -139,7 +140,7 @@ selection** — not by a persistent, window-wide mode (`i` is the one that lasts
 - `i` — **add**, with no node needed: each click on the map makes a node there (`node.add {at}`), until
   `Esc`, `Enter` or another verb; a click on a node selects that one. The hub names it `n1`, `n2` …, past the
   last number ever given on this map (`last`, in its config), and answers with `select`, so that it is the
-  selected one here and in the table, where its row has an id and nothing else. On the plain map only
+  selected one here and in the table, where its row has an id and nothing else. In the view `map` only
   (`ptopmap.md#d-views`), and only with the hub;
 - `m` — **move**: the node follows the pointer; a click or `Enter` commits `node.move {id, at}`,
   `Esc` cancels (live locally while dragging; the hub is written on commit);
@@ -147,7 +148,7 @@ selection** — not by a persistent, window-wide mode (`i` is the one that lasts
 - `a` — **arrow**: the next click draws one from the selected node to the node nearest the click
   (`arc.add {from, to}`); a dashed arrow shows which that is, `Esc` cancels. To itself only with the click
   on it. The hub names it `f1`, `f2` … and the table goes to its row; the node stays selected, for another
-  `a`. Another arrow between the same two is drawn beside the first. On the plain map only, and with the hub;
+  `a`. Another arrow between the same two is drawn beside the first. In the view `map` only, and with the hub;
 - deleting is not one: rows are deleted in the table (VisiData's `d`, then `Ctrl+S`).
 
 The verbs are read **only while the map holds the selection / focus**, so they never collide with
@@ -170,7 +171,7 @@ A command is a **verb** on a **target**, with **args**. The target is almost alw
 colour, a rename, delete, relate, move — is resolved where it is seen: in the **table** (edit a
 cell) and in the **map** (select → verb). So the button and palette carry only map-level work:
 
-- choose the **view** — `plain`, or `direct` (reify / merge), computed from it (`ptopmap.md#d-views`);
+- choose the **view** — `map`, or `direct` (reify / merge), computed from it (`ptopmap.md#d-views`);
 - **sort** — close up the numbers and the order (`ptopmap.md#d-sort`);
 - run the **pipeline** — `place` (lay out on the guide), `fit` — one
   step, or a sequence;
@@ -212,7 +213,7 @@ is reused — the palette shows the same catalog (and the versions) with a searc
 Haskell binaries (`flag-import`, `flag-direct`) over the model, triggers `place` / `fit` in the
 window, writes the store and broadcasts the new `def`. The window and table only send commands and
 render the result. `view: direct` does not change the map: the hub runs `flag-direct`
-over the plain one and sends what comes of it (`ptopmap.md#d-views`).
+over it and sends what comes of it (`ptopmap.md#d-views`).
 
 ## The pane contract
 

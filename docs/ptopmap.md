@@ -21,9 +21,9 @@ a row is an object of the comma category of the identity functor with itself (an
 its arrow), and the map a quiver with its identities. So:
 
 - an arrow is told from another between the same two nodes by its `id`, and keeps it when that is removed;
-- what a node says (`label`, `color`, `at`, `within`) is said on its identity, what an arrow says
-  (`label`, `dash`, `thick`, `both`, `head`) on the arrow;
-- `within` is the inclusion, an arrow too (`#d-containment-morphism`), written in short;
+- what a node says (`label`, `color`, `at`) is said on its identity, what an arrow says
+  (`label`, `dash`, `thick`, `both`, `head`, `in`) on the arrow;
+- containment is an arrow too, marked `in` (`#d-containment-morphism`);
 - `direct` makes an arrow the node of its own id: `f1` gets its identity, and `A → f1 → B`.
 
 Ids are shared: no arrow has a node's. An arrow without one gets the next of `f1`, `f2` …, a new node of
@@ -58,13 +58,15 @@ its containment of a child **is** a connection (`#d-containment-morphism`).
 
 ## Containment is a morphism  {#d-containment-morphism}
 
-`within: <parent-id>` reads as a morphism **parent → child**: the inclusion of the child in
-the parent. It counts as a connection, so a node that only contains others still satisfies
+It is a row like any arrow's, **parent → child**, marked `in`: the inclusion of the child in
+the parent. A node has one container and is in none that it holds; another arrow that says so is drawn as
+an arrow. It counts as a connection, so a node that only contains others still satisfies
 the invariant, and multi-scale falls out of it: a parent drawn at a higher altitude is one
 node of the usual size; open it and its children are the map one level down.
 
 In the source mermaid, containment may be written as a `subgraph`, or with set notation
-(`⊂`, `∈`) on a link; either maps to `within` (`#d-import`).
+(`⊂`, `∈`) on a link; either makes such an arrow (`#d-import`). A `within` column, as maps had it before, becomes the arrow when it
+is read. (What the hub hands the window's drawing and `flag-direct` still says `within`, on the child.)
 
 ## Provenance, not type  {#d-provenance}
 
@@ -89,11 +91,12 @@ the final cell.
   "nodes": [
     { "id": "acc",   "label": "Account", "color": "blue"  },
     { "id": "place",                     "color": "green" },
-    { "id": "ord",   "label": "Order",   "color": "blue",  "within": "svc" },
+    { "id": "ord",   "label": "Order",   "color": "blue" },
     { "id": "svc",   "label": "OrderService", "color": "grey" },
     { "id": "m1",                        "color": "green", "derived": true, "at": [120, 40] }
   ],
-  "arcs": [ {"id":"f1","from":"acc","to":"place"}, {"id":"f2","from":"place","to":"ord"} ]
+  "arcs": [ {"id":"f1","from":"acc","to":"place"}, {"id":"f2","from":"place","to":"ord"},
+            {"id":"f3","from":"svc","to":"ord","in":true} ]
 }
 ```
 
@@ -101,10 +104,9 @@ the final cell.
 - `label` — the full name (optional; for the table and a tooltip).
 - `color` — the node's colour, which carries its kind (the per-file / per-type colouring; cf.
   the image in `ui.md`).
-- `within` — the parent for the inclusion morphism (optional).
 - `derived` — present and true only for nodes a transform made.
 - `at` — optional seed `[x, y]`.
-- `arcs` — directed, with their ids and no looks. `[from, to]` will do in a map written by hand.
+- `arcs` — directed, with their ids and no looks; `in` marks containment. `[from, to]` will do in a map written by hand.
 
 An **icon** per node (a simpleicons / lucide glyph) was considered for the base and dropped as
 too heavy for a primordial type; it may return later as an optional glyph over the circle
@@ -118,8 +120,9 @@ each object and arrow, as `#d-identity` has them. Whatever the source format, th
 ```json
 {"map":"orders"}
 {"id":"svc","from":"svc","to":"svc","label":"Service","box":true,"line":4}
-{"id":"ord","from":"ord","to":"ord","label":"Order","note":"what it is","shape":"round","within":"svc","line":5}
+{"id":"ord","from":"ord","to":"ord","label":"Order","note":"what it is","shape":"round","line":5}
 {"id":"f1","from":"place","to":"ord","label":"makes","dash":true,"line":7}
+{"id":"f2","from":"svc","to":"ord","in":true,"line":5}
 ```
 
 `box` marks a `subgraph`. An arrow also has `thick`, `both` (a head at each end) or `"head": false` when it is drawn so.
@@ -129,8 +132,8 @@ For mermaid it is made in three stages:
 2. **Arrows** are found in what remains by several **methods**, whose results are composed: the
    links as drawn; containment, completed from what stands in which `subgraph`; and membership
    stated on a link (`a -->|∈| S`, also `⊂ ⊆ ∋ ⊃ ⊇`). An object has one container: the same one
-   from two methods is one arrow, a second one is dropped with a note. Containment is written as `within`.
-3. Both are **sorted** as in the source, and keep its line number.
+   from two methods is one arrow, a second one is dropped with a note. 
+3. Both are **sorted** as in the source, and keep its line number; containment is numbered after the others.
 
 A line that is not understood is an error with its number, and there is no result: nothing is lost in
 silence. An id that is only named in an arrow is noted, as a mistyped one would be. Colours and
@@ -152,7 +155,7 @@ Checked against mermaid's own parser, on real files and generated ones, it diffe
 
 Each step is a transform from one form to the next; the picture is the last.
 
-1. **import** — mermaid (a flowchart; a `subgraph` is `within`) or JSON → the object list
+1. **import** — mermaid (a flowchart; a `subgraph` contains) or JSON → the object list
    (`#d-import`) → **L0**.
 2. **`direct`** — a directed graph decides the flow direction, reifies edges into relation
    nodes, and inserts merge nodes where arcs converge (all `derived`). First rough
@@ -177,8 +180,7 @@ command** (the bus's tool protocol), not by flagman writing tezcatlipoca's files
 
 ## Complexification: columns, never rows  {#d-complexify}
 
-*Decided with taro; not built yet. What the program does today is in `#d-identity` and `#d-views`, and the
-differences are listed at the end.*
+*Decided with taro. The plain map and `map` are built; what is not yet so is listed at the end.*
 
 1. **The plain map is three columns**: `id`, `from`, `to`. It says what is joined to what, and nothing else.
    Containment is an arrow's row like any other; that it is one is said in an added column.
@@ -201,6 +203,24 @@ A  ── edit ──→  B
 A' ──────────→  B'
 ```
 
+**The plain map is the base, never what is left of a fuller one.** It has a file of its own and knows of no use
+made of it; no table with everything in it stands behind the others. What two give together is a new map, made from
+them: where only one of them changed a value (the places, say), that one's is taken.
+
+**`map`** (a provisional name) is the first complexification, and the one that is drawn: the plain map with places,
+names, colours and the arrows' looks.
+
+| file | what it has |
+|---|---|
+| `orders.plain.jsonl` | the plain map: `id`, `from`, `to` |
+| `orders.nodes.jsonl` | `map`: the same rows, all its columns, the plain ones too |
+
+The table shows **every column** of the complexification that is open, so that what changes along with an edit is seen;
+hiding some is VisiData's to do. A row added or deleted there, or on the map, is one of the plain map, and both files are
+written. The plain file may be edited itself: `map` follows, keeping what it has for each `id`. Edited while no hub ran,
+the file written last says which rows there are. A map from before is split so when the hub starts, its former files
+kept as `*.old`.
+
 As category theory: a complexification is a map over the plain one, two independent ones compose as their
 fibre product over what they share, and a person's edit is carried to it by the ids.
 
@@ -216,24 +236,23 @@ What a use keeps is its own choice, as with a map of the globe. Angles given for
 where arrows close a loop; a scale that differs across and down keeps no angles; polar coordinates only write the
 same places another way.
 
-**Not yet so in the program:** the rows hold more than the three columns, and `within` is a column; the hub adds
+**Not yet so in the program:** `map` is the only one kept, so nothing is composed; the hub adds
 rows for `direct` to what it sends the window (it stores none), and keeps absolute places for that view, which do not
-follow when the plain map's node is moved.
+follow when the node is moved in `map`.
 
-## The plain map and its views  {#d-views}
+## `map` and its views  {#d-views}
 
-What is stored is the **plain** map, as it was written or imported. It is the only one that is edited
-(decided with taro). Every other form is a **view**: a uniform transform, computed from the plain map
-each time it is shown and never written over it. `direct` is the first. So when a map `A` grows to `A'`,
+Rows are added in `map` only, which stands on the plain map (`#d-complexify`). `direct` is a
+**view**: a uniform transform, computed from `map` each time it is shown and never written over it. So when a map `A` grows to `A'`,
 its views follow by the same rule, and what was in a view of `A` is in that of `A'` under the same id.
 
 A view stores only which one is shown (`view`) and what a person set in it by hand: its **places**, by id
-(`"places": {"direct": {"f1": [3, 2]}}`, in the map's config). A node with none there stands where the plain
-map has it, and one that only the view has is seated by `place`. The logged moves and the reflected versions
-are a view's own too. Colour and text are the plain map's: those of an arrow go to its node in `direct`.
+(`"places": {"direct": {"f1": [3, 2]}}`, in the map's config). A node with none there stands where `map`
+has it, and one that only the view has is seated by `place`. The logged moves and the reflected versions
+are a view's own too. Colour and text are `map`'s: those of an arrow go to its node in `direct`.
 The lattice and the cell size are shared by all.
 
-A store from before the views, with `direct` written over it, is taken back to its plain map when the hub
+A store from before the views, with `direct` written over it, is taken back to what it was when the hub
 starts (`flag-direct undirect`); the former files stay beside it as `*.old`.
 
 ## Sorting  {#d-sort}
