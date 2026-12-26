@@ -55,7 +55,7 @@ defmodule FlagHub.ModelTest do
     assert Model.ends(rows) == Model.ends(Model.rows(map))
     assert for(r <- rows, do: Map.drop(r, ["node", "merge"])) == Model.rows(map)
     # an arrow has a node, f4 is containment; two arrive at place alone
-    assert for(%{"id" => id, "node" => by} <- rows, do: {id, by}) == [{"f1", [0, 1.5]}, {"f2", [0, 0]}, {"f3", [0, 0]}]
+    assert for(%{"id" => id, "node" => by} <- rows, do: {id, by}) == [{"f1", [0, 1.5]}, {"f2", nil}, {"f3", nil}]
     assert for(%{"id" => id, "merge" => by} <- rows, do: {id, by}) == [{"place", [1, 0]}]
     assert Model.parse_nodes(Model.read_direct_raw()) == rows
     refute Model.read_nodes_raw() =~ ~r/node"|merge/
@@ -98,6 +98,44 @@ defmodule FlagHub.ModelTest do
     refute Model.read_nodes_raw() =~ ~s("f3")
   end
 
+  test "what the window computed is in the table's files, and never read back" do
+    model = Model.load()
+    drawn = %{"acc" => %{"at_" => [1, 1], "node_at_" => [9, 9], "label" => "no"}, "f1" => %{"node_at_" => [2, 1]}, "place" => %{"at_" => [4, 1], "merge_at_" => [3, 2]}}
+    # `map` has `at_` alone; `direct` that and its own
+    map = Model.draw(model, drawn)
+    Model.write_nodes(map)
+    row = fn raw, id -> raw |> String.split("\n", trim: true) |> Enum.map(&JSON.decode!/1) |> Enum.find(&(&1["id"] == id)) end
+    assert %{"at" => [1, 1], "at_" => [1, 1], "label" => "Account"} = acc = row.(Model.read_nodes_raw(), "acc")
+    refute Map.has_key?(acc, "node_at_")
+    assert %{"at_" => nil} = row.(Model.read_nodes_raw(), "b")
+    refute Map.has_key?(row.(Model.read_nodes_raw(), "f1"), "at_")
+
+    direct = Model.draw(direct(model), drawn)
+    Model.write_direct(direct)
+    assert %{"node" => nil, "node_at_" => [2, 1]} = row.(Model.read_direct_raw(), "f1")
+    assert %{"merge" => nil, "merge_at_" => [3, 2], "at_" => [4, 1]} = row.(Model.read_direct_raw(), "place")
+    # f4 is containment, and has none
+    refute Map.has_key?(row.(Model.read_direct_raw(), "f4"), "node_at_")
+
+    # typed over, it says nothing; a file that has it so is known to be wrong
+    typed = String.replace(Model.read_nodes_raw(), ~s("at_":[1,1]), ~s("at_":[7,7]))
+    assert Model.parse_nodes(typed) == Model.rows(model)
+    assert Model.says?(Model.read_nodes_raw(), Model.table_rows(map, "map"))
+    refute Model.says?(typed, Model.table_rows(map, "map"))
+    assert Model.load() == model
+    assert FlagHub.Dictionary.definition(model, "acc", "at_")["candidates"] == []
+    refute JSON.encode!(Model.map_message(direct, 1)) =~ "at_"
+  end
+
+  test "a use says what it adds, and stands on what is there" do
+    assert for(u <- FlagHub.Uses.chain("direct"), do: u["name"]) == ["map", "direct"]
+    for u <- FlagHub.Uses.chain("direct") do
+      assert Enum.all?(Map.keys(u["shown"]), &FlagHub.Uses.computed?/1)
+      refute Enum.any?(Map.keys(u["columns"]), &FlagHub.Uses.computed?/1)
+      assert Enum.all?(Map.values(u["columns"]) ++ Map.values(u["shown"]), &(&1["for"] in ["node", "arrow", "row", "relation", "merged", "map"]))
+    end
+  end
+
   test "deleting a node takes its arrows, an arrow itself alone" do
     model = shift(Model.load(), "f1", {"f1", "node"}, [1, 1])
     {less, gone} = Model.delete(model, ["place"])
@@ -131,7 +169,7 @@ defmodule FlagHub.ModelTest do
     later = Model.put_map_rows(before, rows)
     {was, now} = {Model.shown(before), Model.shown(later)}
     assert was.nodes -- now.nodes == [] and ids(now.nodes -- was.nodes) == ["n1"]
-    assert was.arcs -- now.arcs == [] and now.arcs -- was.arcs == [%{"id" => "f5", "from" => "ord", "to" => "n1", "node" => [0, 0]}]
+    assert was.arcs -- now.arcs == [] and now.arcs -- was.arcs == [%{"id" => "f5", "from" => "ord", "to" => "n1", "node" => nil}]
   end
 
   test "a node is added with an id only, and no number is used twice" do

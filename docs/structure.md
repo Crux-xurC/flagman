@@ -64,7 +64,7 @@ canvas's objects in tezcatlipoca.
 | `D-views` | rows are edited in `map`, on the plain map; `direct` stands on `map` with two columns more and no rows, and follows it | `ptopmap.md#d-views` |
 | `D-sort` | numbers are closed up only by the `sort` command, which refuses a node joined to nothing | `ptopmap.md#d-sort` |
 | `D-complexify` | the plain map, `id`, `from`, `to`, is the base; a complexification (`map` the first) adds columns, never rows, and independent ones compose | `ptopmap.md#d-complexify` |
-| `D-adjoint` | a use adds empty columns (left adjoint to forgetting them); what a person gave and what is computed from it are kept apart (decided, not built) | `ptopmap.md#d-adjoint` |
+| `D-adjoint` | a use adds empty columns (left adjoint to forgetting them); what a person gave and what is computed from it are kept apart (`window/uses.json`) | `ptopmap.md#d-adjoint` |
 | `D-uniform-node` | one node kind, one size; relations and merges are nodes | `ptopmap.md#d-uniform-node` |
 | `D-connection-invariant` | every node wired; no type needed | `ptopmap.md#d-connection-invariant` |
 | `D-containment-morphism` | containment is an inclusion morphism = an arrow, marked `in` | `ptopmap.md#d-containment-morphism` |

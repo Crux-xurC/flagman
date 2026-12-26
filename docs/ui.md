@@ -154,7 +154,8 @@ selection** — not by a persistent, window-wide mode (`i` is the one that lasts
   In the view `map` only, and with the hub. A container is a region and cannot be selected: it goes in the table.
 
 In the **table** `d`, `x` and `Del` delete the row by the same event, at the first press and at once on the map; `gd`, `gx`
-and `gDel` the selected rows. (VisiData's own would leave the file as it was, or clear one cell.) The command
+and `gDel` the selected rows. (VisiData's own would leave the file as it was, or clear one cell.) While a cell is being typed the table does not reload, and
+the value goes to the row of the same `id` as the file then is, so a change on the map meanwhile is kept too. The command
 `delete: undo` brings the last deletion back, and then the one before, until the map is sorted or the hub ends.
 
 A click on an arrow's line selects the arrow (in `direct`, its node), here and in the table.

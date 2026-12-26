@@ -36,7 +36,7 @@
         src = pkgs.lib.fileset.toSource {
           root = ./.;
           fileset = pkgs.lib.fileset.unions
-            [ ./hub/mix.exs ./hub/lib ./hub/test ./window/examples ];
+            [ ./hub/mix.exs ./hub/lib ./hub/test ./window/examples ./window/uses.json ];
         };
         nativeBuildInputs = [ pkgs.elixir pkgs.makeWrapper engine ];
         buildInputs = [ pkgs.erlang ]; # the escript's interpreter
@@ -64,7 +64,7 @@
         src = pkgs.lib.fileset.toSource {
           root = ./window;
           fileset = pkgs.lib.fileset.unions (map (f: ./window + "/${f}")
-            [ "Cargo.toml" "Cargo.lock" "src" "examples" "visidata" "commands.json" ]);
+            [ "Cargo.toml" "Cargo.lock" "src" "examples" "visidata" "commands.json" "uses.json" ]);
         };
         cargoLock.lockFile = ./window/Cargo.lock;
         nativeBuildInputs = [ pkgs.pkg-config pkgs.wrapGAppsHook4 ];

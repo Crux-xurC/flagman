@@ -241,7 +241,7 @@ same places another way.
 
 ## A use as an adjunction: what is given, what is shown  {#d-adjoint}
 
-*Decided with taro; not built yet.*
+*Decided with taro. `map` and `direct` are so, by `window/uses.json`; the next uses are not built yet.*
 
 ```
         F: add the columns, all empty
@@ -290,8 +290,8 @@ The plain map has no shown column, and what is typed in `id`, `from` and `to` is
              "merge_at_": {"for": "merged",   "fn": "midway", "of": ["at_", "merge"]}}}
 ```
 
-`at` is empty already where no one gave it, and `place` says where the node is drawn, though no `at_` shows it yet. `direct` is not yet: it writes `[0,0]`
-where nothing was moved.
+The window computes, for it draws; it says the values to the hub (`shown`), which writes them in the table's files. With no window
+open they stay as they were. A new use needs its entry in `window/uses.json`, and a function if none there will do.
 
 ## `map` and `direct`  {#d-views}
 
@@ -304,7 +304,7 @@ in the same way: a file of its own, `orders.direct.jsonl`, with every row and co
 | `merge` | the row of a node at which two or more arrows arrive | the point before it where they meet, `B_merge` |
 
 The value is how far a person moved that point, in cells, from where it stands by itself: between what it joins.
-So it follows when these are moved. Its rule fills the columns (`[0,0]`), also for what is added to `map` later; what
+So it follows when these are moved. The columns are empty until then, and `node_at_` and `merge_at_` say where the point is drawn; what
 was moved by hand stays under its `id`. The halves of the arrows and the merges are no rows: the window draws them.
 
 Everything else is `map`'s, so a node moved while `direct` is shown is moved in `map` (`place` too). The table has the

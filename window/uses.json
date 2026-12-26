@@ -1,0 +1,27 @@
+[
+  { "name": "map", "on": "plain",
+    "columns": {
+      "at":    { "for": "node" },
+      "label": { "for": "row" },
+      "color": { "for": "row" },
+      "in":    { "for": "arrow" },
+      "dash":  { "for": "arrow" },
+      "thick": { "for": "arrow" },
+      "both":  { "for": "arrow" },
+      "head":  { "for": "arrow" },
+      "cell":    { "for": "map" },
+      "lattice": { "for": "map" }
+    },
+    "shown": {
+      "at_": { "for": "node", "fn": "place", "of": ["at"] }
+    } },
+  { "name": "direct", "on": "map",
+    "columns": {
+      "node":  { "for": "relation" },
+      "merge": { "for": "merged" }
+    },
+    "shown": {
+      "node_at_":  { "for": "relation", "fn": "midway", "of": ["at_", "node"] },
+      "merge_at_": { "for": "merged",   "fn": "midway", "of": ["at_", "merge"] }
+    } }
+]

@@ -86,6 +86,7 @@ paned > separator { background-color: #16241d; min-width: 3px; min-height: 3px; 
 const EMBEDDED_MAP: &str = include_str!("../examples/orders.map.json");
 const EMBEDDED_NODES: &str = include_str!("../examples/orders.nodes.jsonl");
 const EMBEDDED_VD: &str = include_str!("../visidata/flagman_vd.py");
+const USES: &str = include_str!("../uses.json");
 const EMBEDDED_COMMANDS: &str = include_str!("../commands.json");
 
 // --- the canonical store (docs/ui.md's map def, split for editing) ----------
@@ -147,9 +148,9 @@ struct Node {
     /// a blank, and only `true` says yes.
     #[serde(default)]
     derived: serde_json::Value,
-    /// in `direct`: two or more arrows arrive, and meet before it, this far from
-    /// where that would be
-    #[serde(default, deserialize_with = "typed_place")]
+    /// in `direct`: two or more arrows arrive (the column is there, if empty), and meet
+    /// before it, this far from where that would be
+    #[serde(default, deserialize_with = "shift")]
     merge: Option<[f64; 2]>,
     /// what it is of a row, if it is no node of the map (`direct.rs`)
     #[serde(skip)]
@@ -289,6 +290,11 @@ fn typed_place<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[f64; 2]
         Some(text) => serde_json::from_str(text).ok(),
         None => serde_json::from_value(v).ok(),
     })
+}
+
+/// A shift of `direct`: an empty one is none.
+fn shift<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[f64; 2]>, D::Error> {
+    Ok(Some(typed_place(d)?.unwrap_or_default()))
 }
 
 /// The hub's word to the dictionary pane: the cell it is open on (`None`: closed)
@@ -539,6 +545,33 @@ impl Ui {
     fn shifted(&self, id: &str) -> Option<serde_json::Value> {
         let p = self.part(id)?;
         Some(json!({"row": p.row, "column": p.column, "by": p.by, "at": self.eff_at(id)}))
+    }
+
+    /// Say to the hub what is drawn, for the table: the shown columns of this view and
+    /// of what it stands on (`uses.json`), by row.
+    fn tell_shown(&self) {
+        if self.hub.is_some() {
+            self.emit(json!({"pane": "map", "on": "shown", "view": self.cfg.view, "rows": self.shown_rows()}));
+        }
+    }
+
+    fn shown_rows(&self) -> HashMap<String, serde_json::Map<String, serde_json::Value>> {
+        let parents = self.parents(); // drawn as a region: it has no place
+        let mut rows: HashMap<String, serde_json::Map<_, _>> = HashMap::new();
+        for (column, (function, of)) in shown_columns(&self.cfg.view) {
+            for n in self.nodes.iter().filter(|n| !parents.contains(&n.id)) {
+                let row = match (function.as_str(), &n.part) {
+                    ("place", None) => &n.id,
+                    ("midway", Some(p)) if of.iter().any(|c| c == p.column) => &p.row,
+                    _ => continue,
+                };
+                if let Some(at) = self.eff_at(&n.id) {
+                    let at = at.map(|v| (v * 1000.0).round() / 1000.0);
+                    rows.entry(row.clone()).or_default().insert(column.clone(), json!(at));
+                }
+            }
+        }
+        rows
     }
 
     /// Where a node is, in cells: its own `at`, or what `place` gave it.
@@ -1117,6 +1150,29 @@ impl Ui {
             eprint!("flagman-window: event {line}");
         }
     }
+}
+
+/// The shown columns of a view and of those it stands on: name, function and what of.
+fn shown_columns(view: &str) -> Vec<(String, (String, Vec<String>))> {
+    #[derive(serde::Deserialize)]
+    struct Use {
+        name: String,
+        on: String,
+        shown: HashMap<String, Shown>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Shown {
+        r#fn: String,
+        of: Vec<String>,
+    }
+    let mut uses: Vec<Use> = serde_json::from_str(USES).expect("uses.json is ours");
+    let (mut out, mut at) = (Vec::new(), view.to_string());
+    while let Some(i) = uses.iter().position(|u| u.name == at) {
+        let u = uses.swap_remove(i);
+        out.extend(u.shown.into_iter().map(|(name, s)| (name, (s.r#fn, s.of))));
+        at = u.on;
+    }
+    out
 }
 
 /// A box in world pixels.
@@ -2463,6 +2519,7 @@ fn listen_hub(
                         }
                     }
                     u.recompute_layout();
+                    u.tell_shown();
                     // drawn in another size: keep the nodes in sight
                     if u.cell() != cell {
                         u.show_all(area.width() as f64, area.height() as f64);
@@ -2762,6 +2819,7 @@ fn load_ui(nodes_path: &Path) -> (Ui, Option<BufReader<UnixStream>>) {
     if let Some((def, stream, reader)) = from_hub() {
         let mut ui = Ui::new(def.cfg, def.nodes, font, Some(stream));
         ui.activity = def.activity;
+        ui.tell_shown();
         return (ui, Some(reader));
     }
 
@@ -3384,5 +3442,27 @@ mod tests {
         ui.key(Key::x);
         ui.key(Key::x);
         assert!(sent().is_null() && ui.deleting.is_none());
+    }
+
+    #[test]
+    fn what_is_shown_is_said_by_row() {
+        let ui = converging();
+        let rows = ui.shown_rows();
+        let at = |row: &str, column: &str| rows.get(row).and_then(|r| r.get(column)).cloned();
+        let near = |v: serde_json::Value, id: &str| {
+            let (v, at): ([f64; 2], _) = (serde_json::from_value(v).unwrap(), ui.eff_at(id).unwrap());
+            (v[0] - at[0]).hypot(v[1] - at[1]) < 0.002
+        };
+        assert_eq!(at("a", "at_"), Some(json!([0.0, 0.0])));
+        assert!(near(at("f2", "node_at_").unwrap(), "f2"));
+        assert!(near(at("c", "merge_at_").unwrap(), "c_merge") && near(at("c", "at_").unwrap(), "c"));
+        assert_eq!((at("f2", "at_"), at("a", "merge_at_"), rows.get("s"), rows.get("c_merge")), (None, None, None, None));
+        // every function named there is one of ours
+        assert!(shown_columns("direct").iter().all(|(_, (f, _))| ["place", "midway"].contains(&f.as_str())));
+        assert_eq!(shown_columns("map").len(), 1);
+        // an empty shift is none, and still says that arrows meet
+        let ui = direct_ui(json!([{"id": "a"}, {"id": "b", "merge": null}]), json!([{"id": "f1", "from": "a", "to": "b", "node": null}]));
+        assert_eq!(ui.part("b_merge").unwrap().by, [0.0, 0.0]);
+        assert!(ui.part("a_merge").is_none());
     }
 }

@@ -1,6 +1,6 @@
 """flagman: the table pane's VisiData config (vd --config this FILE nodes.jsonl).
 
-Five things, so the table and the map stay in step through the shared file (the
+Six things, so the table and the map stay in step through the shared file (the
 hub is its one map-writer; docs/structure.md D-pane-view, docs/ui.md
 D-table-visidata):
 
@@ -10,6 +10,9 @@ D-table-visidata):
                       table edit reaches the map at once (no Ctrl+S) — the hub
                       watches the file and broadcasts. This keeps it within the
                       table pane: no new event, no hub change;
+  * flagman_edit    — e: no reload while a cell is being typed; if the file changed
+                      meanwhile, it is read first and the value goes to the row of
+                      the same id, so neither change is lost;
   * flagman_open_cell — Shift+Right: ask the hub to open the dictionary on the
                       current cell; what is picked comes back through the file;
   * flagman_listen  — put the cursor on the row of the node selected on the map,
@@ -40,7 +43,7 @@ def flagman_watch(vd):
             return None
 
     def loop():
-        seen = {}
+        seen = vd.flagman_seen
         while True:
             time.sleep(0.4)
             for sheet in list(getattr(vd, "sheets", [])):
@@ -48,7 +51,7 @@ def flagman_watch(vd):
                 if not path or not os.path.exists(path):
                     continue
                 # a load is still to come or running: a second would mix its rows
-                if sheet.rows is UNLOADED or sheet.currentThreads:
+                if sheet.rows is UNLOADED or sheet.currentThreads or vd.flagman_typing:
                     continue
                 m = mtime(path)
                 key = id(sheet)
@@ -81,6 +84,39 @@ def flagman_autosave(vd):
                 pass
 
     Column.setValue = setValue
+
+
+vd.flagman_seen = {}  # the time of the file each sheet was last loaded from
+vd.flagman_typing = False  # a cell is being typed
+
+
+@VisiData.api
+def flagman_edit(vd, sheet, row, col):
+    """Edit a cell. A reload replaces the rows, and a value typed for a former one
+    would be lost."""
+    import os
+
+    if row is None:
+        vd.fail("no rows to edit")
+    path = str(getattr(sheet, "source", "") or "")
+    if not path.endswith(".jsonl"):
+        col.setValues([row], sheet.editCell(sheet.cursorVisibleColIndex))
+        return
+    vd.flagman_typing = True
+    try:
+        value = sheet.editCell(sheet.cursorVisibleColIndex)
+        if str(sheet.source) != path or os.path.getmtime(path) != vd.flagman_seen.get(id(sheet)):
+            vd.flagman_seen[id(sheet)] = os.path.getmtime(str(sheet.source))
+            vd.sync(sheet.reload())
+        # (a reload may also have been running when the typing began)
+        if not any(r is row for r in sheet.rows):
+            row = next((r for r in sheet.rows if r.get("id") == row.get("id")), None)
+        col = next((c for c in sheet.columns if c.name == col.name), None)
+        if row is None or col is None:
+            vd.fail("not written: the row is no longer there")
+        col.setValues([row], value)
+    finally:
+        vd.flagman_typing = False
 
 
 @VisiData.api
@@ -200,6 +236,10 @@ def flagman_listen(vd):
 Sheet.addCommand("Shift+Right", "flagman-dictionary",
                  "vd.flagman_open_cell(sheet, cursorRow, cursorCol)",
                  "open the dictionary on this cell")
+
+# (by its usual name: Tab, in a cell, goes on to the next by it)
+Sheet.addCommand("e", "edit-cell", "vd.flagman_edit(sheet, cursorRow, cursorCol)",
+                 "edit this cell, whatever changes on the map meanwhile")
 
 for _key, _usual, _rows in [
     ("d", "delete-row", "[cursorRow]"), ("x", "cut-row", "[cursorRow]"), ("KEY_DC", "delete-cell", "[cursorRow]"),

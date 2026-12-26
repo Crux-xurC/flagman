@@ -194,6 +194,25 @@ defmodule FlagHub.Server do
     end
   end
 
+  # what the window computed of the map it was sent: it goes to the table's files. One
+  # that was saved since, and not yet read, is left: another word follows it.
+  @impl true
+  def handle_cast({:event, %{"on" => "shown", "view" => view, "rows" => rows}}, st) when is_map(rows) do
+    if view == FlagHub.Model.view(st.model) do
+      model = FlagHub.Model.draw(st.model, rows)
+
+      keep = fn raw, read, view, write ->
+        if read.() != raw or FlagHub.Model.says?(raw, FlagHub.Model.table_rows(model, view)), do: raw, else: write.(model)
+      end
+
+      raw = keep.(st.raw, &FlagHub.Model.read_nodes_raw/0, "map", &FlagHub.Model.write_nodes/1)
+      direct = keep.(st.direct, &FlagHub.Model.read_direct_raw/0, "direct", &FlagHub.Model.write_direct/1)
+      {:noreply, %{st | model: model, raw: raw, direct: direct}}
+    else
+      {:noreply, st}
+    end
+  end
+
   # a node picked on the map: the table puts its cursor on the row
   @impl true
   def handle_cast({:event, %{"pane" => "map", "on" => "select", "id" => id}}, st) do

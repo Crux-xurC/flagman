@@ -24,7 +24,7 @@ defmodule FlagHub.Model do
   @example_nodes File.read!(Path.join(@examples, "orders.nodes.jsonl"))
 
   # the columns `direct` adds
-  @shifts ["node", "merge"]
+  @shifts Map.keys(FlagHub.Uses.columns("direct"))
 
   # how many moves the activity keeps (the oldest are pushed out)
   @keep_moves 200
@@ -34,7 +34,7 @@ defmodule FlagHub.Model do
     # rows first: seeding them resets the config beside them
     rows = based(parse_nodes(read_nodes_raw()))
     {former, cfg} = Map.pop(Map.delete(map_config(), "places"), "arcs", [])
-    model = %{cfg: Map.put(cfg, "arcs", []), nodes: [], activity: read_activity(), shifts: %{}}
+    model = %{cfg: Map.put(cfg, "arcs", []), nodes: [], activity: read_activity(), shifts: %{}, drawn: %{}}
 
     # a store from before the arcs were rows has them in the config
     if former != [] and Enum.all?(rows, &(&1["to"] == nil)) do
@@ -83,7 +83,7 @@ defmodule FlagHub.Model do
   defp settled(model) do
     if safe_parse(read_nodes_raw()) != {:ok, rows(model)}, do: write_nodes(model)
     if read_plain_raw() != plain_to_raw(model), do: write_plain(model)
-    if read_direct_raw() != direct_to_raw(model), do: write_direct(model)
+    if safe_parse(read_direct_raw()) != {:ok, direct_rows(model)}, do: write_direct(model)
     model
   end
 
@@ -418,7 +418,7 @@ defmodule FlagHub.Model do
     entry = %{"time" => System.os_time(:millisecond), "names" => names}
     cfg = if names == %{}, do: cfg, else: Map.update(cfg, "sorted", [entry], &(&1 ++ [entry]))
 
-    model = %{model | nodes: nodes, activity: Enum.map(moves, &call.(&1, ["id"])), cfg: cfg, shifts: shifts}
+    model = %{model | nodes: nodes, activity: Enum.map(moves, &call.(&1, ["id"])), cfg: cfg, shifts: shifts, drawn: Map.new(model.drawn, fn {id, v} -> {name(names, id), v} end)}
     put_in(model.cfg["last"], last_used(model, for(r <- nodes ++ arcs, do: r["id"])))
   end
 
@@ -564,20 +564,31 @@ defmodule FlagHub.Model do
   @doc """
   What the map shows, `%{view, nodes, arcs}`: the same rows in either. In `direct`
   an arrow is drawn as a node, and has the column `node`; where two or more arrive
-  they are merged, and that node has the column `merge`. The window draws the rest
-  from these (docs/ptopmap.md#d-views).
+  they are merged, and that node has the column `merge`; both are empty until it is
+  moved. The window draws the rest from these (docs/ptopmap.md#d-views).
   """
   def shown(model) do
     {nodes, arcs} = held(model)
     if view(model) == "direct", do: directed(model, nodes, arcs), else: %{view: "map", nodes: nodes, arcs: arcs}
   end
 
+  # its own columns, empty where nothing was moved
   defp directed(model, nodes, arcs) do
-    arrive = Enum.frequencies_by(arcs, & &1["to"])
-    own = fn row, column -> model.shifts[row["id"]][column] || [0, 0] end
-    merge = fn n -> if (arrive[n["id"]] || 0) >= 2, do: Map.put(n, "merge", own.(n, "merge")), else: n end
-    arcs = for a <- arcs, do: Map.put(a, "node", own.(a, "node"))
-    %{view: "direct", nodes: Enum.map(nodes, merge), arcs: arcs}
+    on = on(nodes, arcs)
+
+    own = fn row ->
+      for {c, for_} <- FlagHub.Uses.columns("direct"), row["id"] in on[for_], into: row, do: {c, model.shifts[row["id"]][c]}
+    end
+
+    %{view: "direct", nodes: Enum.map(nodes, own), arcs: Enum.map(arcs, own)}
+  end
+
+  # the ids of the rows that a column may be for (docs/ptopmap.md#d-adjoint), of the
+  # nodes and the arrows that are not containment, as `held/1` has them
+  defp on(nodes, relations) do
+    arrive = Enum.frequencies_by(relations, & &1["to"])
+    ids = fn rows -> for r <- rows, into: MapSet.new(), do: r["id"] end
+    %{"node" => ids.(nodes), "relation" => ids.(relations), "merged" => for({id, n} <- arrive, n >= 2, into: MapSet.new(), do: id)}
   end
 
   @doc "Every row of `direct`: those of `map`, and its own columns."
@@ -587,6 +598,35 @@ defmodule FlagHub.Model do
     said = for r <- made.nodes ++ made.arcs, into: %{}, do: {r["id"], Map.take(r, @shifts)}
     # (one that is not drawn now keeps what it had)
     for r <- rows(model), do: r |> Map.merge(model.shifts[r["id"]] || %{}) |> Map.merge(said[r["id"]] || %{})
+  end
+
+  @doc """
+  The rows as the table has them, for `map` or `direct`: with the shown columns, whose
+  values the window computes and says (`drawn`, by id).
+  """
+  def table_rows(model, view) do
+    {nodes, arcs} = held(model)
+    on = on(nodes, arcs)
+    shown = FlagHub.Uses.shown(view)
+
+    for r <- if(view == "direct", do: direct_rows(model), else: rows(model)) do
+      # an arrow may still bear a node's name for an instant: a node's row is a node's
+      for {c, for_} <- shown, r["id"] in on[for_], into: r, do: {c, model.drawn[r["id"]][c]}
+    end
+  end
+
+  @doc "Does this text of a file say these rows, the shown columns too?"
+  def says?(raw, rows) do
+    full = fn rows -> for r <- rows, do: Map.reject(r, fn {_, v} -> v == nil end) end
+    full.(read_rows(raw)) == full.(rows)
+  rescue
+    _ -> false
+  end
+
+  @doc "Take what the window computed, `%{id => %{column => value}}`."
+  def draw(model, drawn) do
+    known = Map.keys(FlagHub.Uses.shown(view(model)))
+    %{model | drawn: for({id, row} <- drawn, is_map(row), into: %{}, do: {id, Map.take(row, known)})}
   end
 
   defp looks(arc), do: Map.drop(arc, ["id", "from", "to", "label", "color"])
@@ -626,12 +666,17 @@ defmodule FlagHub.Model do
     end
   end
 
+  @doc "The rows in a file's text, without the columns that are computed."
   def parse_nodes(raw) do
+    for row <- read_rows(raw), do: row |> Map.reject(fn {c, _} -> FlagHub.Uses.computed?(c) end) |> typed_place()
+  end
+
+  defp read_rows(raw) do
     raw
     |> String.split("\n", trim: true)
     |> Enum.map(&String.trim/1)
     |> Enum.reject(&(&1 == "" or String.starts_with?(&1, "//")))
-    |> Enum.map(&(&1 |> JSON.decode!() |> typed_place()))
+    |> Enum.map(&JSON.decode!/1)
   end
 
   # VisiData saves a retyped `at` cell as text ("[2, 3]"): read it as the place
@@ -658,7 +703,7 @@ defmodule FlagHub.Model do
 
   # Keys in one order, whatever the row: the table takes its columns from the
   # rows, and they must not shift under the cursor when the hub writes.
-  @columns ["id", "from", "to", "label", "color", "at", "in", "node", "merge", "derived"]
+  @columns ["id", "from", "to", "label", "color", "at", "at_", "in", "node", "node_at_", "merge", "merge_at_", "derived"]
   defp row_to_raw(row) do
     rest = Enum.sort(Map.keys(row) -- @columns)
     keys = Enum.filter(@columns, &is_map_key(row, &1)) ++ rest
@@ -666,7 +711,7 @@ defmodule FlagHub.Model do
   end
 
   def write_nodes(model) do
-    raw = nodes_to_raw(rows(model))
+    raw = nodes_to_raw(table_rows(model, "map"))
     File.write!(nodes_path(), raw)
     raw
   end
@@ -700,10 +745,8 @@ defmodule FlagHub.Model do
     end
   end
 
-  defp direct_to_raw(model), do: nodes_to_raw(direct_rows(model))
-
   def write_direct(model) do
-    raw = direct_to_raw(model)
+    raw = nodes_to_raw(table_rows(model, "direct"))
     File.write!(direct_path(), raw)
     raw
   end
