@@ -35,6 +35,20 @@ defmodule FlagHub.ModelTest do
     assert Model.run_direct(edited) == {:ok, edited}
   end
 
+  test "a dashed arc stays dashed through direct" do
+    {:ok, once} = Model.run_direct(Model.load())
+    dashed = for %{"dash" => true} = a <- once.cfg["arcs"], do: {a["from"], a["to"]}
+    assert Enum.sort(dashed) == [{"place", "place_ord"}, {"place_ord", "ord"}]
+
+    # a second relation into `ord` puts a merge behind place_ord: still dashed
+    more = update_in(once.cfg["arcs"], &(&1 ++ [%{"from" => "acc", "to" => "ord", "head" => false}]))
+    {:ok, again} = Model.run_direct(more)
+    look = Map.new(again.cfg["arcs"], &{{&1["from"], &1["to"]}, {&1["dash"], &1["head"]}})
+    assert look[{"place_ord", "ord_merge"}] == {true, true}
+    assert look[{"acc_ord", "ord_merge"}] == {nil, false}
+    assert look[{"ord_merge", "ord"}] == {nil, nil}
+  end
+
   test "deleting the rows resets the arcs too" do
     fresh = Model.load()
     {:ok, model} = Model.run_direct(fresh)

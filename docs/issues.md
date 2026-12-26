@@ -180,5 +180,5 @@ Still to come: **overlay / compare versions**, then an `activity.json` driving m
 `<g>` layer over the base); more commands in the catalog (`place`, `fit`, a sequence); concentric placement by structure (depth → ring) rather than node
 order; honeycomb; the full **palette**; the **dictionary** (the most coupled — VisiData cell ↔ hub
 ↔ pane); and `fit` proper (cell size from the labels). `direct` is idempotent (it first takes a
-directed map back to its source, `undirect`), but it does not carry an arc's `dash` / `head` onto
-the reified arcs (they fall to the defaults); `reflect` is window-local (the hub does not own the versions store yet).
+directed map back to its source, `undirect`), and the hub carries an arc's `dash` / `head` onto
+the two arcs it is reified into (what leaves a merge node is shared, so it takes the defaults); `reflect` is window-local (the hub does not own the versions store yet).

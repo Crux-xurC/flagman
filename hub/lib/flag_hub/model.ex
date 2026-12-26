@@ -74,9 +74,37 @@ defmodule FlagHub.Model do
         Map.merge(n, kept)
       end)
 
-    arcs = Enum.map(directed["arcs"], fn [f, t] -> %{"from" => f, "to" => t} end)
+    arcs = carry_looks(directed, model.cfg["arcs"] || [])
     %{model | nodes: nodes, cfg: Map.put(model.cfg, "arcs", arcs)}
   end
+
+  # The engine's arcs are bare pairs; give each its look (`dash`, `head`) back. An
+  # arc that was there keeps its own. A relation node (one arc in, from A) passes
+  # on the look of A's arc to it, or, when just reified, of the arc A -> B it
+  # stands for. What leaves a merge is shared, so it takes the defaults.
+  defp carry_looks(directed, old_arcs) do
+    old = Map.new(old_arcs, fn a -> {{a["from"], a["to"]}, Map.drop(a, ["from", "to"])} end)
+    derived = for n <- directed["nodes"], n["derived"], into: MapSet.new(), do: n["id"]
+    ins = Enum.group_by(directed["arcs"], fn [_, t] -> t end, fn [f, _] -> f end)
+    out = Map.new(directed["arcs"], fn [f, t] -> {f, t} end)
+
+    relation_look = fn id ->
+      with true <- id in derived, [a] <- ins[id] do
+        old[{a, id}] || old[{a, target(id, out, derived)}]
+      else
+        _ -> nil
+      end
+    end
+
+    Enum.map(directed["arcs"], fn [f, t] ->
+      look = old[{f, t}] || relation_look.(t) || relation_look.(f) || %{}
+      Map.merge(look, %{"from" => f, "to" => t})
+    end)
+  end
+
+  # the source node a derived node leads to (each has one arc out)
+  defp target(id, out, derived),
+    do: if(id in derived, do: target(out[id], out, derived), else: id)
 
   # --- the node rows as raw text (the shared file) --------------------------
 
