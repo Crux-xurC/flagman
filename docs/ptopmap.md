@@ -26,7 +26,8 @@ its arrow), and the map a quiver with its identities. So:
 - `within` is the inclusion, an arrow too (`#d-containment-morphism`), written in short;
 - `direct` makes an arrow the node of its own id: `f1` gets its identity, and `A → f1 → B`.
 
-Ids are shared: no arrow has a node's. An arrow without one gets `f1`, `f2` … past those there are.
+Ids are shared: no arrow has a node's. An arrow without one gets the next of `f1`, `f2` …, a new node of
+`n1`, `n2` …; the number of a deleted one is not used again (`last`, in the map's config).
 A node is drawn as what it is, an arrow that goes once round and ends where it starts (`ui.md`).
 
 The store has this form (`orders.nodes.jsonl`, the table's rows), and so has an imported list

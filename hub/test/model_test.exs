@@ -67,6 +67,31 @@ defmodule FlagHub.ModelTest do
     assert was.arcs -- now.arcs == [] and ids(now.arcs -- was.arcs) == ["ord_f4", "f4_n1"]
   end
 
+  test "a node is added with an id only, and no number is used twice" do
+    {model, "n1"} = Model.add_node(Model.load(), [2.5, 3])
+    assert List.last(model.nodes) == %{"id" => "n1", "at" => [2.5, 3]}
+    {model, "n2"} = Model.add_node(model, [3, 3])
+    save(model)
+    # the last one deleted in the table, and the hub started again
+    gone = &Enum.reject(Model.rows(&1), fn r -> r["id"] in ["n2", "f3"] end)
+    save(Model.put_rows(Model.load(), gone.(model)))
+    model = Model.put_rows(Model.load(), gone.(Model.load()) ++ [%{"from" => "b", "to" => "n1"}])
+    assert List.last(model.cfg["arcs"])["id"] == "f4"
+    assert {_, "n3"} = Model.add_node(model, [1, 1])
+
+    # numbers typed by hand count too, from the start on
+    File.rm!(Model.map_path())
+    File.write!(Model.nodes_path(), ~s({"id":"n7"}\n))
+    Model.load()
+    File.write!(Model.nodes_path(), ~s({"id":"a"}\n))
+    assert {_, "n8"} = Model.add_node(Model.load(), [1, 1])
+
+    # not on a view, nor nowhere
+    assert Model.add_node(direct(model), [1, 1]) == nil
+    assert Model.add_node(model, "x") == nil
+    refute Map.has_key?(Model.map_message(model, 1)["def"], "last")
+  end
+
   test "a store that direct was written over is plain again" do
     rows = ~s({"id":"a","from":"a","to":"a","at":[1,1]}\n{"id":"b","from":"b","to":"b","at":[5,1]}\n) <>
       ~s({"id":"f1","from":"f1","to":"f1","label":"go","color":"grey","derived":true,"at":[3,2]}\n) <>

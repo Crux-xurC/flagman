@@ -42,6 +42,13 @@ defmodule FlagHub.Model do
       take_rows(model, rows)
     end
     |> plain_again()
+    |> keep_last(cfg["last"])
+  end
+
+  # numbers found at the start are used ones: kept before a row can be deleted
+  defp keep_last(model, stored) do
+    if model.cfg["last"] != stored, do: write_map(model)
+    model
   end
 
   # a store from before the views: `direct` was written over the plain map. Take it
@@ -98,7 +105,29 @@ defmodule FlagHub.Model do
     ids = for r <- rows, r["id"], into: MapSet.new(), do: r["id"]
 
     nodes = Enum.map(nodes, &Map.drop(&1, ["from", "to"]))
-    %{model | nodes: nodes, cfg: Map.put(model.cfg, "arcs", named(arcs, ids))}
+    {arcs, last} = named(arcs, last_used(model, ids))
+    %{model | nodes: nodes, cfg: Map.merge(model.cfg, %{"arcs" => arcs, "last" => last})}
+  end
+
+  # The last number given to a node (`n1`, `n2` ...) and to an arrow (`f1` ...). It
+  # is kept with the map, so that a deleted one's number is not used again.
+  defp last_used(model, ids) do
+    for letter <- ["n", "f"], into: %{} do
+      there = for id <- ids, is_binary(id), [_, n] <- [Regex.run(~r/^#{letter}(\d+)$/, id)], do: String.to_integer(n)
+      {letter, Enum.max([get_in(model.cfg, ["last", letter]) || 0 | there])}
+    end
+  end
+
+  @doc """
+  A new node at `at`, with an id and nothing else: `{model, id}`. Only the plain
+  map is added to; nil on another view.
+  """
+  def add_node(model, at) do
+    if view(model) == "plain" and place?(at) do
+      n = model.cfg["last"]["n"] + 1
+      model = put_in(model.cfg["last"]["n"], n)
+      {%{model | nodes: model.nodes ++ [%{"id" => "n#{n}", "at" => at}]}, "n#{n}"}
+    end
   end
 
   defp node?(row), do: blank?(row["from"]) and blank?(row["to"]) or (row["id"] == row["from"] and row["id"] == row["to"])
@@ -120,16 +149,13 @@ defmodule FlagHub.Model do
     end
   end
 
-  # `f1`, `f2` ... past those there are
-  defp named(arcs, ids) do
-    last = for "f" <> n <- ids, {n, ""} <- [Integer.parse(n)], reduce: 0, do: (max -> max(max, n))
-
-    {arcs, _} =
-      Enum.map_reduce(arcs, last, fn a, n ->
+  defp named(arcs, last) do
+    {arcs, f} =
+      Enum.map_reduce(arcs, last["f"], fn a, n ->
         if blank?(a["id"]), do: {Map.put(a, "id", "f#{n + 1}"), n + 1}, else: {a, n}
       end)
 
-    arcs
+    {arcs, %{last | "f" => f}}
   end
 
   @doc "Every row, as the file has them: the nodes, then the arcs."
@@ -143,8 +169,9 @@ defmodule FlagHub.Model do
     moves = Enum.filter(model.activity, &((&1["view"] || "plain") == shown.view))
     arcs = for a <- shown.arcs, do: Map.new(a, &look/1)
     def_ = Map.merge(model.cfg, %{"view" => shown.view, "arcs" => arcs, "nodes" => shown.nodes, "activity" => moves})
-    def_ = Map.delete(def_, "places")
-    %{"pane" => "map", "rev" => rev, "def" => def_, "can" => ["node.move", "select"]}
+    def_ = Map.drop(def_, ["places", "last"])
+    can = if shown.view == "plain", do: ["node.move", "node.add", "select"], else: ["node.move", "select"]
+    %{"pane" => "map", "rev" => rev, "def" => def_, "can" => can}
   end
 
   # an arc typed in the table may lack an end yet, or name one that is not there

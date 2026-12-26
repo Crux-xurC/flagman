@@ -213,5 +213,6 @@ back: then they are bent as little as will do (`window/src/route.rs`). An arc to
 its text, a second head and a thick line are drawn. A region has its container's label for a title and
 holds the text of its nodes. A long id or label is broken into lines.
 Still to come: a sequence of commands in the catalog; honeycomb; adding words from the dictionary
-pane; adding nodes and arrows on the plain map. The hub carries an arc's `dash` / `head` onto
+pane; adding arrows on the plain map (`a`); a `sort` that closes up the numbers and refuses a node that is
+joined to nothing. The hub carries an arc's `dash` / `head` onto
 the two arcs it is reified into (what leaves a merge node is shared, so it takes the defaults); `reflect` is window-local (the hub does not own the versions store yet).

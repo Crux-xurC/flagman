@@ -12,7 +12,8 @@ defmodule FlagHub.Server do
   - it runs the dictionary's round: the table opens a cell (`cell.open`), the
     dictionary pane gets its candidates, and a `pick` is written to that cell.
     The hub says which pane has the focus, as it knows the layout;
-  - a node selected on the map is passed on to the table (`select`).
+  - a node selected on the map is passed on to the table (`select`), and one made
+    there (`node.add`) is selected in both.
   """
   use GenServer
   require Logger
@@ -108,6 +109,21 @@ defmodule FlagHub.Server do
       when is_map(at) do
     Logger.info("flag-hub: place #{map_size(at)} nodes")
     {:noreply, commit(st, FlagHub.Model.place(st.model, at, args["from"] || %{}))}
+  end
+
+  # a new node: the hub names it, and tells both panes which it is
+  @impl true
+  def handle_cast({:event, %{"on" => "node.add", "at" => at}}, st) do
+    case FlagHub.Model.add_node(st.model, at) do
+      nil ->
+        Logger.info("flag-hub: no node added")
+        {:noreply, st}
+
+      {model, id} ->
+        st = commit(st, model)
+        for pane <- ["map", "table"], do: tell(st, %{"pane" => pane, "on" => "select", "id" => id})
+        {:noreply, st}
+    end
   end
 
   # a node picked on the map: the table puts its cursor on the row

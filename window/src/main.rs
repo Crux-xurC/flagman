@@ -283,6 +283,10 @@ struct Ui {
     moving: Option<Option<[f64; 2]>>,
     /// where the selected node stood when its move began, `place`d or not.
     move_from: Option<[f64; 2]>,
+    /// `i`: each click makes a node, until Esc.
+    adding: bool,
+    /// a word on the last key, shown until the next.
+    notice: Option<&'static str>,
     /// view transform: a pixel pan and a zoom (screen = world * zoom + pan).
     pan: (f64, f64),
     zoom: f64,
@@ -331,6 +335,8 @@ impl Ui {
             selected: None,
             moving: None,
             move_from: None,
+            adding: false,
+            notice: None,
             pan: (0.0, 0.0),
             zoom: 1.0,
             pointer: (0.0, 0.0),
@@ -734,11 +740,21 @@ impl Ui {
         [(x - MARGIN) / w, (y - MARGIN) / h]
     }
 
-    /// A key on the map, for the selected node: m move, c snap to the guide,
-    /// Enter commit, Esc cancel. False if it is none of these.
+    /// A key on the map. For the selected node: m move, c snap to the guide, Enter
+    /// commit, Esc cancel. i: add nodes by clicks, until Esc, Enter or another verb.
+    /// False if it is none of these.
     fn key(&mut self, key: gtk::gdk::Key) -> bool {
         let selected = self.selected.clone();
+        let adding = std::mem::take(&mut self.adding);
+        self.notice = None;
         match (key.to_lower().to_unicode(), key) {
+            (Some('i'), _) => {
+                if self.cfg.view != "plain" {
+                    self.notice = Some("nodes are added on the plain map only (view: plain)");
+                } else if self.moving.is_none() {
+                    self.adding = self.hub.is_some(); // it names and keeps them
+                }
+            }
             (Some('m'), _) => {
                 if let (Some(id), None) = (selected, &self.moving) {
                     self.move_from = self.at_of(&id);
@@ -764,9 +780,33 @@ impl Ui {
             (_, gtk::gdk::Key::Return) => {
                 self.commit();
             }
-            _ => return false,
+            _ => {
+                self.adding = adding;
+                return false;
+            }
         }
         true
+    }
+
+    /// A click on the map: it ends a move, else makes a node while adding, else
+    /// selects the node there (also while adding: none is put on another).
+    fn click(&mut self, x: f64, y: f64) {
+        self.notice = None;
+        self.pointer = (x, y);
+        if self.commit() {
+            return;
+        }
+        let (wx, wy) = self.to_world(x, y);
+        let hit = self.hit(wx, wy);
+        if self.adding && hit.is_none() {
+            let at = self.px_at(wx, wy).map(|v| (v * 1000.0).round() / 1000.0);
+            self.emit(json!({"pane": "map", "on": "node.add", "at": at}));
+            return;
+        }
+        self.selected = hit.clone();
+        if let Some(id) = hit {
+            self.emit(json!({"pane": "map", "on": "select", "id": id}));
+        }
     }
 
     /// End a move where the node is now. False if none is under way.
@@ -779,10 +819,11 @@ impl Ui {
         moving
     }
 
-    /// The pointer is here (screen pixels); true if a node being moved follows it.
+    /// The pointer is here (screen pixels); true if something is drawn at it: a node
+    /// being moved, or the one a click would make.
     fn point(&mut self, x: f64, y: f64) -> bool {
         self.pointer = (x, y);
-        let (Some(_), Some(id)) = (&self.moving, self.selected.clone()) else { return false };
+        let (Some(_), Some(id)) = (&self.moving, self.selected.clone()) else { return self.adding };
         let (wx, wy) = self.to_world(x, y);
         self.set_at(&id, self.px_at(wx, wy));
         true
@@ -1010,6 +1051,19 @@ fn draw_notes(ui: &Ui, cr: &Context, h: f64) {
     if ui.cfg.view != "plain" {
         cr.move_to(10.0, h - 12.0);
         let _ = cr.show_text(&format!("view: {} (computed from the plain map)", ui.cfg.view));
+    }
+    if let Some(text) = ui.notice.or(ui.adding.then_some("add: click to make a node, Esc to end")) {
+        cr.move_to(10.0, h - 28.0);
+        let _ = cr.show_text(text);
+    }
+    if ui.adding {
+        // where the next click would make it
+        cr.new_path();
+        cr.arc(ui.pointer.0, ui.pointer.1, NODE_R * ui.zoom, 0.0, TAU);
+        cr.set_line_width(RING);
+        cr.set_dash(&[4.0, 4.0], 0.0);
+        let _ = cr.stroke();
+        cr.set_dash(&[], 0.0);
     }
     if ui.show_moves {
         let since = ui.moves_base.map_or("in the log".into(), |(s, _)| format!("since version {s}"));
@@ -1907,7 +1961,7 @@ fn map_pane(ui: Rc<RefCell<Ui>>) -> (GtkBox, DrawingArea) {
         });
     }
 
-    // click: commit a move in progress, else select the node under the cursor
+    // click: end a move, make a node, or select the one under the cursor
     let click = gtk::GestureClick::new();
     click.set_button(gtk::gdk::BUTTON_PRIMARY);
     {
@@ -1915,22 +1969,13 @@ fn map_pane(ui: Rc<RefCell<Ui>>) -> (GtkBox, DrawingArea) {
         let area = area.clone();
         click.connect_pressed(move |_, _, x, y| {
             area.grab_focus();
-            let mut u = ui.borrow_mut();
-            if !u.commit() {
-                let (wx, wy) = u.to_world(x, y);
-                let hit = u.hit(wx, wy);
-                u.selected = hit.clone();
-                if let Some(id) = hit {
-                    u.emit(json!({"pane": "map", "on": "select", "id": id}));
-                }
-            }
-            drop(u);
+            ui.borrow_mut().click(x, y);
             area.queue_draw();
         });
     }
     area.add_controller(click);
 
-    // keys: m move, c snap-to-nearest, Enter commit, Esc cancel
+    // keys: i add, m move, c snap-to-nearest, Enter commit, Esc cancel
     let keys = gtk::EventControllerKey::new();
     {
         let ui = ui.clone();
@@ -2054,6 +2099,16 @@ fn listen_hub(
                 }
                 continue;
             }
+            // the node just made here
+            if msg["pane"] == "map" && msg["on"] == "select" {
+                let mut u = ui.borrow_mut();
+                let id = msg["id"].as_str().map(String::from);
+                if u.moving.is_none() && u.nodes.iter().any(|n| Some(&n.id) == id.as_ref()) {
+                    u.selected = id;
+                }
+                area.queue_draw();
+                continue;
+            }
             let Ok(env) = serde_json::from_value::<HubEnvelope>(msg) else {
                 continue;
             };
@@ -2068,6 +2123,7 @@ fn listen_hub(
                     u.activity = env.def.activity;
                     // a view has its own versions, moves and places
                     if other {
+                        u.adding = false;
                         u.overlay = None;
                         u.before_place = None;
                         u.rebase_moves();
@@ -2092,6 +2148,7 @@ fn listen_hub(
             let mut u = ui.borrow_mut();
             u.hub = None;
             u.alone = true;
+            u.adding = false;
         }
         area.queue_draw();
     });
@@ -2650,6 +2707,51 @@ mod tests {
         ui.put_places(ui.place_on_guide().into_iter().map(|(id, at)| (id, Some(at))).collect());
         assert!(ui.fit_cell());
         assert!(!overlapping(&ui));
+    }
+
+    #[test]
+    fn clicks_make_nodes_while_adding_and_only_on_the_plain_map() {
+        let mut ui = row_map(&[("a", 1.0), ("b", 3.0)], &[("a", "b")]);
+        let (ours, hub) = UnixStream::pair().unwrap();
+        hub.set_nonblocking(true).unwrap();
+        ui.hub = Some(ours);
+        let mut hub = BufReader::new(hub);
+        let mut said = || {
+            let mut line = String::new();
+            let _ = hub.read_line(&mut line);
+            serde_json::from_str::<serde_json::Value>(&line).unwrap_or_default()
+        };
+        let key = gtk::gdk::Key::from_name;
+        (ui.zoom, ui.pan) = (2.0, (30.0, -10.0));
+        let screen = |ui: &Ui, at| {
+            let (x, y) = ui.at_px(at);
+            (x * ui.zoom + ui.pan.0, y * ui.zoom + ui.pan.1)
+        };
+
+        let (x, y) = screen(&ui, [2.0, 4.5]);
+        ui.click(x, y);
+        assert!(said().is_null(), "a click alone makes nothing");
+        assert!(ui.key(key("i").unwrap()) && ui.adding && ui.point(x, y));
+        for _ in 0..2 {
+            ui.click(x, y);
+            assert_eq!(said(), json!({"pane": "map", "on": "node.add", "at": [2.0, 4.5]}));
+        }
+        // on a node: that one is selected
+        let (ax, ay) = screen(&ui, ui.at_of("a").unwrap());
+        ui.click(ax, ay);
+        assert_eq!((said()["on"].as_str(), ui.selected.as_deref(), ui.adding), (Some("select"), Some("a"), true));
+        assert!(!ui.key(key("z").unwrap()) && ui.adding);
+        assert!(ui.key(key("Escape").unwrap()) && !ui.adding);
+        ui.click(x, y);
+        assert!(said().is_null());
+
+        ui.cfg.view = "direct".into();
+        assert!(ui.key(key("i").unwrap()) && !ui.adding && ui.notice.is_some());
+        ui.click(x, y);
+        assert!(said().is_null() && ui.notice.is_none());
+        // no hub to name it
+        (ui.cfg.view, ui.hub) = (plain(), None);
+        assert!(ui.key(key("i").unwrap()) && !ui.adding);
     }
 
     #[test]

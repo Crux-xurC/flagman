@@ -111,7 +111,7 @@ What the hub sends the map pane (the view of L2; the ring + id + colour glyph is
       { "from": "acc", "to": "place", "d": "M…", "dash": false, "head": true, "ticks": [[x, y]] }
     ]
   },
-  "can": ["node.move", "select"]
+  "can": ["node.move", "node.add", "select"]
 }
 ```
 
@@ -133,13 +133,18 @@ the cell) and this (map → table) are the two directions of the one link.
 ## Map interaction — select, then a verb  {#map-interaction}
 
 The map is edited by **selecting a node, then pressing a one-letter verb that acts on the
-selection** — not by a persistent, window-wide mode. A click selects a node (and sends
+selection** — not by a persistent, window-wide mode (`i` is the one that lasts, and the map says so). A click selects a node (and sends
 `select {id}`, so the table follows). With a node selected, the map pane reads:
 
+- `i` — **add**, with no node needed: each click on the map makes a node there (`node.add {at}`), until
+  `Esc`, `Enter` or another verb; a click on a node selects that one. The hub names it `n1`, `n2` …, past the
+  last number ever given on this map (`last`, in its config), and answers with `select`, so that it is the
+  selected one here and in the table, where its row has an id and nothing else. On the plain map only
+  (`ptopmap.md#d-views`), and only with the hub;
 - `m` — **move**: the node follows the pointer; a click or `Enter` commits `node.move {id, at}`,
   `Esc` cancels (live locally while dragging; the hub is written on commit);
 - `c` — **closest**: snap the node to the nearest lattice point — one `node.move {id, at}`;
-- later: `x` delete, `a` add, `r` relate (draw an arc) … the same way.
+- later: `a` an arrow to the node nearest the next click, `x` delete … the same way.
 
 The verbs are read **only while the map holds the selection / focus**, so they never collide with
 the terminal panes' own typing (VisiData, the dialogue). That is why it is select-then-verb and
@@ -208,7 +213,7 @@ over the plain one and sends what comes of it (`ptopmap.md#d-views`).
 
 ```json
 // hub → pane (a definition; rev lets the pane drop a stale draw)
-{ "pane": "map", "rev": 7, "def": { ... pane-specific ... }, "can": ["node.move", "select"] }
+{ "pane": "map", "rev": 7, "def": { ... pane-specific ... }, "can": ["node.move", "node.add", "select"] }
 
 // pane → hub (an event)
 { "pane": "map", "on": "node.move", "id": "ord", "at": [8, 5] }
