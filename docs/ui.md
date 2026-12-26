@@ -96,7 +96,7 @@ keys itself — the hub, which knows the layout, does.
 
 ## The map pane's definition
 
-What the hub sends the map pane (the view of L2; the circle + id + colour glyph is `ptopmap`'s):
+What the hub sends the map pane (the view of L2; the ring + id + colour glyph is `ptopmap`'s):
 
 ```json
 { "pane": "map", "rev": 7,
@@ -116,7 +116,8 @@ What the hub sends the map pane (the view of L2; the circle + id + colour glyph 
 ```
 
 - `at` is in cells, `[across, down]`, whichever guide is shown (fractions allowed).
-- a node draws as its circle filled with `color`, the `id` beside it, draggable when `drag`.
+- a node draws as its identity arrow (`ptopmap.md#d-identity`): a ring in `color` that ends in a head where
+  it began, the `id` in it, or under it when too long. An arrow to its own node is a loop over the ring.
 - an arc's `d` is computed fresh from its answers (`ptopmap#d-pipeline`), never stored in L0;
   `dash` / `head` / `ticks` are the look `direct` chose.
 - the **grid** background is tezcatlipoca's tiled cell, overlaid (`tezcatlipoca …#d-grid-cell`).

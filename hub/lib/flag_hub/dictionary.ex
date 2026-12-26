@@ -2,7 +2,8 @@ defmodule FlagHub.Dictionary do
   @moduledoc """
   The candidates for one cell of the table (docs/ui.md, "The dictionary"): pure
   suggestions, chosen by a person. The source follows the cell's column: the
-  colours the map draws, the nodes that may contain this one, or words.
+  colours the map draws, the nodes that may contain this one or that an arrow may
+  join, or words.
 
   Words come from `$FLAGMAN_DICT`, else `$XDG_DATA_HOME/flagman/dict.json`, in the
   shape of tezcatl's dictionary (`{"lists": {<name>: [{"word", "note"}]}}`, every
@@ -13,12 +14,12 @@ defmodule FlagHub.Dictionary do
   @colours ["blue", "green", "amber", "grey"]
 
   # an id is what arcs and `within` refer to, a place is the map's to give
-  @closed ["id", "at", "derived"]
+  @closed ["id", "from", "to", "at", "derived"]
 
   @doc "The dictionary pane's `def` for a cell, or nil if there is no such row."
   def definition(model, id, column) do
-    with %{} = row <- Enum.find(model.nodes, &(&1["id"] == id)) do
-      {source, candidates} = candidates(model, id, column)
+    with %{} = row <- Enum.find(FlagHub.Model.rows(model), &(&1["id"] == id)) do
+      {source, candidates} = if arrow?(row), do: for_arrow(model, column), else: candidates(model, id, column)
 
       %{
         "id" => id,
@@ -29,6 +30,17 @@ defmodule FlagHub.Dictionary do
       }
     end
   end
+
+  defp arrow?(row), do: !(row["id"] == row["from"] and row["id"] == row["to"])
+
+  defp for_arrow(model, column) when column in ["from", "to"],
+    do: {"nodes", for(n <- model.nodes, do: {n["id"], n["label"] || ""})}
+
+  defp for_arrow(_model, column) when column in ["dash", "thick", "both"],
+    do: {"looks", [{"true", ""}, {"", "no"}]}
+
+  defp for_arrow(model, "label"), do: candidates(model, nil, "label")
+  defp for_arrow(_model, _column), do: {"none", []}
 
   defp candidates(_model, _id, column) when column in @closed, do: {"none", []}
   defp candidates(_model, _id, "color"), do: {"colours", Enum.map(@colours, &{&1, ""})}
@@ -44,7 +56,7 @@ defmodule FlagHub.Dictionary do
   end
 
   defp candidates(model, _id, column) do
-    used = for n <- model.nodes, is_binary(n[column]), n[column] != "", do: {n[column], "used"}
+    used = for n <- FlagHub.Model.rows(model), is_binary(n[column]), n[column] != "", do: {n[column], "used"}
     {"words", Enum.uniq_by(words() ++ used, &elem(&1, 0))}
   end
 

@@ -1,10 +1,5 @@
 {
   "name": "orders",
   "lattice": "grid",
-  "cell": [64, 64],
-  "arcs": [
-    { "from": "acc",   "to": "place", "head": true, "dash": false },
-    { "from": "place", "to": "ord",   "head": true, "dash": true  },
-    { "from": "b",     "to": "place", "head": true, "dash": false }
-  ]
+  "cell": [64, 64]
 }

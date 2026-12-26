@@ -10,7 +10,7 @@ use std::process::Command;
 
 use serde_json::{json, Value};
 
-use crate::{render_svg, HubDef, Page, Ui};
+use crate::{render_svg, MapConfig, Page, Ui};
 
 /// Import each file, saying where its SVG is. False if one could not be read.
 pub fn run(files: &[String]) -> bool {
@@ -104,20 +104,18 @@ fn put(new: &Path, home: &Path) -> std::io::Result<()> {
 
 /// The list as a map, every object seated.
 fn map_of(list: &str) -> Result<Ui, String> {
-    let (mut name, mut nodes, mut arcs) = (json!("map"), Vec::new(), Vec::new());
+    let mut rows = Vec::new();
     for line in list.lines() {
-        let o: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
-        match o["kind"].as_str() {
-            Some("map") => name = o["name"].clone(),
-            Some("node" | "box") => nodes.push(o),
-            Some("arc") => arcs.push(o),
-            _ => return Err(format!("an unknown kind of object: {line}")),
-        }
+        rows.push(serde_json::from_str::<Value>(line).map_err(|e| e.to_string())?);
     }
-    let def = json!({ "name": name, "lattice": "grid", "cell": [64, 64], "nodes": nodes, "arcs": arcs });
-    let def: HubDef = serde_json::from_value(def).map_err(|e| e.to_string())?;
+    // the first line has the map's name
+    let name = if rows.is_empty() { json!("map") } else { rows.remove(0)["map"].take() };
+    let (nodes, arcs) = crate::split_rows(rows)?;
+    let cfg = json!({ "name": name, "lattice": "grid", "cell": [64, 64] });
+    let mut cfg: MapConfig = serde_json::from_value(cfg).map_err(|e| e.to_string())?;
+    cfg.arcs = arcs;
     let font = std::env::var("FLAGMAN_FONT").unwrap_or_else(|_| crate::FONT.to_string());
-    let mut ui = Ui::new(def.cfg, def.nodes, font, None);
+    let mut ui = Ui::new(cfg, nodes, font, None);
     for (id, at) in ui.by_boxes() {
         ui.set_at(&id, at);
     }
@@ -129,14 +127,14 @@ fn map_of(list: &str) -> Result<Ui, String> {
 mod tests {
     use super::*;
 
-    const LIST: &str = r#"{"kind":"map","name":"m"}
-{"kind":"box","id":"p","label":"Outer","line":1}
-{"kind":"node","id":"a","label":"A","shape":"round","within":"p","line":2}
-{"kind":"box","id":"q","label":"Inner","within":"p","line":3}
-{"kind":"node","id":"b","within":"q","line":4}
-{"kind":"node","id":"c","line":5}
-{"kind":"arc","from":"a","to":"b","label":"text","dash":true,"both":true,"line":6}
-{"kind":"arc","from":"c","to":"c","thick":true,"line":7}
+    const LIST: &str = r#"{"map":"m"}
+{"id":"p","from":"p","to":"p","label":"Outer","box":true,"line":1}
+{"id":"a","from":"a","to":"a","label":"A","shape":"round","within":"p","line":2}
+{"id":"q","from":"q","to":"q","label":"Inner","box":true,"within":"p","line":3}
+{"id":"b","from":"b","to":"b","within":"q","line":4}
+{"id":"c","from":"c","to":"c","line":5}
+{"id":"f1","from":"a","to":"b","label":"text","dash":true,"both":true,"line":6}
+{"id":"f2","from":"c","to":"c","thick":true,"line":7}
 "#;
 
     #[test]
@@ -170,12 +168,12 @@ mod tests {
 
     #[test]
     fn arc_texts_are_given_room() {
-        let mut list = String::new();
+        let mut list = String::from("{\"map\":\"m\"}\n");
         for i in 0..5 {
-            list += &format!("{{\"kind\":\"node\",\"id\":\"n{i}\",\"label\":\"node {i}\"}}\n");
+            list += &format!("{{\"id\":\"n{i}\",\"from\":\"n{i}\",\"to\":\"n{i}\",\"label\":\"node {i}\"}}\n");
         }
         for (a, b) in (0..5).flat_map(|a| (0..5).map(move |b| (a, b))).filter(|(a, b)| a != b) {
-            list += &format!("{{\"kind\":\"arc\",\"from\":\"n{a}\",\"to\":\"n{b}\",\"label\":\"from {a} to {b}\"}}\n");
+            list += &format!("{{\"id\":\"f{a}{b}\",\"from\":\"n{a}\",\"to\":\"n{b}\",\"label\":\"from {a} to {b}\"}}\n");
         }
         let mut ui = map_of(&list).unwrap();
         ui.fit_cell();

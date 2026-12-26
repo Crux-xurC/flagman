@@ -32,6 +32,7 @@ use gtk::{
     glib, Application, ApplicationWindow, Box as GtkBox, CssProvider, DrawingArea, Label,
     Orientation, Paned,
 };
+use serde::Deserialize;
 use serde_json::json;
 use vte::prelude::*;
 
@@ -47,6 +48,8 @@ mod route;
 const APP_ID: &str = "org.flagman.Window";
 const MARGIN: f64 = 36.0;
 const NODE_R: f64 = 16.0;
+/// The width of the line that is a node.
+const RING: f64 = 2.4;
 /// The height of a line of text under a node.
 const LINE: f64 = 14.0;
 /// A longer line of text is broken.
@@ -116,6 +119,33 @@ struct Node {
     derived: serde_json::Value,
 }
 
+/// The rows as the map takes them, the nodes and the arcs. Every row is an arrow;
+/// one from itself to itself, `id`, `from` and `to` all the same, is a node, and so
+/// is one with neither end (docs/ptopmap.md#d-identity). An arrow that lacks one
+/// end is not drawn yet.
+fn split_rows(rows: Vec<serde_json::Value>) -> Result<(Vec<Node>, Vec<ArcDef>), String> {
+    let (mut nodes, mut arcs) = (Vec::new(), Vec::new());
+    for mut row in rows {
+        let ends = ["from", "to"].map(|k| row[k].as_str().filter(|v| !v.is_empty()));
+        let bad = |e: serde_json::Error, row: &serde_json::Value| format!("{e}: {row}");
+        match (row["id"].as_str(), ends) {
+            (_, [None, None]) => {}
+            (Some(id), [Some(a), Some(b)]) if id == a && id == b => {}
+            (_, [Some(_), Some(_)]) => {
+                // the table gives every row every column: a blank says nothing
+                if let Some(row) = row.as_object_mut() {
+                    row.retain(|_, v| !v.is_null());
+                }
+                arcs.push(ArcDef::deserialize(&row).map_err(|e| bad(e, &row))?);
+                continue;
+            }
+            _ => continue,
+        }
+        nodes.push(Node::deserialize(&row).map_err(|e| bad(e, &row))?);
+    }
+    Ok((nodes, arcs))
+}
+
 impl Node {
     /// What a container is called: its label, else its id.
     fn title(&self) -> &str {
@@ -125,6 +155,8 @@ impl Node {
 
 #[derive(serde::Deserialize, serde::Serialize)]
 struct ArcDef {
+    #[serde(default)]
+    id: String,
     from: String,
     to: String,
     #[serde(default = "yes")]
@@ -844,7 +876,7 @@ fn node_text<'a>(
     id: &'a str,
     label: Option<&'a str>,
 ) -> (bool, Vec<(&'a str, bool)>) {
-    let inside = text_width(cr, font, id, true) <= 2.0 * NODE_R - 2.0;
+    let inside = text_width(cr, font, id, true) <= 2.0 * NODE_R - 6.0;
     let mut under = Vec::new();
     if !inside {
         under.extend(wrap(cr, font, id, true).into_iter().map(|l| (l, true)));
@@ -1147,17 +1179,27 @@ fn draw_node(cr: &Context, ruler: &Context, (cx, cy): (f64, f64), color: &str, i
         let _ = cr.stroke();
     }
 
+    // its identity arrow: once round, and back to where it starts. The gap is at
+    // the top, between the two feet of an arrow that is a loop over the node.
     let (r, g, b) = rgb(color);
+    cr.new_path();
     cr.arc(cx, cy, NODE_R, 0.0, 2.0 * PI);
-    cr.set_source_rgb(r, g, b);
+    cr.set_source_rgb(0.039, 0.059, 0.051);
     let _ = cr.fill();
+    cr.set_source_rgb(r, g, b);
+    cr.set_line_width(RING);
+    let rim = |a: f64| (cx + NODE_R * a.cos(), cy + NODE_R * a.sin());
+    let (start, end) = (-PI * 0.36, PI * 1.40);
+    cr.arc(cx, cy, NODE_R, start, end);
+    let _ = cr.stroke();
+    draw_head(cr, rim(end + 0.38), rim(end - 0.05));
 
     // measured as `fit` does, whatever this draws on, so a borderline id is in
     // the same place in the window and in a reflected SVG
     let (inside, under) = node_text(ruler, font, id, label);
     if inside {
         let w = text_width(cr, font, id, true);
-        cr.set_source_rgb(0.027, 0.063, 0.047);
+        cr.set_source_rgb(0.812, 0.914, 0.859);
         cr.move_to(cx - w / 2.0, cy + 4.0);
         let _ = cr.show_text(id);
     }
@@ -2320,7 +2362,7 @@ fn load_ui(nodes_path: &Path) -> (Ui, Option<BufReader<UnixStream>>) {
 
     let map_src = std::fs::read_to_string(resolve_map_path(nodes_path))
         .unwrap_or_else(|_| EMBEDDED_MAP.to_string());
-    let cfg: MapConfig = match serde_json::from_str(&map_src) {
+    let mut cfg: MapConfig = match serde_json::from_str(&map_src) {
         Ok(c) => c,
         Err(e) => {
             eprintln!("flagman-window: bad map config: {e}");
@@ -2330,19 +2372,28 @@ fn load_ui(nodes_path: &Path) -> (Ui, Option<BufReader<UnixStream>>) {
 
     let nodes_src =
         std::fs::read_to_string(nodes_path).unwrap_or_else(|_| EMBEDDED_NODES.to_string());
-    let mut nodes = Vec::new();
+    let mut rows = Vec::new();
     for (i, line) in nodes_src.lines().enumerate() {
         let t = line.trim();
         if t.is_empty() || t.starts_with("//") {
             continue;
         }
-        match serde_json::from_str::<Node>(t) {
-            Ok(n) => nodes.push(n),
+        match serde_json::from_str(t) {
+            Ok(row) => rows.push(row),
             Err(e) => {
-                eprintln!("flagman-window: bad node row (line {}): {e}", i + 1);
+                eprintln!("flagman-window: bad row (line {}): {e}", i + 1);
                 std::process::exit(2);
             }
         }
+    }
+
+    let (nodes, arcs) = split_rows(rows).unwrap_or_else(|e| {
+        eprintln!("flagman-window: bad row: {e}");
+        std::process::exit(2);
+    });
+    // (a store the hub has not taken over yet has its arcs in the config)
+    if !arcs.is_empty() {
+        cfg.arcs = arcs;
     }
 
     let mut ui = Ui::new(cfg, nodes, font, None);
@@ -2418,6 +2469,21 @@ fn main() -> glib::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rows_are_arrows_and_a_node_goes_from_itself_to_itself() {
+        let rows = |text: &str| split_rows(text.lines().map(|l| serde_json::from_str(l).unwrap()).collect());
+        let (nodes, arcs) = rows(EMBEDDED_NODES).unwrap();
+        assert_eq!((nodes.len(), arcs.len()), (5, 3));
+        // as the table saves them: blanks, a node with no ends, an arrow with one
+        let (nodes, arcs) = rows(r#"{"id":"a","from":"a","to":"a","dash":null}
+{"id":"n1","from":null,"to":null}
+{"id":"f1","from":"a","to":"a","dash":null,"label":null,"head":null}
+{"id":"f2","from":"a","to":null}"#).unwrap();
+        assert_eq!(nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["a", "n1"]);
+        assert_eq!(arcs.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["f1"]);
+        assert!(arcs[0].head && !arcs[0].dash);
+    }
 
     #[test]
     fn reflect_writes_an_svg() {

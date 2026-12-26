@@ -4,8 +4,8 @@
 --
 -- The structural part, done here and deterministic:
 --
---   * __reify__ — each arc @(A, B)@ becomes a derived relation node @r@ with
---     arcs @A → r@ and @r → B@, so a relation is a node, drawn @A → (r) → B@
+--   * __reify__ — each arc @(A, B)@ becomes the derived node of its own
+--     id @r@ (docs#d-identity) with arcs @A → r@ and @r → B@, so a relation is a node, drawn @A → (r) → B@
 --     (docs#d-uniform-node);
 --   * __merge__ — where two or more reified relations target the same node, a
 --     derived merge node collects them: the relations point at the merge, and
@@ -19,9 +19,10 @@
 --     parent when its two neighbours agree, but only as a drawing hint — no
 --     containment arc is emitted for it.
 --
--- Every node @direct@ makes is marked @derived@ (docs#d-provenance). Ids are
--- minted from the endpoints (@A_B@, @B_merge@) with a numeric suffix on a clash,
--- so the output is a pure function of the input.
+-- Every node @direct@ makes is marked @derived@ (docs#d-provenance). A
+-- relation node has its arrow's id; a merge (@B_merge@) and the arcs (@A_r@) are
+-- named from what they join, with a numeric suffix on a clash, so the output is a
+-- pure function of the input.
 --
 -- @direct@ is __idempotent__: it first takes an already directed map back to its
 -- source diagram ('undirect'), so running it again, or after new arcs were
@@ -39,13 +40,13 @@ module Flagman.Direct
   , undirect
   ) where
 
-import           Data.List       (foldl', nub)
+import           Data.List       (foldl', mapAccumL, nub)
 import qualified Data.Map.Strict as M
 import           Data.Maybe      (mapMaybe)
 import qualified Data.Set        as S
 import           Data.Text       (Text)
 import qualified Data.Text       as T
-import           Flagman.L0      (L0 (..), Node (..))
+import           Flagman.L0      (Arc (..), L0 (..), Node (..), freshId)
 
 -- | Reify every edge, then merge the relations that converge. Fails if an arc
 -- endpoint or a @within@ names a node that is not in the map.
@@ -55,10 +56,14 @@ direct input = do
       srcNodes = l0Nodes l0
       ids0     = S.fromList (map nodeId srcNodes)
       withinOf = M.fromList [(nodeId n, nodeWithin n) | n <- srcNodes]
-  mapM_ (checkId ids0 "arc endpoint") (concatMap (\(a, b) -> [a, b]) (l0Arcs l0))
+      -- ids are shared by nodes and arcs: one name, one thing
+      (_, relations) = mapAccumL named ids0 (l0Arcs l0)
+      named used r   = let i = freshId (arcId r) used in (S.insert i used, r { arcId = i })
+  mapM_ (checkId ids0 "arc endpoint") (concatMap (\r -> [arcFrom r, arcTo r]) (l0Arcs l0))
   mapM_ (checkId ids0 "within") (mapMaybe nodeWithin srcNodes)
-  let (relNodes, reifiedArcs, used1) = reify withinOf ids0 (l0Arcs l0)
-      (mrgNodes, mergedArcs, _)      = mergeConverging withinOf used1 reifiedArcs
+  let (relNodes, reifiedArcs)       = reify withinOf relations
+      used1                         = S.union ids0 (S.fromList (map arcId relations))
+      (mrgNodes, mergedArcs, used2) = mergeConverging withinOf used1 reifiedArcs
       -- Containment as a connection: one parent→child arc per source node's
       -- @within@ (docs#d-containment-morphism). Added after reify and merge, so
       -- it stays a bare arc and never spawns a merge of a parent's children.
@@ -66,11 +71,13 @@ direct input = do
   pure
     l0
       { l0Nodes = srcNodes ++ relNodes ++ mrgNodes
-      , l0Arcs  = mergedArcs ++ containArcs
+      , l0Arcs  = snd (mapAccumL joined used2 (mergedArcs ++ containArcs))
       }
+  where
+    joined used (a, b) = let i = freshId (a <> "_" <> b) used in (S.insert i used, Arc i a b)
 
 -- | The source diagram of a directed map: drop the derived nodes, join each path
--- through them back into one arc, and drop the bare containment arcs (they are
+-- through them back into one arc, which has the relation node's id, and drop the bare containment arcs (they are
 -- re-derived from @within@). A map that was never directed is returned as is.
 --
 -- In a directed map a bare arc @P → child@ is containment, as a relation between
@@ -85,33 +92,29 @@ undirect l0
     derivedIds  = S.fromList [nodeId n | n <- l0Nodes l0, nodeDerived n]
     containment = S.fromList [(p, nodeId n) | n <- srcNodes, Just p <- [nodeWithin n]]
     -- With no derived node, only a map of nothing but containment is directed.
-    directed    = not (S.null derivedIds) || all (`S.member` containment) (l0Arcs l0)
-    outs        = M.fromListWith (flip (++)) [(a, [b]) | (a, b) <- l0Arcs l0]
+    directed    = not (S.null derivedIds) || all contains (l0Arcs l0)
+    outs        = M.fromListWith (flip (++)) [(a, [b]) | Arc _ a b <- l0Arcs l0]
+    contains r  = (arcFrom r, arcTo r) `S.member` containment
 
-    contract (a, b)
-      | a `S.member` derivedIds       = []
-      | (a, b) `S.member` containment = []
-      | otherwise                     = [(a, t) | t <- follow S.empty b]
+    contract r@(Arc _ a b)
+      | a `S.member` derivedIds = []
+      | contains r              = []
+      | b `S.member` derivedIds = [Arc b a t | t <- follow S.empty b]
+      | otherwise               = [r]
     follow seen x
       | x `S.notMember` derivedIds = [x]
       | x `S.member` seen          = []
       | otherwise = concatMap (follow (S.insert x seen)) (M.findWithDefault [] x outs)
 
--- | Each arc @(a, b)@ → a relation node @r@ and arcs @a → r@, @r → b@.
+-- | Each arc @r : a → b@ → the node @r@ and arcs @a → r@, @r → b@.
 reify
   :: M.Map Text (Maybe Text)  -- ^ each node's parent, for within inheritance
-  -> S.Set Text               -- ^ ids already taken
-  -> [(Text, Text)]
-  -> ([Node], [(Text, Text)], S.Set Text)
-reify withinOf = go [] []
+  -> [Arc]
+  -> ([Node], [(Text, Text)])
+reify withinOf rs = (map node rs, concat [[(a, r), (r, b)] | Arc r a b <- rs])
   where
-    go relAcc arcAcc used [] = (reverse relAcc, reverse arcAcc, used)
-    go relAcc arcAcc used ((a, b) : rest) =
-      let rid   = freshId (a <> "_" <> b) used
-          used' = S.insert rid used
-          par   = sharedParent (M.lookup a withinOf) (M.lookup b withinOf)
-          rnode = Node rid Nothing "grey" par True
-      in go (rnode : relAcc) ((rid, b) : (a, rid) : arcAcc) used' rest
+    node (Arc r a b) =
+      Node r Nothing "grey" (sharedParent (M.lookup a withinOf) (M.lookup b withinOf)) True
 
 -- | Where @n@ arcs (@n >= 2@) share a target, route them through a merge node.
 -- Only the reified relations ever share a target, so this fires on the map's
@@ -144,16 +147,6 @@ mergeConverging withinOf used0 arcs =
 sharedParent :: Maybe (Maybe Text) -> Maybe (Maybe Text) -> Maybe Text
 sharedParent (Just pa) (Just pb) | pa == pb = pa
 sharedParent _ _                            = Nothing
-
--- | @base@ if free, else @base_2@, @base_3@, … — a deterministic fresh id.
-freshId :: Text -> S.Set Text -> Text
-freshId base used
-  | not (base `S.member` used) = base
-  | otherwise                  = go (2 :: Int)
-  where
-    go k =
-      let cand = base <> "_" <> T.pack (show k)
-      in if cand `S.member` used then go (k + 1) else cand
 
 checkId :: S.Set Text -> String -> Text -> Either String ()
 checkId ids what i

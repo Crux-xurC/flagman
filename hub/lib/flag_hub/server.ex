@@ -171,16 +171,23 @@ defmodule FlagHub.Server do
     current = FlagHub.Model.read_nodes_raw()
 
     with true <- current != "" and current != st.raw,
-         {:ok, nodes} <- FlagHub.Model.safe_parse(current) do
-      model = FlagHub.Model.put_nodes(st.model, nodes)
+         {:ok, rows} <- FlagHub.Model.safe_parse(current) do
+      model = FlagHub.Model.put_rows(st.model, rows)
       save_beside(st.model, model)
+      # what the hub completed (a name, an end, a renamed node) goes to the table
+      raw = if completed?(rows, model), do: FlagHub.Model.write_nodes(model), else: current
       rev = st.rev + 1
       broadcast(st.panes, model, rev)
       Logger.info("flag-hub: node file changed outside -> broadcast (rev #{rev})")
-      {:noreply, %{st | model: model, raw: current, rev: rev}}
+      {:noreply, %{st | model: model, raw: raw, rev: rev}}
     else
       _ -> {:noreply, st}
     end
+  end
+
+  defp completed?(rows, model) do
+    ends = fn rows -> for r <- rows, do: {r["id"], r["from"], r["to"], r["within"]} end
+    Enum.sort(ends.(rows)) != Enum.sort(ends.(FlagHub.Model.rows(model)))
   end
 
   # change one setting of the map: only the config is written

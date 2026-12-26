@@ -43,7 +43,7 @@ defmodule FlagHub.ModelTest do
 
   test "direct is idempotent and keeps edited rows" do
     {:ok, once} = Model.run_direct(Model.load())
-    edit = &if(&1["id"] == "acc_place", do: Map.merge(&1, %{"color" => "red", "at" => [2, 2]}), else: &1)
+    edit = &if(&1["id"] == "f1", do: Map.merge(&1, %{"color" => "red", "at" => [2, 2]}), else: &1)
     edited = %{once | nodes: Enum.map(once.nodes, edit)}
     assert Model.run_direct(edited) == {:ok, edited}
   end
@@ -51,14 +51,14 @@ defmodule FlagHub.ModelTest do
   test "a dashed arc stays dashed through direct" do
     {:ok, once} = Model.run_direct(Model.load())
     dashed = for %{"dash" => true} = a <- once.cfg["arcs"], do: {a["from"], a["to"]}
-    assert Enum.sort(dashed) == [{"place", "place_ord"}, {"place_ord", "ord"}]
+    assert Enum.sort(dashed) == [{"f2", "ord"}, {"place", "f2"}]
 
-    # a second relation into `ord` puts a merge behind place_ord: still dashed
-    more = update_in(once.cfg["arcs"], &(&1 ++ [%{"from" => "acc", "to" => "ord", "head" => false}]))
+    # a second relation into `ord` puts a merge behind f2: still dashed
+    more = update_in(once.cfg["arcs"], &(&1 ++ [%{"id" => "f9", "from" => "acc", "to" => "ord", "head" => false}]))
     {:ok, again} = Model.run_direct(more)
     look = Map.new(again.cfg["arcs"], &{{&1["from"], &1["to"]}, {&1["dash"], &1["head"]}})
-    assert look[{"place_ord", "ord_merge"}] == {true, true}
-    assert look[{"acc_ord", "ord_merge"}] == {nil, false}
+    assert look[{"f2", "ord_merge"}] == {true, nil}
+    assert look[{"f9", "ord_merge"}] == {nil, false}
     assert look[{"ord_merge", "ord"}] == {nil, nil}
   end
 
@@ -68,7 +68,7 @@ defmodule FlagHub.ModelTest do
     {model, true} = Model.apply(model, move.("acc", [2.0, 2.0]))
     {model, true} = Model.apply(model, move.("acc", [2, 2]))
     # a node the window had placed: its origin comes with the event
-    {model, true} = Model.apply(model, Map.put(move.("acc_place", [3, 3]), "from", [2.5, 1]))
+    {model, true} = Model.apply(model, Map.put(move.("f1", [3, 3]), "from", [2.5, 1]))
     # a table edit; a place typed badly is no move
     edit = fn n ->
       case n["id"] do
@@ -82,7 +82,7 @@ defmodule FlagHub.ModelTest do
 
     assert Enum.map(model.activity, &{&1["id"], &1["from"], &1["to"]}) == [
              {"acc", [1, 1], [2.0, 2.0]},
-             {"acc_place", [2.5, 1], [3, 3]},
+             {"f1", [2.5, 1], [3, 3]},
              {"b", [1, 5], [0, 5]}
            ]
 
@@ -131,6 +131,71 @@ defmodule FlagHub.ModelTest do
     raw = Model.nodes_to_raw([row])
     assert raw == ~s({"id":"a","color":"blue","at":[1,2],"within":"b","zeta":1}\n)
     assert Model.parse_nodes(raw) == [row]
+  end
+
+  test "every row is an arrow, and a node the one from itself to itself" do
+    raw = Model.load() |> save() |> Model.rows() |> Model.nodes_to_raw()
+    rows = Model.parse_nodes(raw)
+    assert Enum.all?(rows, &(is_binary(&1["from"]) and is_binary(&1["to"])))
+    assert for(%{"id" => i, "from" => i, "to" => i} <- rows, do: i) == ["acc", "place", "b", "ord", "svc"]
+    assert for(r <- rows, r["from"] != r["to"], do: {r["id"], r["from"], r["to"]}) == [{"f1", "acc", "place"}, {"f2", "place", "ord"}, {"f3", "b", "place"}]
+    # an arrow to its own node is no node
+    back = Model.take_rows(Model.load(), rows ++ [%{"id" => "f4", "from" => "b", "to" => "b"}])
+    assert length(back.nodes) == 5 and length(back.cfg["arcs"]) == 4
+  end
+
+  test "a store with its arcs in the config is taken over once, the former files kept" do
+    old = ~s({"id":"a","at":[1,1]}\n{"id":"f1","color":"blue"}\n)
+    File.write!(Model.nodes_path(), old)
+    cfg = ~s({"name":"m","lattice":"grid","cell":[64,64],"arcs":[{"from":"a","to":"f1","dash":true},{"from":"a","to":"gone"}]})
+    File.write!(Model.map_path(), cfg)
+
+    model = Model.load()
+    assert model.cfg["arcs"] == [%{"id" => "f2", "from" => "a", "to" => "f1", "dash" => true}]
+    assert File.read!(Model.nodes_path() <> ".old") == old and File.read!(Model.map_path() <> ".old") == cfg
+    refute File.read!(Model.map_path()) =~ "arcs"
+    assert Model.load() == model
+    # no arrow left is not an old store
+    save(put_in(model.cfg["arcs"], []))
+    assert Model.load().cfg["arcs"] == []
+  end
+
+  test "what the table leaves out is completed" do
+    rows = Model.rows(Model.load())
+    blank = %{"label" => nil, "color" => nil, "at" => nil, "dash" => nil}
+    # a new node, a new arrow, an arrow with one end so far, a renamed node
+    renamed = Enum.map(rows, &if(&1["id"] == "svc", do: %{&1 | "id" => "shop"}, else: &1))
+    typed = [%{"id" => "n1", "from" => nil, "to" => nil}, Map.merge(blank, %{"id" => nil, "from" => "b", "to" => "n1"}), %{"id" => "f7", "from" => "b", "to" => nil}]
+    model = Model.put_rows(Model.load(), renamed ++ typed)
+
+    assert for(n <- model.nodes, do: n["id"]) == ["acc", "place", "b", "ord", "shop", "n1"]
+    assert Enum.find(model.nodes, &(&1["id"] == "ord"))["within"] == "shop"
+    assert %{"id" => "f8", "from" => "b", "to" => "n1"} in model.cfg["arcs"]
+    shown = Model.map_message(model, 1)["def"]["arcs"]
+    assert for(a <- shown, do: a["id"]) == ["f1", "f2", "f3", "f8"]
+    assert {:ok, _} = Model.run_direct(model)
+
+    # another end typed over a node's own: it stays a node
+    odd = Enum.map(rows, &if(&1["id"] == "acc", do: %{&1 | "from" => "b"}, else: &1))
+    assert Model.put_rows(Model.load(), odd) == Model.load()
+
+    # a renamed node takes its arrows along
+    renamed = Enum.map(rows, &if(&1["id"] == "place", do: %{&1 | "id" => "buy"}, else: &1))
+    arcs = Model.put_rows(Model.load(), renamed).cfg["arcs"]
+    assert for(a <- arcs, do: {a["from"], a["to"]}) == [{"acc", "buy"}, {"buy", "ord"}, {"b", "buy"}]
+  end
+
+  test "an arrow's cells are edited like a node's, and its text goes to its node" do
+    model = Model.load() |> Model.set_cell("f2", "label", "makes") |> Model.set_cell("f1", "dash", "true")
+    assert Enum.find(Model.map_message(model, 1)["def"]["arcs"], &(&1["id"] == "f1"))["dash"] == true
+    ends = FlagHub.Dictionary.definition(model, "f2", "to")
+    assert ends["value"] == "ord" and length(ends["candidates"]) == 5
+    assert FlagHub.Dictionary.definition(model, "acc", "to")["candidates"] == []
+
+    {:ok, once} = Model.run_direct(model)
+    assert %{"label" => "makes", "derived" => true} = Enum.find(once.nodes, &(&1["id"] == "f2"))
+    refute Enum.any?(once.cfg["arcs"], & &1["label"])
+    assert Model.run_direct(once) == {:ok, once}
   end
 
   test "deleting the rows resets the arcs too" do

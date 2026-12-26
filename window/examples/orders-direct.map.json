@@ -1,13 +1,5 @@
 {
   "name": "orders (direct)",
   "lattice": "grid",
-  "cell": [64, 64],
-  "arcs": [
-    { "from": "acc",       "to": "acc_place" },
-    { "from": "acc_place", "to": "place"     },
-    { "from": "place",     "to": "place_ord" },
-    { "from": "place_ord", "to": "ord"       },
-    { "from": "b",         "to": "b_place"   },
-    { "from": "b_place",   "to": "place"     }
-  ]
+  "cell": [64, 64]
 }

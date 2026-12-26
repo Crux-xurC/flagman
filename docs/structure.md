@@ -60,6 +60,7 @@ canvas's objects in tezcatlipoca.
 | `D-` | What | Where |
 |---|---|---|
 | `D-new-project` | a separate program, not a mode of tezcatlipoca | this file, below |
+| `D-identity` | every row is an arrow (`id`, `from`, `to`); a node is the one from itself to itself | `ptopmap.md#d-identity` |
 | `D-uniform-node` | one node kind, one size; relations and merges are nodes | `ptopmap.md#d-uniform-node` |
 | `D-connection-invariant` | every node wired; no type needed | `ptopmap.md#d-connection-invariant` |
 | `D-containment-morphism` | `within` is an inclusion morphism = a connection | `ptopmap.md#d-containment-morphism` |
@@ -72,7 +73,7 @@ canvas's objects in tezcatlipoca.
 | `D-pane-view` | the hub is the model; each pane a view it defines and Rust renders; a pane action is a message to the hub | `ui.md`, `bus.md` |
 | `D-table-visidata` | the table is VisiData over the map's rows, under tmux (reusing `tzp_sheets.py`), not a new widget | `ui.md` |
 | `D-dictionary-cell` | the dictionary is tezcatl's suggestion shell bound to the table's current cell; its source switches by the cell's column | `ui.md` |
-| `D-node-glyph` | the node glyph is a circle + id + colour (colour carries kind); icons are deferred, not in the base | `ptopmap.md#d-uniform-node` |
+| `D-node-glyph` | the node glyph is a ring (its identity arrow) + id + colour (colour carries kind); icons are deferred, not in the base | `ptopmap.md#d-uniform-node` |
 | `D-button-palette` | the `button` pane (was `command`) holds map-level commands (bulk pipeline, guide changes); the `palette` is the full list, a button its composed, pinned form; per-element edits are not here (table / map resolve them); both emit `run` | `ui.md#commands` |
 | `D-pipeline-elixir` | every command runs through the hub (Elixir): it runs the Haskell binaries and triggers place / fit; the window and table only send `run` and render | `ui.md#commands` |
 | `D-map-table-link` | a click in the map sends the node id over the bus to VisiData, which moves its cursor to that row | `ui.md`, `bus.md` |

@@ -15,7 +15,7 @@ and the original plan (`The plan`), kept as the record of how we got here.
   (fixed). Terminal panes — `table` (**VisiData over the map's rows under tmux**, reusing
   `tzp_sheets.py`) and `dialogue` (a VTE on the engine, swapping into the palette's slot). The
   hub defines each (declarative: a `def`; terminal: a path + command + topic).
-- **Node glyph.** A circle + id + colour; colour carries kind. Icons are dropped from the base
+- **Node glyph.** A ring + id + colour, the node's identity arrow (`ptopmap.md#d-identity`); colour carries kind. Icons are dropped from the base
   (too heavy for a primordial type).
 - **Map ↔ table link.** A click on a node sends its id over the bus to VisiData, which moves its
   cursor to that row; the dictionary's `Shift+→` is the other direction (`ui.md`, `bus.md`).
@@ -127,12 +127,11 @@ State: flagman is its own git repo with
   wheel **zooms** (centred on the pointer) and a middle-button drag **pans**; both are local view
   transforms, so select / move / hit-testing work in world coordinates;
 - the **canonical store** both views share: node rows JSONL (the editable surface) + a map config
-  (name, lattice, cell, arcs). The committed `window/examples/orders.*` are **read-only seeds**: a
+  (name, lattice, cell). The rows are arrows, nodes and all (`ptopmap.md#d-identity`). The committed `window/examples/orders.*` are **read-only seeds**: a
   plain run reads/writes a working copy at `$XDG_DATA_HOME/flagman/orders.nodes.jsonl` (the window
   and hub compute the same path; seeded from the example when missing), so running never dirties
   the repo. Override with `$FLAGMAN_NODES` / `$FLAGMAN_MAP`; the font with `$FLAGMAN_FONT`. The
-  map config (lattice, arcs) is saved beside the rows as `orders.map.json`, by the hub, on a
-  `direct` or a guide change. Delete the rows' working copy to reset both,
+  map config is saved beside the rows as `orders.map.json`, by the hub, on a guide or cell change. Delete the rows' working copy to reset both,
   and the movement log;
 - the **hub** (`hub/`, `flag_hub`, Elixir/OTP, no deps): a small flagman hub — chosen with taro
   over reusing tezcatlipoca's bus now. It listens on a Unix socket (`$FLAGMAN_HUB`, else

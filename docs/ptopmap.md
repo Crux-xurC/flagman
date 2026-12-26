@@ -4,6 +4,36 @@ A PtoPmap (a *point-to-point map*) is a set of **nodes** and the **arcs** that w
 It is generated from mermaid or from JSON by hand, and every later form (coordinates, the
 SVG) is derived from it.
 
+## Every row is an arrow  {#d-identity}
+
+A map is written as a list of **arrows**, one a line, each with `id`, `from` and `to`. A **node** is its
+identity: the arrow from itself to itself, `id`, `from` and `to` all three the same. There is no other
+kind of row (decided with taro).
+
+```json
+{"id":"A","from":"A","to":"A","label":"Account"}
+{"id":"f1","from":"A","to":"B"}
+{"id":"f2","from":"B","to":"B"}
+```
+
+`f2` leaves `B` and comes back to it, and is no identity: its `id` is its own. Read as category theory,
+a row is an object of the comma category of the identity functor with itself (an object `A → B` *with*
+its arrow), and the map a quiver with its identities. So:
+
+- an arrow is told from another between the same two nodes by its `id`, and keeps it when that is removed;
+- what a node says (`label`, `color`, `at`, `within`) is said on its identity, what an arrow says
+  (`label`, `dash`, `thick`, `both`, `head`) on the arrow;
+- `within` is the inclusion, an arrow too (`#d-containment-morphism`), written in short;
+- `direct` makes an arrow the node of its own id: `f1` gets its identity, and `A → f1 → B`.
+
+Ids are shared: no arrow has a node's. An arrow without one gets `f1`, `f2` … past those there are.
+A node is drawn as what it is, an arrow that goes once round and ends where it starts (`ui.md`).
+
+The store has this form (`orders.nodes.jsonl`, the table's rows), and so has an imported list
+(`#d-import`). Between the hub and the window, and in a reflected version, the two are apart, as `nodes`
+and `arcs`. A store from before this had its arcs in `orders.map.json`: the hub takes them over at its
+start and keeps both former files beside, as `*.old`.
+
 ## One node, one size  {#d-uniform-node}
 
 Every element is a node, drawn at the same size. There is no edge type and no group type:
@@ -15,7 +45,7 @@ Every element is a node, drawn at the same size. There is no edge type and no gr
 
 Why: when relations are nodes, every arc is a plain, attribute-free adjacency, and the
 picture is regular — one glyph, laid again and again. (The glyph is deliberately plain: a
-circle, the id, and a colour; `ui.md`.)
+ring, the id, and a colour; `ui.md`.)
 
 ## Connection is the invariant  {#d-connection-invariant}
 
@@ -62,7 +92,7 @@ the final cell.
     { "id": "svc",   "label": "OrderService", "color": "grey" },
     { "id": "m1",                        "color": "green", "derived": true, "at": [120, 40] }
   ],
-  "arcs": [ ["acc","place"], ["place","ord"], ["place","m1"] ]
+  "arcs": [ {"id":"f1","from":"acc","to":"place"}, {"id":"f2","from":"place","to":"ord"} ]
 }
 ```
 
@@ -73,7 +103,7 @@ the final cell.
 - `within` — the parent for the inclusion morphism (optional).
 - `derived` — present and true only for nodes a transform made.
 - `at` — optional seed `[x, y]`.
-- `arcs` — directed `[from, to]`, no attributes.
+- `arcs` — directed, with their ids and no looks. `[from, to]` will do in a map written by hand.
 
 An **icon** per node (a simpleicons / lucide glyph) was considered for the base and dropped as
 too heavy for a primordial type; it may return later as an optional glyph over the circle
@@ -81,17 +111,17 @@ too heavy for a primordial type; it may return later as an optional glyph over t
 
 ## Import: the object list  {#d-import}
 
-A diagram file is first turned into a **list**, one object or arrow a line (`flag-import list FILE`).
-Whatever the source format, the list is what flagman opens.
+A diagram file is first turned into a **list** (`flag-import list FILE`): its name, and then a row for
+each object and arrow, as `#d-identity` has them. Whatever the source format, the list is what flagman opens.
 
 ```json
-{"kind":"map","name":"orders"}
-{"kind":"box","id":"svc","label":"Service","line":4}
-{"kind":"node","id":"ord","label":"Order","note":"what it is","shape":"round","within":"svc","line":5}
-{"kind":"arc","from":"place","to":"ord","label":"makes","dash":true,"line":7}
+{"map":"orders"}
+{"id":"svc","from":"svc","to":"svc","label":"Service","box":true,"line":4}
+{"id":"ord","from":"ord","to":"ord","label":"Order","note":"what it is","shape":"round","within":"svc","line":5}
+{"id":"f1","from":"place","to":"ord","label":"makes","dash":true,"line":7}
 ```
 
-An arc also has `thick`, `both` (a head at each end) or `"head": false` when it is drawn so.
+`box` marks a `subgraph`. An arrow also has `thick`, `both` (a head at each end) or `"head": false` when it is drawn so.
 For mermaid it is made in three stages:
 
 1. **Objects** are taken out with their labels; ids, links and the boxes' nesting remain.

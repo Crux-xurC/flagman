@@ -1,5 +1,5 @@
--- | The object list: what a diagram file holds, one object or arrow a line
--- (docs/ptopmap.md#d-import). Every source format is brought to this, and
+-- | The object list: what a diagram file holds, one arrow a line; a point is the
+-- arrow from itself to itself (docs/ptopmap.md#d-identity). Every source format is brought to this, and
 -- flagman opens this.
 module Flagman.List
   ( Pos
@@ -19,8 +19,10 @@ import           Data.Aeson.Encoding  (encodingToLazyByteString)
 import qualified Data.ByteString.Lazy as BL
 import           Data.List            (sortOn)
 import qualified Data.Map.Strict      as M
+import qualified Data.Set             as S
 import           Data.Text            (Text)
-import           Flagman.L0           (L0 (..), Node (..))
+import qualified Data.Text            as T
+import           Flagman.L0           (Arc (..), L0 (..), Node (..), freshId)
 
 -- | Line and column in the source, from 1.
 type Pos = (Int, Int)
@@ -78,31 +80,37 @@ sorted d = d
 containers :: Diagram -> M.Map Text Text
 containers d = M.fromList [(arrTo a, arrFrom a) | a <- diaArrows d, arrMeaning a == Contains]
 
--- | JSON lines: the map, the objects, the arrows. A containment arrow is
+-- | The arrows between points, with the ids they get: @f1@, @f2@ … in the
+-- source's order, past any that an object has.
+relations :: Diagram -> [(Text, Arrow)]
+relations d = zip free [a | a <- diaArrows d, arrMeaning a == Relates]
+  where
+    taken = S.fromList (map objId (diaObjects d))
+    free  = filter (`S.notMember` taken) ["f" <> T.pack (show n) | n <- [1 :: Int ..]]
+
+-- | JSON lines: the map's name, the objects, the arrows. Each but the first has
+-- @id@, @from@ and @to@, all three the same for an object. A containment arrow is
 -- written as the @within@ of what it leads to, its one place in every form.
 encodeList :: Diagram -> BL.ByteString
-encodeList d = BL.concat (map line (header : map object (diaObjects d) ++ map arrow relations))
+encodeList d = BL.concat (map line (header : map object (diaObjects d) ++ map arrow (relations d)))
   where
     line e    = encodingToLazyByteString e <> "\n"
-    header    = pairs ("kind" .= ("map" :: Text) <> "name" .= diaName d)
+    header    = pairs ("map" .= diaName d)
     parents   = containers d
-    relations = [a | a <- diaArrows d, arrMeaning a == Relates]
 
     object :: Object -> Encoding
     object o = pairs $
-      "kind" .= (if objKind o == Box then "box" else "node" :: Text)
-        <> "id" .= objId o
+      ends (objId o) (objId o) (objId o)
         <> may "label" (objLabel o)
         <> may "note" (objNote o)
         <> may "shape" (objShape o)
+        <> flag "box" (objKind o == Box)
         <> may "within" (M.lookup (objId o) parents)
         <> "line" .= fst (objPos o)
 
-    arrow :: Arrow -> Encoding
-    arrow a = pairs $
-      "kind" .= ("arc" :: Text)
-        <> "from" .= arrFrom a
-        <> "to" .= arrTo a
+    arrow :: (Text, Arrow) -> Encoding
+    arrow (i, a) = pairs $
+      ends i (arrFrom a) (arrTo a)
         <> may "label" (arrLabel a)
         <> flag "dash" (arrDash a)
         <> flag "thick" (arrThick a)
@@ -110,17 +118,20 @@ encodeList d = BL.concat (map line (header : map object (diaObjects d) ++ map ar
         <> flag "both" (arrBoth a)
         <> "line" .= fst (arrPos a)
 
+    ends i a b = "id" .= i <> "from" .= a <> "to" .= b
     may k     = maybe mempty (k .=)
     flag k on = if on then k .= True else mempty :: Series
 
--- | L0, which @direct@ takes: bare arcs, and an arrow with two heads as two.
+-- | L0, which @direct@ takes: arcs without looks, and an arrow with two heads as two.
 toL0 :: Diagram -> L0
 toL0 d = L0
   { l0Map   = diaName d
   , l0Nodes = [ Node (objId o) (objLabel o) "grey" (M.lookup (objId o) parents) False
               | o <- diaObjects d ]
-  , l0Arcs  = concat [ (arrFrom a, arrTo a) : [(arrTo a, arrFrom a) | arrBoth a]
-                     | a <- diaArrows d, arrMeaning a == Relates ]
+  , l0Arcs  = concat [ Arc i (arrFrom a) (arrTo a) : [Arc (back i) (arrTo a) (arrFrom a) | arrBoth a]
+                     | (i, a) <- rels ]
   }
   where
+    rels    = relations d
+    back i  = freshId (i <> "_back") (S.fromList (map objId (diaObjects d) ++ map fst rels))
     parents = containers d
