@@ -14,15 +14,19 @@ library
   import:           base
   hs-source-dirs:   src
   exposed-modules:  Flagman.L0
+                    Flagman.List
                     Flagman.Mermaid
+                    Flagman.Mermaid.Arrows
+                    Flagman.Mermaid.Objects
+                    Flagman.Mermaid.Syntax
                     Flagman.Direct
 
--- flag-import: read mermaid (flowchart subset) on stdin, write L0 JSON on stdout
+-- flag-import: read a mermaid flowchart, write the object list or L0 JSON on stdout
 executable flag-import
   import:           base
   hs-source-dirs:   app
   main-is:          Import.hs
-  build-depends:    flagman
+  build-depends:    flagman, filepath
 
 -- flag-direct: read L0 JSON on stdin, write directed L0 JSON on stdout
 executable flag-direct

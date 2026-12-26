@@ -26,7 +26,7 @@ The map is kept in `~/.local/share/flagman/`, whichever way flagman is started.
 
 ## What it does today
 
-- **import** — mermaid (a flowchart subset) → L0 JSON (`flag-import`).
+- **import** — a mermaid flowchart → a list of its objects and arrows, or L0 JSON (`flag-import`).
 - **direct** — reify every edge into a relation node, insert a merge node where relations
   converge, keep containment as an arc (`flag-direct`).
 - **place** — lay the nodes on a lattice (a grid, or a concentric guide sized to the map);

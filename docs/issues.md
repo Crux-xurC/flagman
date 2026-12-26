@@ -41,7 +41,7 @@ and the original plan (`The plan`), kept as the record of how we got here.
 - **Icons (later).** Dropped from the primordial type (`ptopmap.md`). If a node glyph later
   gains an optional icon, simpleicons / lucide must be vendored (the build has no network) —
   which subset, selected how.
-- **mermaid.** Parse the flowchart subset ourselves, or take a dependency?
+- **mermaid.** Parse the flowchart subset ourselves, or take a dependency? — ourselves (`ptopmap.md#d-import`).
 - **Lattice maths.** `grid` reuses the `cell` tool; `honeycomb` and `concentric` need new
   cell maths beside it. Grid is first; the other two come later.
 - **Reuse vs duplicate.** Fix the boundary between flagman's new code and the reuse of
@@ -66,9 +66,9 @@ guard) and renders to SVG.
 **(a) Copy into flagman, and the procedure**
 
 1. **Import mermaid → L0 (JSON).** — **done**: `haskell/` (`flag-import`, `Flagman.Mermaid`),
-   test green. Flowchart subset, `subgraph` → `within`, labels kept, edges as arcs; every node
-   grey for now (colour by kind later). Written here, as no literal mermaid→JSON converter
-   existed to copy (tezcatl's precedent is structural).
+   test green. In three stages, by way of the object list (`ptopmap.md#d-import`); every node
+   grey for now (colour by kind later). Written here rather than taking mermaid's own parser, which
+   needs Node and 120 MB; that one served to check it, on real files and generated ones.
 2. **The procedure — add the intermediate objects** (`direct`) — **done**: `haskell/`
    (`flag-direct`, `Flagman.Direct`), test green. L0 JSON → directed L0 JSON. It **reifies**
    each arc `(A,B)` into a derived relation node `r` (`A→r→B`), **merges** relations that

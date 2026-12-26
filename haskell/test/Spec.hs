@@ -8,7 +8,8 @@ import           Data.Text       (Text)
 import qualified Data.Text       as T
 import           Flagman.Direct  (direct, undirect)
 import           Flagman.L0      (L0 (..), Node (..))
-import           Flagman.Mermaid (fromMermaid)
+import           Flagman.List
+import           Flagman.Mermaid (fromMermaid, readMermaid)
 import           System.Exit     (exitFailure)
 
 -- --- the importer ---------------------------------------------------------
@@ -39,6 +40,43 @@ importChecks (Right l0) =
      , ("svc has no parent", withinOf "svc" == Just Nothing)
      , ("nothing derived at import", not (any nodeDerived (l0Nodes l0)))
      ]
+
+-- --- the stages ----------------------------------------------------------
+
+chart :: [Text] -> Either [Problem] ([Problem], Diagram)
+chart = readMermaid "m" . T.unlines . ("flowchart LR" :)
+
+-- (from, to, contains) of every arrow
+ends :: Either [Problem] ([Problem], Diagram) -> [(Text, Text, Bool)]
+ends = either (const []) (map (\a -> (arrFrom a, arrTo a, arrMeaning a == Contains)) . diaArrows . snd)
+
+stageChecks :: [(String, Bool)]
+stageChecks =
+  [ ("a label that looks like an arrow", ends (chart ["a[\"x --> y\"] --> b"]) == [("a", "b", False)])
+  , ("each of a group to each of the next", ends (chart ["a & b --> c -.-> d"])
+        == [("a", "c", False), ("b", "c", False), ("c", "d", False)])
+  , ("text either way", map arrLabel (either (const []) (diaArrows . snd) (chart ["a -- yes --> b -->|no| c"]))
+        == [Just "yes", Just "no"])
+  , ("a box contains what stands in it, and boxes nest",
+        ends (chart ["subgraph p", "subgraph q", "a", "end", "end"]) == [("p", "q", True), ("q", "a", True)])
+  , ("the inner box keeps what the outer names too",
+        [x | x@(_, "a", _) <- ends (chart ["subgraph p", "a", "subgraph q", "a", "end", "end"])] == [("q", "a", True)])
+  , ("set notation contains, in both directions",
+        ends (chart ["a -->|∈| s", "s -->|∋| b"]) == [("s", "a", True), ("s", "b", True)])
+  , ("said by two methods, it is one", ends (chart ["subgraph s", "a", "end", "a -->|∈| s"]) == [("s", "a", True)])
+  , ("one container each, with a note", let r = chart ["subgraph s", "a", "end", "a -->|∈| t"]
+        in ends r == [("s", "a", True)] && either (const False) (any ((== 5) . problemLine) . fst) r)
+  , ("no container in itself", ends (chart ["a -->|∈| b", "b -->|∈| a"]) == [("b", "a", True)])
+  , ("small print is a note", either (const []) (map (\o -> (objLabel o, objNote o)) . diaObjects . snd)
+        (chart ["a[\"f/2<br><small>gives #lt;id#gt;</small>\"]"]) == [(Just "f/2", Just "gives <id>")])
+  , ("the source's order", either (const []) (map objId . diaObjects . snd) (chart ["z --> m", "subgraph b", "a", "end"])
+        == ["z", "m", "b", "a"])
+  , ("every line not understood is named",
+        either (map problemLine) (const []) (chart ["a --> b", "a ->> b", "c[open", "a -->", "end"]) == [3, 4, 5, 6])
+  , ("a box must close", either (map problemLine) (const []) (chart ["subgraph s", "a"]) == [2])
+  , ("another kind of diagram is refused", either (map problemLine) (const []) (readMermaid "m" "sequenceDiagram") == [1])
+  , ("an id only in an arrow is noted", either (const []) (map problemLine . fst) (chart ["a[A]", "b", "a --> b", "a --> bb"]) == [5])
+  ]
 
 -- --- direct ---------------------------------------------------------------
 
@@ -119,7 +157,7 @@ main = do
   let imported = fromMermaid sample
       directed = fromMermaid converge >>= direct
       contained = fromMermaid sample >>= direct
-      checks   = importChecks imported ++ directChecks directed ++ containChecks contained
+      checks   = importChecks imported ++ stageChecks ++ directChecks directed ++ containChecks contained
                    ++ idempotentChecks "converge" (fromMermaid converge)
                    ++ idempotentChecks "orders" imported
                    ++ idempotentChecks "containment only"

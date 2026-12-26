@@ -27,6 +27,7 @@ nix develop /home/taro/my_app#self-tools -c runghc -isrc app/Import.hs import ex
 ## Use
 
 ```sh
+flag-import list a.mmd            # mermaid -> the object list, JSON lines (docs/ptopmap.md#d-import)
 flag-import import < a.mmd        # mermaid on stdin  -> L0 JSON on stdout
 flag-import import a.mmd          # or from a file
 ```

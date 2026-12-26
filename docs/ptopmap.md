@@ -33,7 +33,7 @@ the invariant, and multi-scale falls out of it: a parent drawn at a higher altit
 node of the usual size; open it and its children are the map one level down.
 
 In the source mermaid, containment may be written as a `subgraph`, or with set notation
-(`⊂`, `∈`); either maps to `within`.
+(`⊂`, `∈`) on a link; either maps to `within` (`#d-import`).
 
 ## Provenance, not type  {#d-provenance}
 
@@ -79,11 +79,42 @@ An **icon** per node (a simpleicons / lucide glyph) was considered for the base 
 too heavy for a primordial type; it may return later as an optional glyph over the circle
 (`issues.md`).
 
+## Import: the object list  {#d-import}
+
+A diagram file is first turned into a **list**, one object or arrow a line (`flag-import list FILE`).
+Whatever the source format, the list is what flagman opens.
+
+```json
+{"kind":"map","name":"orders"}
+{"kind":"box","id":"svc","label":"Service","line":4}
+{"kind":"node","id":"ord","label":"Order","note":"what it is","shape":"round","within":"svc","line":5}
+{"kind":"arc","from":"place","to":"ord","label":"makes","dash":true,"line":7}
+```
+
+An arc also has `thick`, `both` (a head at each end) or `"head": false` when it is drawn so.
+For mermaid it is made in three stages:
+
+1. **Objects** are taken out with their labels; ids, links and the boxes' nesting remain.
+2. **Arrows** are found in what remains by several **methods**, whose results are composed: the
+   links as drawn; containment, completed from what stands in which `subgraph`; and membership
+   stated on a link (`a -->|∈| S`, also `⊂ ⊆ ∋ ⊃ ⊇`). An object has one container: the same one
+   from two methods is one arrow, a second one is dropped with a note. Containment is written as `within`.
+3. Both are **sorted** as in the source, and keep its line number.
+
+A line that is not understood is an error with its number, and there is no result: nothing is lost in
+silence. An id that is only named in an arrow is noted, as a mistyped one would be. Colours and
+styles (`classDef`, `style`) are passed over.
+
+Checked against mermaid's own parser, on real files and generated ones, it differs in two places. In
+`a---order`, with no space, mermaid takes the `o` (or an `x`) for the arrow's head and names the node
+`rder`; here it is `order`. And a node that only a `style` line names is not made.
+
 ## The pipeline  {#d-pipeline}
 
 Each step is a transform from one form to the next; the picture is the last.
 
-1. **import** — mermaid (flowchart subset; a `subgraph` is `within`) or JSON → **L0**.
+1. **import** — mermaid (a flowchart; a `subgraph` is `within`) or JSON → the object list
+   (`#d-import`) → **L0**.
 2. **`direct`** — a directed graph decides the flow direction, reifies edges into relation
    nodes, and inserts merge nodes where arcs converge (all `derived`). First rough
    coordinates come from `at` or at random. It also gives each arc its **route parameters,
