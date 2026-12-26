@@ -35,6 +35,17 @@ The envelope and event are defined with the panes in `ui.md#the-pane-contract`:
 { "pane": "map", "on": "node.move", "id": "ord", "at": [8, 5] }                 // pane → hub
 ```
 
+The dictionary's round — the hub says which pane has the focus:
+
+```json
+{ "pane": "table", "on": "cell.open", "id": "acc", "column": "color" }                    // VisiData → hub
+{ "pane": "dictionary", "focus": "dictionary", "can": ["pick", "leave"],                  // hub → pane
+  "def": { "id": "acc", "column": "color", "value": "blue", "source": "colours",
+           "candidates": [{ "word": "green", "note": "" }] } }
+{ "pane": "dictionary", "on": "pick", "value": "green" }                                  // pane → hub; or "leave"
+{ "pane": "dictionary", "focus": "table", "def": null, "can": ["pick", "leave"] }         // hub → pane: closed
+```
+
 ## Map and table, linked
 
 A map `select {id}` is routed by the hub to VisiData (through tmux — send-keys or a small

@@ -1,0 +1,76 @@
+defmodule FlagHub.Dictionary do
+  @moduledoc """
+  The candidates for one cell of the table (docs/ui.md, "The dictionary"): pure
+  suggestions, chosen by a person. The source follows the cell's column: the
+  colours the map draws, the nodes that may contain this one, or words.
+
+  Words come from `$FLAGMAN_DICT`, else `$XDG_DATA_HOME/flagman/dict.json`, in the
+  shape of tezcatl's dictionary (`{"lists": {<name>: [{"word", "note"}]}}`, every
+  list is read), then from what the column already holds.
+  """
+
+  # the names the window's `rgb` knows
+  @colours ["blue", "green", "amber", "grey"]
+
+  # an id is what arcs and `within` refer to, a place is the map's to give
+  @closed ["id", "at", "derived"]
+
+  @doc "The dictionary pane's `def` for a cell, or nil if there is no such row."
+  def definition(model, id, column) do
+    with %{} = row <- Enum.find(model.nodes, &(&1["id"] == id)) do
+      {source, candidates} = candidates(model, id, column)
+
+      %{
+        "id" => id,
+        "column" => column,
+        "value" => if(is_binary(row[column]), do: row[column], else: ""),
+        "source" => source,
+        "candidates" => for({word, note} <- candidates, do: %{"word" => word, "note" => note})
+      }
+    end
+  end
+
+  defp candidates(_model, _id, column) when column in @closed, do: {"none", []}
+  defp candidates(_model, _id, "color"), do: {"colours", Enum.map(@colours, &{&1, ""})}
+
+  defp candidates(model, id, "within") do
+    inside = descendants(model.nodes, [id], MapSet.new())
+
+    parents =
+      for n <- model.nodes, !n["derived"], n["id"] not in inside, do: {n["id"], n["label"] || ""}
+
+    # the empty word takes the node out of its container
+    {"nodes", [{"", "no container"} | parents]}
+  end
+
+  defp candidates(model, _id, column) do
+    used = for n <- model.nodes, is_binary(n[column]), n[column] != "", do: {n[column], "used"}
+    {"words", Enum.uniq_by(words() ++ used, &elem(&1, 0))}
+  end
+
+  # a node and all it contains: none of them can contain it
+  defp descendants(_nodes, [], seen), do: seen
+
+  defp descendants(nodes, [id | rest], seen) do
+    if id in seen do
+      descendants(nodes, rest, seen)
+    else
+      kids = for n <- nodes, n["within"] == id, do: n["id"]
+      descendants(nodes, kids ++ rest, MapSet.put(seen, id))
+    end
+  end
+
+  defp words do
+    with {:ok, text} <- File.read(path()),
+         {:ok, %{"lists" => %{} = lists}} <- JSON.decode(text) do
+      for {_name, list} <- lists, is_list(list), %{"word" => w} = e <- list, is_binary(w) do
+        {w, if(is_binary(e["note"]), do: e["note"], else: "")}
+      end
+    else
+      _ -> []
+    end
+  end
+
+  defp path,
+    do: System.get_env("FLAGMAN_DICT") || Path.join(FlagHub.Model.data_dir(), "dict.json")
+end

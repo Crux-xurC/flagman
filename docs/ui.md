@@ -79,16 +79,20 @@ The dictionary is tezcatl's suggestion shell applied to the table (`tezcatl …#
 keys itself — the hub, which knows the layout, does.
 
 - **The source switches by the cell's column**: a `color` cell offers a colour palette;
-  `from` / `to` / `within` offer the existing node ids; `label` / `note` offer the dictionary's
-  words. One source is shown at a time, named.
+  `within` offers the nodes that may contain this one (not itself nor what it holds), or none;
+  any other column offers the dictionary's words, then those the column already has. `id`, `at`
+  and `derived` offer nothing. One source is shown at a time, named.
+- **The words** are in `$XDG_DATA_HOME/flagman/dict.json` (else `$FLAGMAN_DICT`), in the shape of
+  tezcatl's: `{"lists": {"<name>": [{"word": "…", "note": "…"}]}}`; edited by hand for now.
 - **The flow**:
-  - `Shift+→` — a VisiData key binding carries the current cell (row, column, value) to the hub
-    and moves focus to the dictionary; the hub remembers the origin cell and seeds the filter;
-  - cursor / filter narrow the candidates (as in tezcatl: `hjkl` / arrows, a digit picks, the
-    chosen one is only shown, not run);
+  - `Shift+→` — a VisiData key binding carries the current cell (row, column) to the hub
+    (`cell.open`), which moves the focus to the dictionary; the hub remembers the origin cell and
+    seeds the filter with its value;
+  - arrows, or a digit while nothing is typed, choose a candidate (only shown, not run); typing
+    narrows them (so `hjkl` are letters here). The seed narrows nothing until it is edited;
   - `Enter` — the hub inserts the chosen value into the origin cell (the hub writes, the topic
     reloads VisiData);
-  - `Shift+←` — leave the dictionary with nothing chosen; focus returns to the table.
+  - `Shift+←` or `Esc` — leave the dictionary with nothing chosen; focus returns to the table.
 
 ## The map pane's definition
 

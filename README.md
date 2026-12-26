@@ -38,6 +38,8 @@ An optional desktop entry can register it in your application menu (`Exec` point
 - **compare** — lay a reflected version under the live map, with what was added, removed and
   moved (the `versions` dropdown).
 - **the palette** — every command and version in one searchable list.
+- **the dictionary** — `Shift+→` on a table cell offers what fits its column (colours, containers,
+  words); `Enter` puts it in the cell.
 - **moves** — each change of place is logged; show them as arrows since the last (or the
   compared) version.
 
@@ -72,8 +74,7 @@ pipeline runs through the hub.
 ## Status
 
 Early. The pipeline, the window, the hub and the table work end to end, both directions live.
-Still to come: the dictionary,
-the honeycomb lattice, and packaging (an installable app). See `docs/issues.md`.
+Still to come: the honeycomb lattice, and packaging (an installable app). See `docs/issues.md`.
 
 ## Read in this order
 

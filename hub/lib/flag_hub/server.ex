@@ -8,7 +8,10 @@ defmodule FlagHub.Server do
     fresh `def` to every pane (the map's own echo is harmless);
   - it watches the node file; an external change (a VisiData save) is reloaded
     and broadcast too. The hub tells its own writes from outside ones by the raw
-    text it last knows, so there is no loop.
+    text it last knows, so there is no loop;
+  - it runs the dictionary's round: the table opens a cell (`cell.open`), the
+    dictionary pane gets its candidates, and a `pick` is written to that cell.
+    The hub says which pane has the focus, as it knows the layout.
   """
   use GenServer
   require Logger
@@ -36,7 +39,7 @@ defmodule FlagHub.Server do
         model = FlagHub.Model.load()
         raw = FlagHub.Model.read_nodes_raw()
         :timer.send_interval(@poll_ms, :poll)
-        {:ok, %{lsock: lsock, path: path, model: model, raw: raw, panes: [], rev: 1}}
+        {:ok, %{lsock: lsock, path: path, model: model, raw: raw, panes: [], rev: 1, cell: nil}}
 
       {:error, reason} ->
         {:stop, {:listen_failed, path, reason}}
@@ -88,15 +91,42 @@ defmodule FlagHub.Server do
   end
 
   @impl true
+  def handle_cast({:event, %{"on" => "cell.open", "id" => id, "column" => column}}, st) do
+    case FlagHub.Dictionary.definition(st.model, id, column) do
+      nil ->
+        {:noreply, st}
+
+      %{"candidates" => []} = def_ ->
+        tell_dictionary(st, def_, "table")
+        {:noreply, %{st | cell: nil}}
+
+      def_ ->
+        tell_dictionary(st, def_, "dictionary")
+        {:noreply, %{st | cell: {id, column}}}
+    end
+  end
+
+  @impl true
+  def handle_cast({:event, %{"pane" => "dictionary", "on" => on} = event}, st) do
+    tell_dictionary(st, nil, "table")
+
+    case {on, event["value"], st.cell} do
+      {"pick", value, {id, column}} when is_binary(value) ->
+        model = FlagHub.Model.set_cell(st.model, id, column, value)
+        Logger.info("flag-hub: dictionary -> #{id}.#{column}")
+        {:noreply, commit(%{st | cell: nil}, model)}
+
+      _ ->
+        {:noreply, %{st | cell: nil}}
+    end
+  end
+
+  @impl true
   def handle_cast({:event, event}, st) do
     case FlagHub.Model.apply(st.model, event) do
       {model, true} ->
-        save_activity(st.model, model)
-        raw = FlagHub.Model.write_nodes(model)
-        rev = st.rev + 1
-        broadcast(st.panes, model, rev)
-        Logger.info("flag-hub: #{event["on"]} #{event["id"]} -> wrote rows, broadcast (rev #{rev})")
-        {:noreply, %{st | model: model, raw: raw, rev: rev}}
+        Logger.info("flag-hub: #{event["on"]} #{event["id"]}")
+        {:noreply, commit(st, model)}
 
       {_model, false} ->
         Logger.info("flag-hub: event #{inspect(event)}")
@@ -112,7 +142,7 @@ defmodule FlagHub.Server do
     with true <- current != "" and current != st.raw,
          {:ok, nodes} <- FlagHub.Model.safe_parse(current) do
       model = FlagHub.Model.put_nodes(st.model, nodes)
-      save_activity(st.model, model)
+      save_beside(st.model, model)
       rev = st.rev + 1
       broadcast(st.panes, model, rev)
       Logger.info("flag-hub: node file changed outside -> broadcast (rev #{rev})")
@@ -122,8 +152,25 @@ defmodule FlagHub.Server do
     end
   end
 
-  defp save_activity(%{activity: same}, %{activity: same}), do: :ok
-  defp save_activity(_old, model), do: FlagHub.Model.write_activity(model)
+  # take an edited model: write what changed, and show it to every pane
+  defp commit(st, model) do
+    save_beside(st.model, model)
+    raw = FlagHub.Model.write_nodes(model)
+    rev = st.rev + 1
+    broadcast(st.panes, model, rev)
+    Logger.info("flag-hub: wrote rows, broadcast (rev #{rev})")
+    %{st | model: model, raw: raw, rev: rev}
+  end
+
+  defp save_beside(old, model) do
+    if old.activity != model.activity, do: FlagHub.Model.write_activity(model)
+    if old.cfg != model.cfg, do: FlagHub.Model.write_map(model)
+  end
+
+  defp tell_dictionary(st, def_, focus) do
+    msg = %{"pane" => "dictionary", "def" => def_, "can" => ["pick", "leave"], "focus" => focus}
+    Enum.each(st.panes, &:gen_tcp.send(&1, JSON.encode!(msg) <> "\n"))
+  end
 
   defp broadcast(panes, model, rev) do
     msg = line(model, rev)
@@ -155,10 +202,12 @@ defmodule FlagHub.Server do
 
       {:error, :closed} ->
         Logger.info("flag-hub: a pane disconnected")
+        :gen_tcp.close(sock)
         GenServer.cast(__MODULE__, {:disconnect, sock})
 
       {:error, reason} ->
         Logger.warning("flag-hub: recv error #{inspect(reason)}")
+        :gen_tcp.close(sock)
         GenServer.cast(__MODULE__, {:disconnect, sock})
     end
   end

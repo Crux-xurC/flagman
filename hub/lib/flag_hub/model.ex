@@ -50,7 +50,33 @@ defmodule FlagHub.Model do
           place?(from) and place?(to) and from != to,
           do: %{"id" => id, "from" => from, "to" => to, "time" => now}
 
-    %{model | nodes: nodes, activity: Enum.take(model.activity ++ moves, -@keep_moves)}
+    activity = Enum.take(model.activity ++ moves, -@keep_moves)
+    %{recontain(model, nodes) | nodes: nodes, activity: activity}
+  end
+
+  # In a directed map containment is also an arc P -> child. When a row's `within`
+  # changes the arc must follow, or the next `direct` takes the old one for a
+  # relation.
+  defp recontain(model, nodes) do
+    old = Map.new(model.nodes, fn n -> {n["id"], n} end)
+
+    changed =
+      for n <- nodes, o = old[n["id"]], !n["derived"], o["within"] != n["within"], do: {n["id"], o["within"], n["within"]}
+
+    if changed != [] and Enum.any?(model.nodes, & &1["derived"]) do
+      gone = for {id, p, _} <- changed, do: {p, id}
+      new = for {id, _, p} <- changed, is_binary(p), do: %{"from" => p, "to" => id}
+      kept = Enum.reject(model.cfg["arcs"] || [], &({&1["from"], &1["to"]} in gone))
+      put_in(model.cfg["arcs"], kept ++ new)
+    else
+      model
+    end
+  end
+
+  @doc "Put a value in one cell; an empty one clears it. As a table edit would."
+  def set_cell(model, id, column, value) do
+    value = if value == "", do: nil, else: value
+    put_nodes(model, Enum.map(model.nodes, &if(&1["id"] == id, do: Map.put(&1, column, value), else: &1)))
   end
 
   defp place?([a, b]) when is_number(a) and is_number(b), do: true
@@ -169,7 +195,16 @@ defmodule FlagHub.Model do
   end
 
   def nodes_to_raw(nodes) do
-    (nodes |> Enum.map(&JSON.encode!/1) |> Enum.join("\n")) <> "\n"
+    (nodes |> Enum.map(&row_to_raw/1) |> Enum.join("\n")) <> "\n"
+  end
+
+  # Keys in one order, whatever the row: the table takes its columns from the
+  # rows, and they must not shift under the cursor when the hub writes.
+  @columns ["id", "label", "color", "at", "within", "derived"]
+  defp row_to_raw(row) do
+    rest = Enum.sort(Map.keys(row) -- @columns)
+    keys = Enum.filter(@columns, &is_map_key(row, &1)) ++ rest
+    "{" <> Enum.map_join(keys, ",", &(JSON.encode!(&1) <> ":" <> JSON.encode!(row[&1]))) <> "}"
   end
 
   def write_nodes(model) do
@@ -239,9 +274,12 @@ defmodule FlagHub.Model do
     "#{stem}.#{what}.json"
   end
 
-  defp default_store do
+  defp default_store, do: Path.join(data_dir(), "orders.nodes.jsonl")
+
+  @doc "Where flagman keeps its data."
+  def data_dir do
     base = System.get_env("XDG_DATA_HOME") || Path.join(System.user_home!(), ".local/share")
-    Path.join([base, "flagman", "orders.nodes.jsonl"])
+    Path.join(base, "flagman")
   end
 
   defp ensure_store do

@@ -186,8 +186,12 @@ compared version, else since the last reflect. A record, not the rules file that
 tezcatlipoca calls `activity.json`. The window alone (no hub) saves no moves, so it logs none.
 The **palette** pane lists every catalog command and version in one searchable list (Up / Down,
 Enter or a click; Esc clears), running them through the same `dispatch` as the dropdowns.
+The **dictionary** pane works on the table's cell (`ui.md`, `bus.md`): `Shift+→` in VisiData sends
+`cell.open`, the hub (`FlagHub.Dictionary`) answers with the column's candidates, and a pick is
+written to the cell. It needs the hub. In a directed map a changed `within` takes its containment
+arc along, so the next `direct` does not take the old one for a relation.
 Still to come: more commands in the catalog (`place`, `fit`, a sequence); concentric placement by structure (depth → ring) rather than node
-order; honeycomb; the **dictionary** (the most coupled — VisiData cell ↔ hub
-↔ pane); and `fit` proper (cell size from the labels). `direct` is idempotent (it first takes a
+order; honeycomb; adding words from the dictionary
+pane; a click on the map moving the table's cursor; and `fit` proper (cell size from the labels). `direct` is idempotent (it first takes a
 directed map back to its source, `undirect`), and the hub carries an arc's `dash` / `head` onto
 the two arcs it is reified into (what leaves a merge node is shared, so it takes the defaults); `reflect` is window-local (the hub does not own the versions store yet).

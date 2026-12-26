@@ -52,6 +52,8 @@ window            { font-family: \"Senobi Gothic Mono\"; background-color: #0a10
                     border-bottom: 1px solid #1f362b; }
 .body             { background-color: #0a0f0d; }
 .pane entry       { background: #0c120f; color: #cfe9db; border: 1px solid #1f362b; }
+.pane entry selection { background-color: #1f5a3a; color: #ffffff; }
+.cell             { color: #e3b24a; }
 .pane menubutton > button { background: #16241d; color: #cfe9db; border: 1px solid #1f362b; }
 .palette row      { padding: 5px 10px; color: #cfe9db; }
 .palette row:selected { background-color: #16301f; color: #57d98b; }
@@ -154,6 +156,30 @@ fn typed_place<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[f64; 2]
         Some(text) => serde_json::from_str(text).ok(),
         None => serde_json::from_value(v).ok(),
     })
+}
+
+/// The hub's word to the dictionary pane: the cell it is open on (`None`: closed)
+/// and the pane that has the focus now (docs/ui.md, "The dictionary").
+#[derive(serde::Deserialize)]
+struct DictMsg {
+    def: Option<DictDef>,
+    focus: String,
+}
+
+#[derive(serde::Deserialize)]
+struct DictDef {
+    id: String,
+    column: String,
+    value: String,
+    source: String,
+    candidates: Vec<Candidate>,
+}
+
+#[derive(serde::Deserialize)]
+struct Candidate {
+    /// empty: clears the cell; the note says what that means.
+    word: String,
+    note: String,
 }
 
 fn unnamed() -> String {
@@ -745,24 +771,9 @@ fn tag(name: &str, coord: &str, kind: &str) -> Label {
     l
 }
 
-/// A placeholder pane: just a tag over an empty body.
-fn pane(name: &str, coord: &str, kind: &str) -> GtkBox {
-    let b = GtkBox::new(Orientation::Vertical, 0);
-    b.add_css_class("pane");
-    b.set_hexpand(true);
-    b.set_vexpand(true);
-    b.append(&tag(name, coord, kind));
-    let body = GtkBox::new(Orientation::Vertical, 0);
-    body.add_css_class("body");
-    body.set_hexpand(true);
-    body.set_vexpand(true);
-    b.append(&body);
-    b
-}
-
 /// The table pane: a tag over a VTE running VisiData on the node rows, under
 /// tmux (docs/ui.md D-table-visidata), the same file the map draws from.
-fn table_pane(nodes_path: &Path) -> GtkBox {
+fn table_pane(nodes_path: &Path) -> (GtkBox, vte::Terminal) {
     let b = GtkBox::new(Orientation::Vertical, 0);
     b.add_css_class("pane");
     b.set_hexpand(true);
@@ -781,7 +792,7 @@ fn table_pane(nodes_path: &Path) -> GtkBox {
         term.feed(format!("flagman: could not start VisiData: {e}\r\n").as_bytes());
     }
     b.append(&term);
-    b
+    (b, term)
 }
 
 /// Run `tmux new-session -A -s flagman-table visidata --config <plugin> <nodes>`
@@ -794,7 +805,12 @@ fn spawn_visidata(term: &vte::Terminal, nodes_path: &Path) -> Result<(), String>
     let config = resolve_vd_config().to_string_lossy().into_owned();
 
     let mut c = Command::new("tmux");
-    c.args(["new-session", "-A", "-s", "flagman-table", "visidata", "--config", &config, &path]);
+    c.args(["new-session", "-A", "-s", "flagman-table"]);
+    // a tmux server already running does not pass our environment on
+    if let Ok(hub) = std::env::var("FLAGMAN_HUB") {
+        c.args(["-e", &format!("FLAGMAN_HUB={hub}")]);
+    }
+    c.args(["visidata", "--config", &config, &path]);
     c.env("TERM", "xterm-256color").env("COLORTERM", "truecolor");
     unsafe {
         c.pre_exec(move || {
@@ -1011,21 +1027,14 @@ fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> GtkBox {
     entry.connect_stop_search(|e| e.set_text(""));
     list.connect_row_activated(move |_, row| run(row.index()));
 
-    let keys = gtk::EventControllerKey::new();
-    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     {
         let list = list.clone();
-        keys.connect_key_pressed(move |_, key, _, _| {
-            let step = match key {
-                gtk::gdk::Key::Down => 1,
-                gtk::gdk::Key::Up => -1,
-                _ => return glib::Propagation::Proceed,
-            };
-            choose(&list, step);
-            glib::Propagation::Stop
+        on_keys(&entry, move |key, _| match key {
+            gtk::gdk::Key::Down => choose(&list, 1),
+            gtk::gdk::Key::Up => choose(&list, -1),
+            _ => false,
         });
     }
-    entry.add_controller(keys);
 
     // versions also come from the button pane: look again when the pane is used
     let enter = gtk::EventControllerMotion::new();
@@ -1045,12 +1054,212 @@ fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> GtkBox {
     b
 }
 
-/// Choose the row `step` away, stopping at either end.
-fn choose(list: &gtk::ListBox, step: i32) {
+/// Give keys to `act` before the entry has them; it says which it took.
+fn on_keys(
+    entry: &gtk::SearchEntry,
+    act: impl Fn(gtk::gdk::Key, gtk::gdk::ModifierType) -> bool + 'static,
+) {
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    keys.connect_key_pressed(move |_, key, _, state| {
+        if act(key, state) {
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    entry.add_controller(keys);
+}
+
+/// The dictionary pane: candidates for the table's current cell, opened by the
+/// hub (Shift+Right in the table). Up / Down or a digit choose, typing narrows,
+/// Enter or a click puts the word in the cell; Shift+Left or Esc leaves. Returns
+/// the pane and what to call with the hub's messages.
+fn dictionary_pane(ui: Rc<RefCell<Ui>>, table: &vte::Terminal) -> (GtkBox, Rc<dyn Fn(DictMsg)>) {
+    let b = GtkBox::new(Orientation::Vertical, 0);
+    b.add_css_class("pane");
+    b.set_hexpand(true);
+    b.set_vexpand(true);
+    b.append(&tag("dictionary", "1.2.2", "declarative"));
+
+    let title = Label::new(None);
+    title.add_css_class("cell");
+    title.set_xalign(0.0);
+    title.set_wrap(true);
+    title.set_margin_top(8);
+    title.set_margin_start(10);
+    title.set_margin_end(10);
+    b.append(&title);
+
+    let entry = gtk::SearchEntry::new();
+    entry.set_margin_top(6);
+    entry.set_margin_bottom(6);
+    entry.set_margin_start(8);
+    entry.set_margin_end(8);
+    b.append(&entry);
+
+    let list = gtk::ListBox::new();
+    list.add_css_class("palette");
+    list.add_css_class("body");
+    let scroll = gtk::ScrolledWindow::new();
+    scroll.set_vexpand(true);
+    scroll.set_child(Some(&list));
+    b.append(&scroll);
+
+    const HINT: &str = "Shift+→ in the table opens this on its cell";
+    title.set_text(HINT);
+    entry.set_visible(false);
+
+    // the open cell, and the words listed now (in the list's order)
+    let open: Rc<RefCell<Option<DictDef>>> = Rc::default();
+    let shown: Rc<RefCell<Vec<String>>> = Rc::default();
+
+    // the cell's own value seeds the search, but narrows nothing until edited
+    let refresh: Rc<dyn Fn()> = {
+        let (open, shown, list, entry) =
+            (open.clone(), shown.clone(), list.clone(), entry.downgrade());
+        Rc::new(move || {
+            let Some(entry) = entry.upgrade() else { return };
+            list.remove_all();
+            shown.borrow_mut().clear();
+            let open = open.borrow();
+            let Some(def) = open.as_ref() else { return };
+            let text = entry.text();
+            let query = if text == def.value { "" } else { text.as_str() };
+            for c in &def.candidates {
+                if !matches(query, &format!("{} {}", c.word, c.note)) {
+                    continue;
+                }
+                let n = shown.borrow().len() + 1;
+                list.append(&candidate_row(n, c, def.source == "colours"));
+                shown.borrow_mut().push(c.word.clone());
+            }
+            let current = shown.borrow().iter().position(|w| *w == def.value).unwrap_or(0);
+            list.select_row(list.row_at_index(current as i32).as_ref());
+        })
+    };
+
+    let emit = {
+        let (ui, open) = (ui, open.clone());
+        Rc::new(move |on: &str, value: Option<&str>| {
+            if open.borrow().is_some() {
+                ui.borrow().emit(json!({"pane": "dictionary", "on": on, "value": value}));
+            }
+        })
+    };
+    let pick = {
+        let (shown, emit) = (shown.clone(), emit.clone());
+        move |row: &gtk::ListBoxRow| {
+            if let Some(word) = shown.borrow().get(row.index() as usize) {
+                emit("pick", Some(word));
+            }
+        }
+    };
+
+    {
+        let refresh = refresh.clone();
+        entry.connect_changed(move |_| refresh());
+    }
+    {
+        let (list, pick) = (list.clone(), pick.clone());
+        entry.connect_activate(move |_| {
+            if let Some(row) = list.selected_row() {
+                pick(&row);
+            }
+        });
+    }
+    list.connect_row_activated(move |_, row| pick(row));
+    {
+        let emit = emit.clone();
+        entry.connect_stop_search(move |_| emit("leave", None));
+    }
+    {
+        let (list, open, field) = (list.clone(), open.clone(), entry.downgrade());
+        on_keys(&entry, move |key, state| {
+            let plain = !state.intersects(
+                gtk::gdk::ModifierType::CONTROL_MASK | gtk::gdk::ModifierType::ALT_MASK,
+            );
+            match key {
+                gtk::gdk::Key::Down => choose(&list, 1),
+                gtk::gdk::Key::Up => choose(&list, -1),
+                gtk::gdk::Key::Left if state.contains(gtk::gdk::ModifierType::SHIFT_MASK) => {
+                    emit("leave", None);
+                    true
+                }
+                // a digit chooses while nothing is typed; then it is text
+                _ => {
+                    let digit = key.to_unicode().and_then(|c| c.to_digit(10)).filter(|d| *d > 0);
+                    let untouched = match (open.borrow().as_ref(), field.upgrade()) {
+                        (Some(def), Some(e)) => e.text() == def.value,
+                        _ => false,
+                    };
+                    match digit.and_then(|d| list.row_at_index(d as i32 - 1)) {
+                        Some(row) if untouched && plain => {
+                            list.select_row(Some(&row));
+                            true
+                        }
+                        _ => false,
+                    }
+                }
+            }
+        });
+    }
+
+    let table = table.clone();
+    let take: Rc<dyn Fn(DictMsg)> = Rc::new(move |msg| {
+        match &msg.def {
+            Some(d) if d.candidates.is_empty() => {
+                title.set_text(&format!("{} · {}: nothing to offer", d.id, d.column));
+            }
+            Some(d) => title.set_text(&format!("{} · {}  ({})", d.id, d.column, d.source)),
+            None => title.set_text(HINT),
+        }
+        let def = msg.def.filter(|d| !d.candidates.is_empty());
+        let seed = def.as_ref().map(|d| d.value.clone()).unwrap_or_default();
+        entry.set_visible(def.is_some());
+        *open.borrow_mut() = def;
+        entry.set_text(&seed);
+        refresh();
+        if msg.focus == "dictionary" {
+            entry.grab_focus();
+            entry.select_region(0, -1); // typing replaces the seed
+        } else {
+            table.grab_focus();
+        }
+    });
+    (b, take)
+}
+
+/// A candidate's row: its number (while a digit reaches it), a dot of the colour
+/// it names, the word, and its note.
+fn candidate_row(n: usize, c: &Candidate, colour: bool) -> Label {
+    let esc = |s: &str| glib::markup_escape_text(s).to_string();
+    let number = if n < 10 { n.to_string() } else { " ".into() };
+    let dot = if colour {
+        let (r, g, b) = rgb(&c.word);
+        let hex = |v: f64| (v * 255.0).round() as u8;
+        format!("<span foreground=\"#{:02x}{:02x}{:02x}\">●</span> ", hex(r), hex(g), hex(b))
+    } else {
+        String::new()
+    };
+    let row = Label::new(None);
+    row.set_markup(&format!(
+        "<span alpha=\"50%\">{number}</span>  {dot}{}  <span alpha=\"60%\">{}</span>",
+        if c.word.is_empty() { "—".into() } else { esc(&c.word) },
+        esc(&c.note)
+    ));
+    row.set_xalign(0.0);
+    row.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    row
+}
+
+/// Choose the row `step` away, stopping at either end. Always takes the key.
+fn choose(list: &gtk::ListBox, step: i32) -> bool {
     let at = list.selected_row().map_or(-1, |r| r.index());
     if let Some(row) = list.row_at_index((at + step).max(0)) {
         list.select_row(Some(&row));
     }
+    true
 }
 
 /// Whether a label has every word of the query, in any order and case.
@@ -1102,9 +1311,8 @@ fn overlay_from(src: &str, seq: u64, font: &str) -> Result<Overlay, String> {
 }
 
 /// The map pane: a tag over a cairo DrawingArea that draws the scene and reads
-/// the select-then-verb interaction (docs/ui.md#d-map-interaction). When a hub
-/// reader is given, it also takes the hub's later `def` updates.
-fn map_pane(ui: Rc<RefCell<Ui>>, reader: Option<BufReader<UnixStream>>) -> (GtkBox, DrawingArea) {
+/// the select-then-verb interaction (docs/ui.md#d-map-interaction).
+fn map_pane(ui: Rc<RefCell<Ui>>) -> (GtkBox, DrawingArea) {
     let b = GtkBox::new(Orientation::Vertical, 0);
     b.add_css_class("pane");
     b.set_hexpand(true);
@@ -1280,18 +1488,18 @@ fn map_pane(ui: Rc<RefCell<Ui>>, reader: Option<BufReader<UnixStream>>) -> (GtkB
     }
     area.add_controller(drag);
 
-    // live updates: apply each later `def` the hub pushes, and redraw
-    if let Some(reader) = reader {
-        listen_hub(&area, ui, reader);
-    }
-
     b.append(&area);
     (b, area)
 }
 
-/// Take the hub's `def` updates on a reader thread and apply them on the main
-/// thread (a node file changed — a map move's echo, or a VisiData edit).
-fn listen_hub(area: &DrawingArea, ui: Rc<RefCell<Ui>>, mut reader: BufReader<UnixStream>) {
+/// Take the hub's messages on a reader thread and apply them on the main thread:
+/// a new map `def` (a map move's echo, or a VisiData edit), or the dictionary's.
+fn listen_hub(
+    area: &DrawingArea,
+    ui: Rc<RefCell<Ui>>,
+    dictionary: Rc<dyn Fn(DictMsg)>,
+    mut reader: BufReader<UnixStream>,
+) {
     let (tx, rx) = async_channel::unbounded::<String>();
     std::thread::spawn(move || {
         let mut line = String::new();
@@ -1311,7 +1519,17 @@ fn listen_hub(area: &DrawingArea, ui: Rc<RefCell<Ui>>, mut reader: BufReader<Uni
     let area = area.clone();
     glib::spawn_future_local(async move {
         while let Ok(line) = rx.recv().await {
-            let Ok(env) = serde_json::from_str::<HubEnvelope>(line.trim()) else {
+            let Ok(msg) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
+                continue;
+            };
+            if msg["pane"] == "dictionary" {
+                match serde_json::from_value(msg) {
+                    Ok(m) => dictionary(m),
+                    Err(e) => eprintln!("flagman-window: unreadable dictionary message: {e}"),
+                }
+                continue;
+            }
+            let Ok(env) = serde_json::from_value::<HubEnvelope>(msg) else {
                 continue;
             };
             {
@@ -1633,9 +1851,12 @@ fn build_ui(app: &Application) {
     let ui = Rc::new(RefCell::new(ui_data));
     let title = format!("flagman — {}", ui.borrow().cfg.name);
 
-    let (map, area) = map_pane(ui.clone(), reader);
-    let table = table_pane(&nodes_path);
-    let dictionary = pane("dictionary", "1.2.2", "declarative");
+    let (map, area) = map_pane(ui.clone());
+    let (table, term) = table_pane(&nodes_path);
+    let (dictionary, take) = dictionary_pane(ui.clone(), &term);
+    if let Some(reader) = reader {
+        listen_hub(&area, ui.clone(), take, reader);
+    }
     let button = button_pane(ui.clone(), &area);
     let palette = palette_pane(ui.clone(), &area);
 
@@ -1770,6 +1991,16 @@ mod tests {
         assert!(matches("", "direct"));
         assert!(matches("CONC gui", "guide: concentric"));
         assert!(!matches("guide direct", "guide: grid"));
+    }
+
+    #[test]
+    fn a_dictionary_message_is_read_open_and_closed() {
+        let open = r#"{"pane":"dictionary","focus":"dictionary","can":["pick","leave"],"def":{"id":"a",
+            "column":"color","value":"blue","source":"colours","candidates":[{"word":"blue","note":""}]}}"#;
+        let msg: DictMsg = serde_json::from_str(open).unwrap();
+        assert_eq!(msg.def.unwrap().candidates[0].word, "blue");
+        let msg: DictMsg = serde_json::from_str(r#"{"def":null,"focus":"table"}"#).unwrap();
+        assert!(msg.def.is_none() && msg.focus == "table");
     }
 
     #[test]

@@ -1,6 +1,6 @@
 """flagman: the table pane's VisiData config (vd --config this FILE nodes.jsonl).
 
-Two things, so the table and the map stay in step through the shared file (the
+Three things, so the table and the map stay in step through the shared file (the
 hub is its one map-writer; docs/structure.md D-pane-view, docs/ui.md
 D-table-visidata):
 
@@ -9,12 +9,14 @@ D-table-visidata):
   * flagman_autosave — save the sheet to its source on every cell edit, so a
                       table edit reaches the map at once (no Ctrl+S) — the hub
                       watches the file and broadcasts. This keeps it within the
-                      table pane: no new event, no hub change.
+                      table pane: no new event, no hub change;
+  * flagman_open_cell — Shift+Right: ask the hub to open the dictionary on the
+                      current cell; what is picked comes back through the file.
 
 Imports live inside the functions: @VisiData.api rebinds their globals to
 VisiData's module, so module-level imports here would not be in scope."""
 
-from visidata import vd, VisiData
+from visidata import vd, Sheet, VisiData
 
 
 @VisiData.api
@@ -76,6 +78,42 @@ def flagman_autosave(vd):
 
     Column.setValue = setValue
 
+
+@VisiData.api
+def flagman_open_cell(vd, sheet, row, col):
+    """Send the cell to the hub ($FLAGMAN_HUB), which opens the dictionary on it."""
+    import json
+    import os
+    import socket
+    import threading
+
+    if not str(getattr(sheet, "source", "")).endswith(".jsonl"):
+        sheet.execCommand("slide-right")  # not the map's rows: the usual key
+        return
+    hub = os.environ.get("FLAGMAN_HUB")
+    if not hub:
+        vd.warning("the dictionary needs the hub (run/flagman)")
+        return
+    event = {"pane": "table", "on": "cell.open", "id": row.get("id"), "column": col.name}
+
+    def send():
+        try:
+            with socket.socket(socket.AF_UNIX) as s:
+                s.settimeout(3)
+                s.connect(hub)
+                s.sendall((json.dumps(event) + "\n").encode())
+                s.shutdown(socket.SHUT_WR)
+                while s.recv(65536):  # closing on unread data could lose the event
+                    pass
+        except OSError as e:
+            vd.status(f"the hub did not answer: {e}")
+
+    threading.Thread(target=send, daemon=True).start()
+
+
+Sheet.addCommand("Shift+Right", "flagman-dictionary",
+                 "vd.flagman_open_cell(sheet, cursorRow, cursorCol)",
+                 "open the dictionary on this cell")
 
 # Idle, VisiData stops redrawing until a key; a reload must show without one.
 vd.timeouts_before_idle = -1

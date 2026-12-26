@@ -83,6 +83,43 @@ defmodule FlagHub.ModelTest do
     assert Enum.map(Model.parse_nodes(rows), & &1["at"]) == [[2, 3], "oops", [1, 1]]
   end
 
+  test "the dictionary offers what fits the cell's column" do
+    model = Model.load()
+    File.write!(Path.join(Model.data_dir(), "dict.json"), ~s({"lists":{"x":[{"word":"Invoice","note":"a bill"}]}}))
+    words = fn id, column ->
+      def_ = FlagHub.Dictionary.definition(model, id, column)
+      Enum.map(def_["candidates"], & &1["word"])
+    end
+
+    assert words.("acc", "color") == ["blue", "green", "amber", "grey"]
+    assert words.("acc", "label") == ["Invoice", "Account", "Order"]
+    assert words.("acc", "within") == ["", "place", "b", "ord", "svc"]
+    # not itself, nor what it holds
+    assert words.("svc", "within") == ["", "acc", "place", "b"]
+    assert words.("acc", "id") == []
+    assert FlagHub.Dictionary.definition(model, "nobody", "color") == nil
+  end
+
+  test "a new container takes the containment arc along, so direct stays the same" do
+    {:ok, model} = Model.run_direct(Model.load())
+    model = Model.set_cell(model, "ord", "within", "b")
+    pairs = Enum.map(model.cfg["arcs"], &{&1["from"], &1["to"]})
+    assert {"b", "ord"} in pairs and {"svc", "ord"} not in pairs
+
+    {:ok, again} = Model.run_direct(model)
+    assert Enum.sort(Enum.map(again.nodes, & &1["id"])) == Enum.sort(Enum.map(model.nodes, & &1["id"]))
+
+    out = Model.set_cell(model, "ord", "within", "")
+    refute Enum.any?(out.cfg["arcs"], &(&1["from"] == "b" and &1["to"] == "ord"))
+  end
+
+  test "rows are written with their columns in one order" do
+    row = %{"zeta" => 1, "within" => "b", "at" => [1, 2], "id" => "a", "color" => "blue"}
+    raw = Model.nodes_to_raw([row])
+    assert raw == ~s({"id":"a","color":"blue","at":[1,2],"within":"b","zeta":1}\n)
+    assert Model.parse_nodes(raw) == [row]
+  end
+
   test "deleting the rows resets the arcs too" do
     fresh = Model.load()
     {:ok, model} = Model.run_direct(fresh)
