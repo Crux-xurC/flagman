@@ -293,6 +293,49 @@ The plain map has no shown column, and what is typed in `id`, `from` and `to` is
 The window computes, for it draws; it says the values to the hub (`shown`), which writes them in the table's files. With no window
 open they stay as they were. A new use needs its entry in `window/uses.json`, and a function if none there will do.
 
+## Candidates, and what each needs  {#d-candidates}
+
+*`text` and `shape` are decided with taro; the others are candidates. Of these only `direct` is built.*
+
+A use that needs much is cut into uses that need little, each on the one before: gathering by colour is a use of a map that
+has colours, not one that gives them. **Given**: columns a person fills. **Taken**: columns of what it stands on. **For the whole**:
+one value for the map. **Reach**: what a value is computed from (`#d-adjoint`).
+
+| use | on | given | taken | for the whole | shown | reach |
+|---|---|---|---|---|---|---|
+| `cycle` | plain | — | `from` `to` `in` | — | `cycle_` | all |
+| `rank` | `cycle` | — | `from` `to` `in` `cycle_` | `count`: longest / shortest | `rank_` | all |
+| `ends` | `cycle` | — | `from` `to` `in` `cycle_` | — | `end_`: start / end | ends |
+| `color` | `map` | `color` (row) | — | — | — | row |
+| `paint` | `map` + `rank` | — | `rank_` | `palette` | `color_` | row |
+| `flow` | `map` + `rank` + `ends` | — | `at_` `rank_` `end_` | `towards`, `step` | `at_` | all |
+| `gather` | `color` | — | `at_` `color` | `gap` | `at_` | all |
+| `lanes` | `flow` + `color` | — | `at_` `color` | `gap` | `at_` | all |
+| `polar` | `map` | — | `at_` | `center`: a node | `r_` `theta_` | row, and the centre |
+| `rings` | `polar` + `rank` | — | `theta_` `rank_` | `step` | `at_` | row, and the centre |
+| `angle` | `map` | `angle` `length` (relation) | `from` `to` `at_` | — | `at_` | all |
+| `text` | `map` | — | `id` `label` `at_` `cell` | `wrap` | `size_` `cell_` | row; all for `cell_` |
+| `shape` | `text` | `shape` (node) | `size_` `at_` `cell_` | — | `outer_` `cell_` | row; all for `cell_` |
+| `icon` | `text` | `icon` (node) | `size_` `at_` `cell_` | — | `outer_` `cell_` | row; all for `cell_` |
+| `direct` (built) | `map` | `node` (relation), `merge` (merged) | `from` `to` `at_` | — | `node_at_` `merge_at_` | ends |
+
+- **On more than one** (`a + b`) is their composition, joined over what both stand on. So `on` is to take a list.
+- `cycle`, `rank` and `ends` need no place, so they stand on the plain map. An arrow that is an identity or containment is not counted.
+- The strict initial object, with exactly one morphism to each, is rare where ways part and meet: `ends` takes the
+  nodes with no arrow in as starts, and with none out as ends.
+- `at` and `cell` are not rewritten: a use shows an `at_` or `cell_` of its own over the one it takes.
+- **Reach is naturality.** With reach `row`, adding a row and then making the use is making it and then adding: nothing
+  else moves. With `all` this holds only for renaming, and an edit may move the rest.
+
+### `text` and `shape`
+
+`text` gives the least rectangle that holds the words (`label`, else `id`), and `shape` what is laid over it; empty, it is that
+rectangle. The identity arrow goes round the outline.
+
+- An arrow's line runs from centre to centre and what lies over it hides it: a shape changes no direction, only where
+  the line comes out. The head cannot be hidden, and is put where the line crosses the outline.
+- `shape` widens the cell by one factor for both sides, so straight lines keep their direction. `text` may change it.
+
 ## `map` and `direct`  {#d-views}
 
 Rows are added and deleted in `map` only, which stands on the plain map (`#d-complexify`). `direct` stands on `map`
