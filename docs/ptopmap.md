@@ -295,7 +295,7 @@ open they stay as they were. A new use needs its entry in `window/uses.json`, an
 
 ## Candidates, and what each needs  {#d-candidates}
 
-*`text` and `shape` are decided with taro; the others are candidates. Of these only `direct` is built.*
+*`text`, `shape` and `color` are decided with taro; the others are candidates. Of these only `direct` is built.*
 
 A use that needs much is cut into uses that need little, each on the one before: gathering by colour is a use of a map that
 has colours, not one that gives them. **Given**: columns a person fills. **Taken**: columns of what it stands on. **For the whole**:
@@ -326,6 +326,13 @@ one value for the map. **Reach**: what a value is computed from (`#d-adjoint`).
 - `at` and `cell` are not rewritten: a use shows an `at_` or `cell_` of its own over the one it takes.
 - **Reach is naturality.** With reach `row`, adding a row and then making the use is making it and then adding: nothing
   else moves. With `all` this holds only for renaming, and an edit may move the rest.
+
+### `color` is not `map`'s
+
+What is called `map` now is `color` made on `map`: places and names, and colours over them. So `color` becomes a use of its own, with
+its one column, and `map` alone is drawn in one colour. What is coloured now keeps its colours, by `id`. `direct` stands on `map`
+and has none: with colours it is the composition `color + direct`, which is thus the first one to be built. A column
+that no use names stays in `map`, as it was given.
 
 ### `text` and `shape`
 
