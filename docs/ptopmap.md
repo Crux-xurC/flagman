@@ -241,7 +241,7 @@ The first composition is `color + direct` (`#d-views`).
 
 ## A use as an adjunction: what is given, what is shown  {#d-adjoint}
 
-*Decided with taro. `map`, `name`, `color` and `direct` are so, by `window/uses.json`; the next uses are not built yet.*
+*Decided with taro. `map`, `name`, `text`, `color` and `direct` are so, by `window/uses.json`; the next uses are not built yet.*
 
 ```
         F: add the columns, all empty
@@ -295,7 +295,7 @@ open they stay as they were. A new use needs its entry in `window/uses.json`, an
 
 ## Candidates, and what each needs  {#d-candidates}
 
-*`text`, `shape` and `color` are decided with taro; the others are candidates. Built are `name`, `color` and `direct`.*
+*`name`, `text`, `shape` and `color` are decided with taro; the others are candidates. Built are `name`, `text`, `color` and `direct`.*
 
 A use that needs much is cut into uses that need little, each on the one before: gathering by colour is a use of a map that
 has colours, not one that gives them. **Given**: columns a person fills. **Taken**: columns of what it stands on. **For the whole**:
@@ -315,7 +315,7 @@ one value for the map. **Reach**: what a value is computed from (`#d-adjoint`).
 | `polar` | `map` | — | `at_` | `center`: a node | `r_` `theta_` | row, and the centre |
 | `rings` | `polar` + `rank` | — | `theta_` `rank_` | `step` | `at_` | row, and the centre |
 | `angle` | `map` | `angle` `length` (relation) | `from` `to` `at_` | — | `at_` | all |
-| `text` | `map` | — | `id` `label` `at_` `cell` | `wrap` | `size_` `cell_` | row; all for `cell_` |
+| `text` (built) | `name` | — | `id` `name` `at_` `cell` | — | `size_` `cell_` | row; all for `cell_` |
 | `shape` | `text` | `shape` (node) | `size_` `at_` `cell_` | — | `outer_` `cell_` | row; all for `cell_` |
 | `icon` | `text` | `icon` (node) | `size_` `at_` `cell_` | — | `outer_` `cell_` | row; all for `cell_` |
 | `direct` (built) | `map` | `node` (relation), `merge` (merged) | `from` `to` `at_` | — | `node_at_` `merge_at_` | ends |
@@ -330,10 +330,10 @@ one value for the map. **Reach**: what a value is computed from (`#d-adjoint`).
 
 ### `name`
 
-The first to make on a map: a column `name` for each node and arrow, and nothing shown. The drawing is `map`'s, no other use takes it, and it is
+The first to make on a map: a column `name` for each node and arrow, and nothing shown. The drawing is `map`'s, and it is
 not the `id`: arrows go by that, two rows may have one name, and a changed name renames nothing. The table is where it is
-typed and seen. It is not `label`, which `map` has and draws. Later uses may take it, so that a map is worked on in steps:
-names first, then what is drawn of them (`text`, `shape`).
+typed and seen. It is not `label`, which `map` has and draws. A map is worked on in steps: names first (`name`), then a
+frame set by each name (`text`), then its shape.
 
 ### `color` is not `map`'s
 
@@ -345,20 +345,26 @@ that no use names stays in `map`, as it was given.
 
 ### `text` and `shape`
 
-`text` gives the least rectangle that holds the words (`label`, else `id`), and `shape` what is laid over it; empty, it is that
-rectangle. The identity arrow goes round the outline.
+`text` stands on `name`: it draws each node as the least rectangle that holds its name, or its `id` while it has none, and the identity
+arrow goes round it. It asks for nothing more, so its table has the column `name` too, and a name typed there sets the frame anew. `size_` is
+its width and height as drawn, in pixels. A long name is broken into lines, as elsewhere. An arrow's name stays in the table, and a node's `label` is not drawn here.
+`cell_` is `cell`, or as much larger as it must be to part the frames that would meet, with room for an arrow between; of the two sides, the one that has
+to grow less. So one long name far from the others widens nothing. It is found again when a move ends, not during it; `cell` stays as it was given.
+Nodes less than a cell apart both ways are left as they are, and may overlap.
+
+`shape` is what is laid over that rectangle; empty, it is the rectangle.
 
 - An arrow's line runs from centre to centre and what lies over it hides it: a shape changes no direction, only where
   the line comes out. The head cannot be hidden, and is put where the line crosses the outline.
 - `shape` widens the cell by one factor for both sides, so straight lines keep their direction. `text` may change it.
 
-## Views: `map`, `name`, `color`, `direct`, `color + direct`  {#d-views}
+## Views: `map`, `name`, `text`, `color`, `direct`, `color + direct`  {#d-views}
 
 A **view** is a use, or several joined over what they stand on. Its file has every row and column of `map` and those of its uses:
-`orders.name.jsonl`, `orders.color.jsonl`, `orders.direct.jsonl`, and `orders.color+direct.jsonl`, which is made when it is opened. In the hub a use's values are
+`orders.name.jsonl`, `orders.text.jsonl`, `orders.color.jsonl`, `orders.direct.jsonl`, and `orders.color+direct.jsonl`, which is made when it is opened. In the hub a use's values are
 kept by the row's `id`, once, and each file is written from them; a composition has nothing of its own.
 
-Rows are added and deleted in `map`, `name` and `color`, where there is a point for each node and a line for each arrow. `direct` draws more than
+Rows are added and deleted in `map`, `name`, `text` and `color`, where there is a point for each node and a line for each arrow. `direct` draws more than
 there are rows, so not there (`"rows": "fixed"` in `uses.json`). It adds two columns:
 
 | column | on | what is drawn |

@@ -242,6 +242,20 @@ defmodule FlagHub.ModelTest do
     assert "口座" in for(w <- words, do: w["word"])
   end
 
+  test "text has the names, and the sizes that the window says" do
+    model = Model.set_view(Model.load(), "text")
+    assert FlagHub.Uses.view("name+text") == "text" and FlagHub.Uses.view("color+text") == "text+color"
+    assert FlagHub.Uses.shown("text") == %{"at_" => "node", "size_" => "node"}
+    model = Model.put_rows(model, for(r <- Model.view_rows(model, "text"), do: if(r["id"] == "acc", do: Map.put(r, "name", "口座"), else: r)), "text")
+    assert model.given["acc"]["name"] == "口座"
+    model = save(Model.draw(model, %{"acc" => %{"size_" => [47, 22], "other" => 1}}))
+    assert Model.read_view("text") =~ ~s("name":"口座") and Model.read_view("text") =~ ~s("size_":[47,22])
+    refute Model.read_view("name") =~ "size_"
+    # a size is not read back as a value of its own
+    assert Model.load() == %{model | drawn: %{}}
+    assert "row.delete" in Model.map_message(model, 1)["can"]
+  end
+
   test "a view of two uses is one file with the columns of both, on the same map" do
     assert for(t <- ["direct+color", " color + direct", "map+color+direct"], do: FlagHub.Uses.view(t)) == List.duplicate("color+direct", 3)
     assert for(t <- ["map", "map+color", "gone", "color+gone", "", nil], do: FlagHub.Uses.view(t)) == ["map", "color", nil, nil, nil, nil]
@@ -252,11 +266,11 @@ defmodule FlagHub.ModelTest do
     one = Model.load()
     refute "color+direct" in Model.views(one)
     model = save(shift(Model.set_view(one, "color+direct"), "f1", {"f1", "node"}, [0, 1]))
-    assert Model.views(model) == ["map", "name", "color", "direct", "color+direct"]
+    assert Model.views(model) == ["map", "name", "text", "color", "direct", "color+direct"]
     assert %{"color+direct" => path} = Model.map_message(model, 1)["files"]
     assert String.ends_with?(path, "orders.color+direct.jsonl") and "row.delete" not in Model.map_message(model, 1)["can"]
     # what each has alone, joined by id
-    [map, _name, color, direct, both] = for v <- Model.views(model), do: Model.view_rows(model, v)
+    [map, _name, _text, color, direct, both] = for v <- Model.views(model), do: Model.view_rows(model, v)
     assert both == for({c, d} <- Enum.zip(color, direct), do: Map.merge(c, d))
     assert map == for(r <- both, do: Map.drop(r, ["color", "node", "merge"]))
     shown = Model.shown(model)

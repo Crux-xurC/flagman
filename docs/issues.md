@@ -162,7 +162,7 @@ zooms with the wheel and pans with its scrollbars or a middle-button drag.
 The **button** pane (`2.1.1`, was `command`) carries map-level commands (`D-button-palette`,
 `D-pipeline-elixir`):
 
-- `view: map` / `name` / `color` / `direct` / `color + direct` — `run {verb: "view", args: {view}}`. `direct` has the rows of
+- `view: map` / `name` / `text` / `color` / `direct` / `color + direct` — `run {verb: "view", args: {view}}`. `direct` has the rows of
   `map` and the columns `node` and `merge`; the window draws the arrows' nodes and the merges from them, and the map
   says when it is shown (`ptopmap.md#d-views`);
 - `sort` — `run {verb: "sort"}`: the hub closes up the numbers, or refuses (`ptopmap.md#d-sort`). It answers

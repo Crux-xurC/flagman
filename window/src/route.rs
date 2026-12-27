@@ -61,7 +61,7 @@ fn bent(p: Point, q: Point, by: f64) -> Route {
 }
 
 /// Back to where it starts: a loop over the node, the larger for another one.
-fn looped((x, y): Point, size: f64) -> Route {
+pub fn looped((x, y): Point, size: f64) -> Route {
     let r = crate::NODE_R * size;
     let at = |i: i32| {
         let t = std::f64::consts::TAU * i as f64 / 24.0;
@@ -100,21 +100,25 @@ impl Route {
         last
     }
 
-    /// The part of the line that is `from` away from its start's centre and `to`
-    /// from its end's.
-    pub fn between(&self, from: f64, to: f64) -> Vec<Point> {
+    /// The part of the line that is clear of both ends, as these say of a point told
+    /// from the centre there.
+    pub fn between(&self, start: impl Fn(Point) -> bool, end: impl Fn(Point) -> bool) -> Vec<Point> {
+        let told = |a: Point, c: Point| (a.0 - c.0, a.1 - c.1);
         let (p, q) = (self.0[0], self.0[self.0.len() - 1]);
         let len = self.length();
         let step = 1.0_f64.min(len / 8.0);
         let walk = |far: &dyn Fn(f64) -> bool| {
             let mut d = 0.0;
-            while d < len / 2.0 && !far(d) {
+            while d < len && !far(d) {
                 d += step;
             }
             d
         };
-        let a = walk(&|d| dist(self.at(d).0, p) >= from);
-        let b = len - walk(&|d| dist(self.at(len - d).0, q) >= to);
+        let mut a = walk(&|d| start(told(self.at(d).0, p)));
+        let mut b = len - walk(&|d| end(told(self.at(len - d).0, q)));
+        if a > b {
+            (a, b) = (a.min(len / 2.0), b.max(len / 2.0)); // the ends meet: there is no line between
+        }
         let mut out = vec![self.at(a).0];
         let mut d = 0.0;
         for s in self.0.windows(2) {
@@ -169,9 +173,10 @@ mod tests {
 
     #[test]
     fn an_arc_ends_at_the_rims_and_a_loop_is_seen() {
-        let line = route((0.0, 0.0), (300.0, 0.0), &[], 0).between(16.0, 22.0);
+        let far = |r: f64| move |(x, y): Point| x.hypot(y) >= r;
+        let line = route((0.0, 0.0), (300.0, 0.0), &[], 0).between(far(16.0), far(22.0));
         assert!((line[0].0 - 16.0).abs() <= 1.0 && (line[line.len() - 1].0 - 278.0).abs() <= 1.0);
         let r = route((5.0, 5.0), (5.0, 5.0), &[], 0);
-        assert!(r.length() > 60.0 && r.between(16.0, 22.0).len() > 4);
+        assert!(r.length() > 60.0 && r.between(far(16.0), far(22.0)).len() > 4);
     }
 }

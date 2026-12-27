@@ -19,6 +19,12 @@
       "name": { "for": "row" }
     },
     "shown": {} },
+  { "name": "text", "on": "name",
+    "columns": {},
+    "shown": {
+      "size_": { "for": "node", "fn": "text_size", "of": ["name", "id"] },
+      "cell_": { "for": "map",  "fn": "room",      "of": ["cell", "size_", "at_"] }
+    } },
   { "name": "color", "on": "map",
     "columns": {
       "color": { "for": "row" }

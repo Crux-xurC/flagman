@@ -53,8 +53,8 @@ defmodule FlagHub.Uses do
   @doc "Does the column hold how far something is moved from its own place?"
   def shift?(column), do: @upper[column]["as"] == "shift"
 
-  @doc "The shown columns of a view, and their rows."
-  def shown(view), do: for(use <- chain(view), {c, d} <- use["shown"], into: %{}, do: {c, d["for"]})
+  @doc "The shown columns of a view, and their rows; what is for the whole map is in none."
+  def shown(view), do: for(use <- chain(view), {c, d} <- use["shown"], d["for"] != "map", into: %{}, do: {c, d["for"]})
 
   @doc "Is it drawn row by row, so that rows can be added and deleted there?"
   def rows?(view), do: Enum.all?(chain(view), &(&1["rows"] != "fixed"))

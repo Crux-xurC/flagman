@@ -37,11 +37,13 @@ use serde_json::json;
 use vte::prelude::*;
 
 use guide::Guide;
+use outline::Outline;
 
 mod direct;
 mod guide;
 mod hub;
 mod import;
+mod outline;
 mod place;
 mod rings;
 mod route;
@@ -58,6 +60,8 @@ const LINE_MAX: f64 = 180.0;
 /// `fit` tries cells in steps of this, up to the largest.
 const CELL_STEP: f64 = 8.0;
 const CELL_MAX: f64 = 400.0;
+/// In `text`, what is left at least between two frames a cell apart or more, for an arrow.
+const BETWEEN: f64 = 28.0;
 
 // The map's text font, reused from the system (fc-list: "Senobi Gothic Mono").
 // Overridable at launch with $FLAGMAN_FONT. The whole UI uses it via CSS below.
@@ -144,6 +148,9 @@ struct Node {
     color: String,
     #[serde(default)]
     label: Option<String>,
+    /// what `name` gave; `text` draws it
+    #[serde(default, deserialize_with = "typed_text")]
+    name: Option<String>,
     #[serde(default)]
     within: Option<String>,
     /// made by `direct` (a relation or a merge). As written: the table may hold
@@ -202,6 +209,11 @@ impl Node {
     /// What a container is called: its label, else its id.
     fn title(&self) -> &str {
         self.label.as_deref().filter(|l| !l.is_empty()).unwrap_or(&self.id)
+    }
+
+    /// What `text` frames: its name, else its id.
+    fn words(&self) -> &str {
+        self.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&self.id)
     }
 }
 
@@ -301,6 +313,15 @@ fn typed_place<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[f64; 2]
     })
 }
 
+/// A text; one of digits may have been saved as a number.
+fn typed_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match <serde_json::Value as serde::Deserialize>::deserialize(d)? {
+        serde_json::Value::Null => None,
+        serde_json::Value::String(s) => Some(s),
+        other => Some(other.to_string()),
+    })
+}
+
 /// A shift of `direct`: an empty one is none.
 fn shift<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[f64; 2]>, D::Error> {
     Ok(Some(typed_place(d)?.unwrap_or_default()))
@@ -352,6 +373,10 @@ struct Ui {
     placed: HashMap<String, [f64; 2]>,
     /// where the parts of `direct` would stand by themselves: midway.
     base: HashMap<String, [f64; 2]>,
+    /// in `text`: the size of each node's frame (`size_`); in others there is none
+    sizes: HashMap<String, [f64; 2]>,
+    /// and the least cell that has room for them, whatever `cell` says
+    room: [f64; 2],
     /// each node's `at` before the last `place` command, to undo it.
     before_place: Option<HashMap<String, Option<[f64; 2]>>>,
     font: String,
@@ -414,6 +439,8 @@ impl Ui {
             nodes,
             placed: HashMap::new(),
             base: HashMap::new(),
+            sizes: HashMap::new(),
+            room: [0.0; 2],
             deleting: None,
             before_place: None,
             font,
@@ -449,9 +476,11 @@ impl Ui {
         Guide::new(&self.cfg.lattice, self.nodes.len())
     }
 
-    /// The cell the map is drawn in: square on the rings, so that they are round.
+    /// The cell the map is drawn in (`cell_`): square on the rings, so that they are
+    /// round, and with room for the frames.
     fn cell(&self) -> [f64; 2] {
         let [w, h] = self.cfg.cell.map(|v| v.max(8.0));
+        let (w, h) = (w.max(self.room[0]), h.max(self.room[1]));
         if self.guide() == Guide::Grid { [w, h] } else { [w.max(h); 2] }
     }
 
@@ -463,9 +492,86 @@ impl Ui {
         self.cfg.arcs.iter().map(|a| (a.from.clone(), a.to.clone())).collect()
     }
 
+    /// The frames, if a use shown has them.
+    fn recompute_sizes(&mut self) {
+        (self.sizes, self.room) = (HashMap::new(), [0.0; 2]);
+        if !shown_columns(&self.cfg.view).iter().any(|(_, (function, _))| function == "text_size") {
+            return;
+        }
+        let Some(cr) = measure() else { return };
+        let parents = self.parents();
+        let framed = self.nodes.iter().filter(|n| n.part.is_none() && !parents.contains(&n.id));
+        self.sizes = framed.map(|n| (n.id.clone(), outline::text_size(&cr, &self.font, n.words()))).collect();
+    }
+
+    /// The cell that parts the frames, no larger than it must be: for each two that
+    /// would meet, the side that has to grow less. (Two that are less than a cell apart
+    /// both ways are left: they would ask for a huge one.)
+    fn recompute_room(&mut self) {
+        self.room = [0.0; 2];
+        let framed: Vec<([f64; 2], [f64; 2])> =
+            self.nodes.iter().filter_map(|n| Some((self.eff_at(&n.id)?, *self.sizes.get(&n.id)?))).collect();
+        let round = self.guide() != Guide::Grid;
+        let mut cell = self.cell();
+        let given = cell;
+        let mut pairs = Vec::new();
+        for (i, (p, s)) in framed.iter().enumerate() {
+            for (q, t) in &framed[i + 1..] {
+                let need = [0, 1].map(|k| {
+                    let apart = (p[k] - q[k]).abs();
+                    if apart < 0.99 { f64::INFINITY } else { ((s[k] + t[k]) / 2.0 + BETWEEN) / apart }
+                });
+                if need[0].min(need[1]).is_finite() {
+                    pairs.push(need);
+                }
+            }
+        }
+        // those with one way only first: what they ask for may do for the others
+        pairs.sort_by_key(|need| need.iter().all(|v| v.is_finite()));
+        for need in pairs {
+            if need[0] <= cell[0] || need[1] <= cell[1] {
+                continue;
+            }
+            if round {
+                cell = [need[0].min(need[1]); 2];
+            } else if need[0] / cell[0] <= need[1] / cell[1] {
+                cell[0] = need[0];
+            } else {
+                cell[1] = need[1];
+            }
+        }
+        if cell != given {
+            self.room = cell;
+        }
+    }
+
+    /// Is all of the map in a pane of this size, as it is panned and zoomed?
+    fn in_sight(&self, w: f64, h: f64) -> bool {
+        self.boxes().iter().all(|b| {
+            let at = |x: f64, y: f64| (x * self.zoom + self.pan.0, y * self.zoom + self.pan.1);
+            let ((x0, y0), (x1, y1)) = (at(b.x0, b.y0), at(b.x1, b.y1));
+            x0 >= 0.0 && y0 >= 0.0 && x1 <= w && y1 <= h
+        })
+    }
+
+    /// What a node's line goes round.
+    fn outline(&self, id: &str) -> Outline {
+        self.sizes.get(id).map_or(Outline::Circle, |s| Outline::of_size(*s))
+    }
+
+    fn ends(&self, from: &str, to: &str) -> [Outline; 2] {
+        [self.outline(from), self.outline(to)]
+    }
+
+    /// What a container is called here.
+    fn title<'a>(&self, n: &'a Node) -> &'a str {
+        if self.sizes.is_empty() { n.title() } else { n.words() }
+    }
+
     /// Fill in a position for every node without an `at` (docs: computed, not
     /// stored). Called after the model changes. The guide has no say in it.
     fn recompute_layout(&mut self) {
+        self.recompute_sizes();
         let mut fixed: HashMap<String, (f64, f64)> =
             self.nodes.iter().filter_map(|n| n.at.map(|a| (n.id.clone(), (a[0], a[1])))).collect();
         let parts: Vec<&Node> = self.nodes.iter().filter(|n| n.part.is_some()).collect();
@@ -487,6 +593,7 @@ impl Ui {
             *at = [at[0] + part.by[0], at[1] + part.by[1]];
         }
         (self.placed, self.base) = (placed, base);
+        self.recompute_room();
     }
 
     /// The arrows of the map, whatever is drawn of them.
@@ -568,6 +675,12 @@ impl Ui {
         let parents = self.parents(); // drawn as a region: it has no place
         let mut rows: HashMap<String, serde_json::Map<_, _>> = HashMap::new();
         for (column, (function, of)) in shown_columns(&self.cfg.view) {
+            if function == "text_size" {
+                for (id, size) in &self.sizes {
+                    rows.entry(id.clone()).or_default().insert(column.clone(), json!(size));
+                }
+                continue;
+            }
             for n in self.nodes.iter().filter(|n| !parents.contains(&n.id)) {
                 let row = match (function.as_str(), &n.part) {
                     ("place", None) => &n.id,
@@ -618,6 +731,9 @@ impl Ui {
             .filter(|n| !parents.contains(&n.id))
             .filter_map(|n| {
                 let (cx, cy) = self.center(&n.id)?;
+                if let Outline::Box([w, h]) = self.outline(&n.id) {
+                    return Some(Rect { x0: cx - w, y0: cy - h, x1: cx + w, y1: cy + h });
+                }
                 let (_, under) = node_text(&cr, &self.font, &n.id, n.label.as_deref());
                 let half = under.iter().map(|(t, bold)| text_width(&cr, &self.font, t, *bold) / 2.0);
                 let half = half.fold(NODE_R, f64::max);
@@ -688,8 +804,9 @@ impl Ui {
         let mut held: HashMap<&str, Vec<Rect>> = HashMap::new();
         for (n, b) in drawn.zip(&boxes) {
             if let (Some(p), Some((x, y))) = (n.within.as_deref(), self.center(&n.id)) {
-                let pad = NODE_R + 18.0;
-                let circle = Rect { x0: x - pad, y0: y - pad, x1: x + pad, y1: y + pad };
+                let [w, h] = self.outline(&n.id).half().map(|v| v + 18.0);
+                let h = if self.sizes.is_empty() { h } else { h + 4.0 }; // (a frame is as wide as the title)
+                let circle = Rect { x0: x - w, y0: y - h, x1: x + w, y1: y + h };
                 let text = Rect { x0: b.x0 - 6.0, y0: b.y0, x1: b.x1 + 6.0, y1: b.y1 + 4.0 };
                 held.entry(p).or_default().push(circle.join(&text));
             }
@@ -708,7 +825,7 @@ impl Ui {
                 continue;
             };
             if let Some(cr) = &ruler {
-                b.x1 = b.x1.max(b.x0 + 12.0 + text_width(cr, &self.font, n.title(), false));
+                b.x1 = b.x1.max(b.x0 + 12.0 + text_width(cr, &self.font, self.title(n), false));
             }
             if let Some(p) = n.within.as_deref() {
                 let around = Rect { x0: b.x0 - 10.0, y0: b.y0 - 22.0, x1: b.x1 + 10.0, y1: b.y1 + 10.0 };
@@ -736,8 +853,12 @@ impl Ui {
             let others: Vec<(f64, f64)> = at
                 .iter()
                 .filter(|(id, _)| **id != from && **id != to && !parents.contains(**id))
-                .map(|(_, c)| *c)
+                .flat_map(|(id, c)| self.outline(id).stones(*c))
                 .collect();
+            let tall = self.outline(from).half()[1] / NODE_R;
+            if from == to && tall > 1.0 {
+                return Some(route::looped(p, tall * (1.0 + 0.35 * aside as f64)));
+            }
             Some(route::route(p, q, &others, aside))
         };
         let mut routes = Vec::new();
@@ -825,7 +946,8 @@ impl Ui {
         let regions = self.regions();
         self.nodes.iter().filter(|n| !parents.contains(&n.id)).any(|n| {
             let Some((x, y)) = self.center(&n.id) else { return false };
-            let circle = Rect { x0: x - NODE_R, y0: y - NODE_R, x1: x + NODE_R, y1: y + NODE_R };
+            let [w, h] = self.outline(&n.id).half();
+            let circle = Rect { x0: x - w, y0: y - h, x1: x + w, y1: y + h };
             regions.iter().any(|(p, r)| circle.meets(r) && !held(&n.id, p))
         })
     }
@@ -841,6 +963,7 @@ impl Ui {
         if let Some(o) = &mut self.overlay {
             o.map.cfg.cell = self.cfg.cell;
             o.map.cfg.lattice.clone_from(&self.cfg.lattice);
+            o.map.room = self.room;
         }
     }
 
@@ -1071,7 +1194,15 @@ impl Ui {
     fn commit(&mut self) -> bool {
         let moving = self.moving.take().is_some();
         if moving {
+            // (the frames may need another cell now: the node stays where it was put)
+            let center = |ui: &Ui| ui.selected.as_ref().and_then(|id| ui.center(id));
+            let was = center(self);
             self.recompute_layout();
+            self.sync_overlay();
+            if let (Some(was), Some(now)) = (was, center(self)) {
+                self.pan.0 += (was.0 - now.0) * self.zoom;
+                self.pan.1 += (was.1 - now.1) * self.zoom;
+            }
             commit_move(self);
         }
         moving
@@ -1103,7 +1234,7 @@ impl Ui {
                 return None;
             }
             let (cx, cy) = self.center(&n.id)?;
-            ((cx - x).hypot(cy - y) <= NODE_R).then(|| n.id.clone())
+            (!self.outline(&n.id).clear((x - cx, y - cy), 0.0)).then(|| n.id.clone())
         })
     }
 
@@ -1341,7 +1472,7 @@ fn draw(ui: &Ui, cr: &Context, w: i32, h: i32, layers: &[Layer]) {
             }
             Layer::Moves => {
                 for m in ui.show_moves.then(|| ui.moves()).unwrap_or_default() {
-                    draw_move(cr, ui.at_px(m.from), ui.at_px(m.to));
+                    draw_move(cr, ui.at_px(m.from), ui.at_px(m.to), ui.outline(&m.id));
                 }
             }
         }
@@ -1382,7 +1513,7 @@ fn draw_notes(ui: &Ui, cr: &Context, h: f64) {
         if let Some(Some(route)) = ui.routes_of(arcs).pop() {
             cr.set_line_width(1.4);
             cr.set_dash(&[4.0, 4.0], 0.0);
-            draw_line(cr, &route, false, true);
+            draw_line(cr, &route, ui.ends(from, &to), false, true);
         }
         draw_rings(ui, cr, &[to], (0.890, 0.698, 0.290));
         let _ = cr.restore();
@@ -1427,7 +1558,7 @@ fn draw_marked(ui: &Ui, cr: &Context) {
         cr.set_line_width(2.4);
         for (a, route) in ui.cfg.arcs.iter().zip(ui.routes()) {
             if let Some(route) = route.filter(|_| ui.marked.contains(&a.id)) {
-                draw_line(cr, &route, a.both, a.head);
+                draw_line(cr, &route, ui.ends(&a.from, &a.to), a.both, a.head);
             }
         }
     }
@@ -1437,7 +1568,7 @@ fn draw_marked(ui: &Ui, cr: &Context) {
 
 /// A logged move: an amber arrow from a dot where the node was to the rim of
 /// where it went.
-fn draw_move(cr: &Context, (x1, y1): (f64, f64), (x2, y2): (f64, f64)) {
+fn draw_move(cr: &Context, (x1, y1): (f64, f64), (x2, y2): (f64, f64), there: Outline) {
     let (dx, dy) = (x2 - x1, y2 - y1);
     let len = dx.hypot(dy);
     if len < 1.0 {
@@ -1445,7 +1576,8 @@ fn draw_move(cr: &Context, (x1, y1): (f64, f64), (x2, y2): (f64, f64)) {
     }
     let (ux, uy) = (dx / len, dy / len);
     // a short move would end behind its start: draw it to the centre instead
-    let stop = if len > NODE_R + 12.0 { NODE_R + 2.0 } else { 0.0 };
+    let rim = there.reach((ux, uy));
+    let stop = if len > rim + 12.0 { rim + 2.0 } else { 0.0 };
     let (ex, ey) = (x2 - ux * stop, y2 - uy * stop);
     let (bx, by) = (ex - ux * 9.0, ey - uy * 9.0);
 
@@ -1470,9 +1602,8 @@ fn draw_rings(ui: &Ui, cr: &Context, ids: &[String], (r, g, b): (f64, f64, f64))
     cr.set_source_rgb(r, g, b);
     cr.set_line_width(2.0);
     for id in ids.iter().filter(|id| !parents.contains(*id)) {
-        if let Some((x, y)) = ui.center(id) {
-            cr.new_sub_path();
-            cr.arc(x, y, NODE_R + 6.5, 0.0, TAU);
+        if let Some(c) = ui.center(id) {
+            ui.outline(id).trace(cr, c, 6.5);
             let _ = cr.stroke();
         }
     }
@@ -1493,7 +1624,7 @@ fn draw_regions(ui: &Ui, cr: &Context) {
         cr.set_font_size(11.0);
         cr.set_source_rgb(0.34, 0.85, 0.55);
         cr.move_to(x0 + 6.0, y0 + 14.0);
-        let title = ui.nodes.iter().find(|n| n.id == p).map_or(p.as_str(), Node::title);
+        let title = ui.nodes.iter().find(|n| n.id == p).map_or(p.as_str(), |n| ui.title(n));
         let _ = cr.show_text(title);
     }
 }
@@ -1510,12 +1641,13 @@ fn draw_graph(ui: &Ui, cr: &Context) {
             continue;
         }
         if let Some(route) = route {
+            let ends = ui.ends(&a.from, &a.to);
             if !a.id.is_empty() && ui.selected.as_ref() == Some(&a.id) {
                 cr.set_source_rgba(0.890, 0.698, 0.290, 0.55); // amber, as a node's ring
                 cr.set_line_width(6.0);
-                draw_line(cr, route, false, false);
+                draw_line(cr, route, ends, false, false);
             }
-            draw_arc(cr, route, a, ui.cell()[0].max(16.0));
+            draw_arc(cr, route, ends, a, ui.cell()[0].max(16.0));
         }
     }
 
@@ -1526,18 +1658,22 @@ fn draw_graph(ui: &Ui, cr: &Context) {
         }
         let Some(c) = ui.center(&n.id) else { continue };
         let sel = ui.selected.as_deref() == Some(n.id.as_str());
+        if let Outline::Box(half) = ui.outline(&n.id) {
+            draw_frame(cr, ruler.as_ref().unwrap_or(cr), c, half, n, &ui.font, sel);
+            continue;
+        }
         draw_node(cr, ruler.as_ref().unwrap_or(cr), c, &n.color, &n.id, n.label.as_deref(), &ui.font, sel);
     }
     draw_arc_texts(ui, cr, &routes);
 }
 
-fn draw_arc(cr: &Context, route: &route::Route, arc: &ArcDef, cell: f64) {
+fn draw_arc(cr: &Context, route: &route::Route, ends: [Outline; 2], arc: &ArcDef, cell: f64) {
     cr.set_source_rgb(0.541, 0.659, 0.604); // grey line
     cr.set_line_width(if arc.thick { 2.8 } else { 1.4 });
     if arc.dash {
         cr.set_dash(&[5.0, 4.0], 0.0);
     }
-    draw_line(cr, route, arc.both, arc.head);
+    draw_line(cr, route, ends, arc.both, arc.head);
 
     // ticks: one per cell crossed, a short perpendicular mark
     cr.set_line_width(1.4);
@@ -1553,9 +1689,9 @@ fn draw_arc(cr: &Context, route: &route::Route, arc: &ArcDef, cell: f64) {
 }
 
 /// An arrow's line between the rims, as the pen is set, and its heads.
-fn draw_line(cr: &Context, route: &route::Route, both: bool, head: bool) {
-    let tip = |head: bool| NODE_R + if head { 6.0 } else { 0.0 };
-    let line = route.between(tip(both), tip(head));
+fn draw_line(cr: &Context, route: &route::Route, [start, end]: [Outline; 2], both: bool, head: bool) {
+    let tip = |head: bool| if head { 6.0 } else { 0.0 };
+    let line = route.between(|p| start.clear(p, tip(both)), |p| end.clear(p, tip(head)));
     cr.new_path();
     for (x, y) in &line {
         cr.line_to(*x, *y);
@@ -1595,6 +1731,37 @@ fn draw_arc_texts(ui: &Ui, cr: &Context, routes: &[Option<route::Route>]) {
             cr.move_to(b.x0 + 3.0, b.y0 + LINE * (i + 1) as f64 - 2.0);
             let _ = cr.show_text(line);
         }
+    }
+}
+
+/// A node in `text`: its words, and its identity arrow round them.
+fn draw_frame(cr: &Context, ruler: &Context, c: (f64, f64), half: [f64; 2], n: &Node, font: &str, selected: bool) {
+    cr.new_path();
+    if selected {
+        Outline::Box(half).trace(cr, c, 3.5);
+        cr.set_source_rgb(0.890, 0.698, 0.290); // amber ring
+        cr.set_line_width(2.0);
+        let _ = cr.stroke();
+    }
+    Outline::Box(half).trace(cr, c, 0.0);
+    cr.set_source_rgb(0.039, 0.059, 0.051);
+    let _ = cr.fill();
+    let (r, g, b) = rgb(&n.color);
+    let (line, [tip, from]) = Outline::round(half, c);
+    cr.set_source_rgb(r, g, b);
+    cr.set_line_width(RING);
+    for (x, y) in line {
+        cr.line_to(x, y);
+    }
+    let _ = cr.stroke();
+    draw_head(cr, tip, from);
+
+    let lines = wrap(ruler, font, n.words(), true);
+    let top = c.1 - LINE * lines.len() as f64 / 2.0;
+    cr.set_source_rgb(0.812, 0.914, 0.859);
+    for (i, line) in lines.into_iter().enumerate() {
+        cr.move_to(c.0 - text_width(cr, font, line, true) / 2.0, top + LINE * (i + 1) as f64 - 3.0);
+        let _ = cr.show_text(line);
     }
 }
 
@@ -2508,7 +2675,8 @@ fn listen_hub(
                 let mut u = ui.borrow_mut();
                 // don't clobber a move the user is in the middle of
                 if u.moving.is_none() {
-                    let cell = u.cell();
+                    let (w, h) = (area.width() as f64, area.height() as f64);
+                    let (cell, sizes, seen) = (u.cell(), u.sizes.clone(), u.in_sight(w, h));
                     let other = u.cfg.view != env.def.cfg.view;
                     let former = u.cfg.sorted.len();
                     let def = env.def.drawn();
@@ -2524,7 +2692,6 @@ fn listen_hub(
                         u.rebase_moves();
                     }
                     u.take_names(former);
-                    u.sync_overlay();
                     if let Some(sel) = u.selected.clone() {
                         if !u.nodes.iter().any(|n| n.id == sel) && !u.cfg.arcs.iter().any(|a| a.id == sel) {
                             u.selected = None;
@@ -2532,10 +2699,11 @@ fn listen_hub(
                         }
                     }
                     u.recompute_layout();
+                    u.sync_overlay();
                     u.tell_shown();
                     // drawn in another size: keep the nodes in sight
-                    if u.cell() != cell {
-                        u.show_all(area.width() as f64, area.height() as f64);
+                    if u.cell() != cell || (seen && u.sizes != sizes && !u.in_sight(w, h)) {
+                        u.show_all(w, h);
                     }
                 }
             }
@@ -2622,6 +2790,9 @@ fn snapshot_json(ui: &Ui) -> String {
             o.insert("color".into(), json!(n.color));
             if let Some(l) = &n.label {
                 o.insert("label".into(), json!(l));
+            }
+            if let Some(name) = &n.name {
+                o.insert("name".into(), json!(name));
             }
             if let Some(w) = &n.within {
                 o.insert("within".into(), json!(w));
@@ -2777,7 +2948,7 @@ fn resolve_nodes_path() -> PathBuf {
         // fresh rows start from the example's arcs, not a former map's, unmoved
         let _ = std::fs::remove_file(beside(&store, "map"));
         let _ = std::fs::remove_file(beside(&store, "activity"));
-        for file in ["plain", "name", "color", "direct"] {
+        for file in ["plain", "name", "text", "color", "direct"] {
             let _ = std::fs::remove_file(beside(&store, file).with_extension("jsonl"));
         }
         let _ = std::fs::write(&store, seed);
@@ -3463,6 +3634,58 @@ mod tests {
     }
 
     #[test]
+    fn text_frames_the_name_and_gives_the_frames_room() {
+        let named = |view: &str, name: serde_json::Value| {
+            let def = json!({"name": "t", "view": view, "cell": [48, 48], "nodes": [{"id": "a", "at": [0, 0], "name": name}, {"id": "b", "at": [1, 0], "name": " "}],
+                "arcs": [{"id": "f1", "from": "a", "to": "b"}, {"id": "f2", "from": "a", "to": "a"}]});
+            let def = serde_json::from_value::<HubDef>(def).unwrap().drawn();
+            Ui::new(def.cfg, def.nodes, "monospace".into(), None)
+        };
+        let ui = named("text", json!("a name that is rather long"));
+        assert_eq!(ui.nodes.iter().map(Node::words).collect::<Vec<_>>(), ["a name that is rather long", "b"]);
+        let (a, b) = (ui.outline("a").half(), ui.outline("b").half());
+        assert!(a[0] > 60.0 && b[0] < 20.0 && a[1] == b[1]);
+        // one cell apart they are clear of each other; the map's own cell is as it was
+        assert!(!overlapping(&ui) && (ui.cell()[0] - a[0] - b[0] - BETWEEN).abs() < 1e-9 && ui.cell()[1] == 48.0 && ui.cfg.cell == [48.0, 48.0]);
+        assert_eq!(ui.shown_rows()["a"]["size_"], json!([2.0 * a[0], 2.0 * a[1]]));
+        // the arrow comes out where the frame ends, and a click by that end is on the node
+        let route = &ui.routes()[0];
+        let line = route.as_ref().unwrap().between(|p| ui.outline("a").clear(p, 0.0), |p| ui.outline("b").clear(p, 6.0));
+        let (ca, cb) = (ui.center("a").unwrap(), ui.center("b").unwrap());
+        assert!((line[0].0 - ca.0 - a[0]).abs() <= 1.0 && (cb.0 - line[1].0 - b[0] - 6.0).abs() <= 1.0);
+        assert_eq!(ui.hit(ca.0 + a[0] - 1.0, ca.1).as_deref(), Some("a"));
+        assert_eq!(ui.hit(ca.0, ca.1 + a[1] + 1.0), None);
+        // digits saved as a number are a name too
+        assert_eq!(named("text", json!(12)).nodes[0].words(), "12");
+        // no more than it must: with the other a row away, or two cells, less will do
+        let mut far = named("text", json!("a name that is rather long"));
+        far.set_at("b", [2.0, 0.0]);
+        far.recompute_layout();
+        assert!(far.cell()[0] < 0.6 * ui.cell()[0] && !overlapping(&far));
+        far.set_at("b", [1.0, 1.0]);
+        far.recompute_layout();
+        assert!(far.cell()[0] == 48.0 && far.cell()[1] < 60.0 && !overlapping(&far));
+        far.set_at("b", [0.2, 0.1]);
+        far.recompute_layout();
+        assert_eq!(far.cell(), [48.0, 48.0]);
+        // on the rings the cell stays square
+        far.set_at("b", [1.0, 0.0]);
+        far.cfg.lattice = "concentric".into();
+        far.recompute_layout();
+        assert!(far.cell()[0] == far.cell()[1] && far.cell()[0] > 100.0 && !overlapping(&far));
+        // a version compared with is drawn in the same cell
+        let mut ui = ui;
+        ui.overlay = Some(Box::new(overlay_from(&snapshot_json(&named("text", json!("b"))), 1, "monospace").unwrap()));
+        ui.sync_overlay();
+        assert_eq!(ui.overlay.as_ref().unwrap().map.cell(), ui.cell());
+        // in the others a name changes nothing
+        for view in ["map", "name", "color", "direct"] {
+            let ui = named(view, json!("a name that is rather long"));
+            assert!(ui.sizes.is_empty() && ui.cell() == [48.0, 48.0] && ui.outline("a") == Outline::Circle);
+        }
+    }
+
+    #[test]
     fn what_is_shown_is_said_by_row() {
         let ui = converging();
         let rows = ui.shown_rows();
@@ -3477,6 +3700,7 @@ mod tests {
         assert_eq!((at("f2", "at_"), at("a", "merge_at_"), rows.get("s"), rows.get("c_merge")), (None, None, None, None));
         // every function named there is one of ours
         assert!(shown_columns("direct").iter().all(|(_, (f, _))| ["place", "midway"].contains(&f.as_str())));
+        assert!(shown_columns("text").iter().all(|(_, (f, _))| ["place", "text_size", "room"].contains(&f.as_str())));
         assert_eq!([shown_columns("map").len(), shown_columns("color").len()], [1, 1]);
         let names = |view: &str| shown_columns(view).into_iter().map(|c| c.0).collect::<std::collections::BTreeSet<_>>();
         assert_eq!((names("color+direct"), shown_columns("color+direct").len()), (names("direct"), 3));
