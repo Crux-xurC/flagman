@@ -2777,7 +2777,7 @@ fn resolve_nodes_path() -> PathBuf {
         // fresh rows start from the example's arcs, not a former map's, unmoved
         let _ = std::fs::remove_file(beside(&store, "map"));
         let _ = std::fs::remove_file(beside(&store, "activity"));
-        for file in ["plain", "color", "direct"] {
+        for file in ["plain", "name", "color", "direct"] {
             let _ = std::fs::remove_file(beside(&store, file).with_extension("jsonl"));
         }
         let _ = std::fs::write(&store, seed);

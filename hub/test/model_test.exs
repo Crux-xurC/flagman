@@ -220,20 +220,43 @@ defmodule FlagHub.ModelTest do
     assert colours(now) == Map.delete(colours(model), "acc") and "n1" in ids(now.nodes) and hd(now.nodes)["label"] == "x"
   end
 
+  test "a name is kept by the row's id and is in no other view" do
+    model = save(Model.set_view(Model.load(), "name"))
+    assert "row.delete" in Model.map_message(model, 1)["can"]
+    rows = Model.view_rows(model, "name")
+    assert Enum.all?(rows, &(&1["name"] == nil and is_map_key(&1, "name")))
+
+    # a node's and an arrow's; the same name twice is no matter
+    given = %{"acc" => "口座", "f1" => "口座", "place" => 7}
+    named = save(Model.put_rows(model, for(r <- rows, do: Map.put(r, "name", given[r["id"]])), "name"))
+    assert named.given == Map.merge(model.given, Map.new(given, fn {id, n} -> {id, Map.put(model.given[id] || %{}, "name", n)} end))
+    assert Model.load() == named
+    for v <- ["map", "color", "direct"], do: assert(Model.view_rows(named, v) == Model.view_rows(model, v))
+
+    # no other use reads it, and an edit in another leaves it
+    for v <- ["map", "color", "direct", "color+direct"], do: assert(Model.shown(Model.set_view(named, v)) == Model.shown(Model.set_view(model, v)))
+    assert Model.put_rows(named, Model.view_rows(named, "color"), "color").given == named.given
+    assert {gone, _} = Model.delete(named, ["acc"])
+    refute is_map_key(gone.given, "acc")
+    assert %{"candidates" => words} = FlagHub.Dictionary.definition(named, "f1", "name")
+    assert "口座" in for(w <- words, do: w["word"])
+  end
+
   test "a view of two uses is one file with the columns of both, on the same map" do
     assert for(t <- ["direct+color", " color + direct", "map+color+direct"], do: FlagHub.Uses.view(t)) == List.duplicate("color+direct", 3)
     assert for(t <- ["map", "map+color", "gone", "color+gone", "", nil], do: FlagHub.Uses.view(t)) == ["map", "color", nil, nil, nil, nil]
     assert for(u <- FlagHub.Uses.chain("color+direct"), do: u["name"]) == ["map", "color", "direct"]
     assert Enum.filter(["map", "color", "direct", "color+direct"], &FlagHub.Uses.rows?/1) == ["map", "color"]
+    assert for(t <- ["color+name", "map+name"], do: FlagHub.Uses.view(t)) == ["name+color", "name"]
 
     one = Model.load()
     refute "color+direct" in Model.views(one)
     model = save(shift(Model.set_view(one, "color+direct"), "f1", {"f1", "node"}, [0, 1]))
-    assert Model.views(model) == ["map", "color", "direct", "color+direct"]
+    assert Model.views(model) == ["map", "name", "color", "direct", "color+direct"]
     assert %{"color+direct" => path} = Model.map_message(model, 1)["files"]
     assert String.ends_with?(path, "orders.color+direct.jsonl") and "row.delete" not in Model.map_message(model, 1)["can"]
     # what each has alone, joined by id
-    [map, color, direct, both] = for v <- Model.views(model), do: Model.view_rows(model, v)
+    [map, _name, color, direct, both] = for v <- Model.views(model), do: Model.view_rows(model, v)
     assert both == for({c, d} <- Enum.zip(color, direct), do: Map.merge(c, d))
     assert map == for(r <- both, do: Map.drop(r, ["color", "node", "merge"]))
     shown = Model.shown(model)

@@ -14,6 +14,11 @@
     "shown": {
       "at_": { "for": "node", "fn": "place", "of": ["at"] }
     } },
+  { "name": "name", "on": "map",
+    "columns": {
+      "name": { "for": "row" }
+    },
+    "shown": {} },
   { "name": "color", "on": "map",
     "columns": {
       "color": { "for": "row" }

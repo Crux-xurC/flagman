@@ -241,7 +241,7 @@ The first composition is `color + direct` (`#d-views`).
 
 ## A use as an adjunction: what is given, what is shown  {#d-adjoint}
 
-*Decided with taro. `map`, `color` and `direct` are so, by `window/uses.json`; the next uses are not built yet.*
+*Decided with taro. `map`, `name`, `color` and `direct` are so, by `window/uses.json`; the next uses are not built yet.*
 
 ```
         F: add the columns, all empty
@@ -295,7 +295,7 @@ open they stay as they were. A new use needs its entry in `window/uses.json`, an
 
 ## Candidates, and what each needs  {#d-candidates}
 
-*`text`, `shape` and `color` are decided with taro; the others are candidates. Built are `color` and `direct`.*
+*`text`, `shape` and `color` are decided with taro; the others are candidates. Built are `name`, `color` and `direct`.*
 
 A use that needs much is cut into uses that need little, each on the one before: gathering by colour is a use of a map that
 has colours, not one that gives them. **Given**: columns a person fills. **Taken**: columns of what it stands on. **For the whole**:
@@ -306,6 +306,7 @@ one value for the map. **Reach**: what a value is computed from (`#d-adjoint`).
 | `cycle` | plain | — | `from` `to` `in` | — | `cycle_` | all |
 | `rank` | `cycle` | — | `from` `to` `in` `cycle_` | `count`: longest / shortest | `rank_` | all |
 | `ends` | `cycle` | — | `from` `to` `in` `cycle_` | — | `end_`: start / end | ends |
+| `name` (built) | `map` | `name` (row) | — | — | — | row |
 | `color` (built) | `map` | `color` (row) | — | — | — | row |
 | `paint` | `map` + `rank` | — | `rank_` | `palette` | `color_` | row |
 | `flow` | `map` + `rank` + `ends` | — | `at_` `rank_` `end_` | `towards`, `step` | `at_` | all |
@@ -327,6 +328,13 @@ one value for the map. **Reach**: what a value is computed from (`#d-adjoint`).
 - **Reach is naturality.** With reach `row`, adding a row and then making the use is making it and then adding: nothing
   else moves. With `all` this holds only for renaming, and an edit may move the rest.
 
+### `name`
+
+The first to make on a map: a column `name` for each node and arrow, and nothing shown. The drawing is `map`'s, no other use takes it, and it is
+not the `id`: arrows go by that, two rows may have one name, and a changed name renames nothing. The table is where it is
+typed and seen. It is not `label`, which `map` has and draws. Later uses may take it, so that a map is worked on in steps:
+names first, then what is drawn of them (`text`, `shape`).
+
 ### `color` is not `map`'s
 
 What was called `map` was `color` made on `map`: places and names, and colours over them. So `color` is a use of its own, with
@@ -344,13 +352,13 @@ rectangle. The identity arrow goes round the outline.
   the line comes out. The head cannot be hidden, and is put where the line crosses the outline.
 - `shape` widens the cell by one factor for both sides, so straight lines keep their direction. `text` may change it.
 
-## Views: `map`, `color`, `direct`, `color + direct`  {#d-views}
+## Views: `map`, `name`, `color`, `direct`, `color + direct`  {#d-views}
 
 A **view** is a use, or several joined over what they stand on. Its file has every row and column of `map` and those of its uses:
-`orders.color.jsonl`, `orders.direct.jsonl`, and `orders.color+direct.jsonl`, which is made when it is opened. In the hub a use's values are
+`orders.name.jsonl`, `orders.color.jsonl`, `orders.direct.jsonl`, and `orders.color+direct.jsonl`, which is made when it is opened. In the hub a use's values are
 kept by the row's `id`, once, and each file is written from them; a composition has nothing of its own.
 
-Rows are added and deleted in `map` and `color`, where there is a point for each node and a line for each arrow. `direct` draws more than
+Rows are added and deleted in `map`, `name` and `color`, where there is a point for each node and a line for each arrow. `direct` draws more than
 there are rows, so not there (`"rows": "fixed"` in `uses.json`). It adds two columns:
 
 | column | on | what is drawn |

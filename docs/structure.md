@@ -61,7 +61,7 @@ canvas's objects in tezcatlipoca.
 |---|---|---|
 | `D-new-project` | a separate program, not a mode of tezcatlipoca | this file, below |
 | `D-identity` | every row is an arrow (`id`, `from`, `to`); a node is the one from itself to itself | `ptopmap.md#d-identity` |
-| `D-views` | a view is a use or several joined (`color + direct`), each value kept once by id; rows are edited in `map` and `color`; `direct` adds two columns and no rows | `ptopmap.md#d-views` |
+| `D-views` | a view is a use or several joined (`color + direct`), each value kept once by id; rows are edited in `map`, `name` and `color`; `direct` adds two columns and no rows | `ptopmap.md#d-views` |
 | `D-sort` | numbers are closed up only by the `sort` command, which refuses a node joined to nothing | `ptopmap.md#d-sort` |
 | `D-complexify` | the plain map, `id`, `from`, `to`, is the base; a complexification (`map` the first) adds columns, never rows, and independent ones compose | `ptopmap.md#d-complexify` |
 | `D-adjoint` | a use adds empty columns (left adjoint to forgetting them); what a person gave and what is computed from it are kept apart (`window/uses.json`) | `ptopmap.md#d-adjoint` |

@@ -140,7 +140,7 @@ selection** — not by a persistent, window-wide mode (`i` is the one that lasts
 - `i` — **add**, with no node needed: each click on the map makes a node there (`node.add {at}`), until
   `Esc`, `Enter` or another verb; a click on a node selects that one. The hub names it `n1`, `n2` …, past the
   last number ever given on this map (`last`, in its config), and answers with `select`, so that it is the
-  selected one here and in the table, where its row has an id and nothing else. In the views `map` and `color`
+  selected one here and in the table, where its row has an id and nothing else. In the views `map`, `name` and `color`
   (`ptopmap.md#d-views`), and only with the hub;
 - `m` — **move**: the node follows the pointer; a click or `Enter` commits `node.move {id, at}`,
   `Esc` cancels (live locally while dragging; the hub is written on commit);
@@ -148,10 +148,10 @@ selection** — not by a persistent, window-wide mode (`i` is the one that lasts
 - `a` — **arrow**: the next click draws one from the selected node to the node nearest the click
   (`arc.add {from, to}`); a dashed arrow shows which that is, `Esc` cancels. To itself only with the click
   on it. The hub names it `f1`, `f2` … and the table goes to its row; the node stays selected, for another
-  `a`. Another arrow between the same two is drawn beside the first. In the views `map` and `color`, and with the hub;
+  `a`. Another arrow between the same two is drawn beside the first. In the views `map`, `name` and `color`, and with the hub;
 - `x` or `Delete` — **delete** the selected node with its arrows, or the selected arrow. The first shows in red what goes,
   the second does it (`row.delete {ids}`); any other key or a click leaves it. What a container held stays.
-  In the views `map` and `color`, and with the hub. A container is a region and cannot be selected: it goes in the table.
+  In the views `map`, `name` and `color`, and with the hub. A container is a region and cannot be selected: it goes in the table.
 
 In the **table** `d`, `x` and `Del` delete the row by the same event, at the first press and at once on the map; `gd`, `gx`
 and `gDel` the selected rows. (VisiData's own would leave the file as it was, or clear one cell.) While a cell is being typed the table does not reload, and
@@ -180,7 +180,7 @@ A command is a **verb** on a **target**, with **args**. The target is almost alw
 colour, a rename, delete, relate, move — is resolved where it is seen: in the **table** (edit a
 cell) and in the **map** (select → verb). So the button and palette carry only map-level work:
 
-- choose the **view** — `map`, `color` or `direct` (arrows as nodes, merges), which stand on it, or `color + direct` (`ptopmap.md#d-views`);
+- choose the **view** — `map`, `name` (a column in the table), `color` or `direct` (arrows as nodes, merges), which stand on it, or `color + direct` (`ptopmap.md#d-views`);
 - **sort** — close up the numbers and the order (`ptopmap.md#d-sort`);
 - run the **pipeline** — `place` (lay out on the guide), `fit` — one
   step, or a sequence;

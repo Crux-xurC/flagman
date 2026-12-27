@@ -53,14 +53,14 @@ defmodule FlagHub.Dictionary do
 
   # (the colour of its node, in the view that makes it one)
   defp for_arrow(model, _row, "color"), do: candidates(model, nil, "color")
-  defp for_arrow(model, _row, "label"), do: candidates(model, nil, "label")
+  defp for_arrow(model, _row, column) when column in ["label", "name"], do: candidates(model, nil, column)
   defp for_arrow(_model, _row, _column), do: {"none", []}
 
   defp candidates(_model, _id, column) when column in @closed, do: {"none", []}
   defp candidates(_model, _id, "color"), do: {"colours", Enum.map(@colours, &{&1, ""})}
 
   defp candidates(model, _id, column) do
-    used = for n <- FlagHub.Model.rows(model), is_binary(n[column]), n[column] != "", do: {n[column], "used"}
+    used = for n <- FlagHub.Model.view_rows(model, FlagHub.Model.view(model)), is_binary(n[column]), n[column] != "", do: {n[column], "used"}
     {"words", Enum.uniq_by(words() ++ used, &elem(&1, 0))}
   end
 
