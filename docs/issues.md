@@ -38,9 +38,6 @@ and the original plan (`The plan`), kept as the record of how we got here.
 - **self_tools under the one flake.** A Haskell tool's manifest `cmd` must point at a built
   binary the bus can find. Review `self_tools/haskell/README.md` ("For the bus") and settle
   how flagman's tools get their `cmd`.
-- **Icons (later).** Not in the primordial type, but a use over `uid` (`ptopmap.md#uid`), chosen from a list
-  made beforehand and offered by the dictionary pane. For it simpleicons / lucide must be vendored (the build has no network) —
-  which subset, selected how.
 - **mermaid.** Parse the flowchart subset ourselves, or take a dependency? — ourselves (`ptopmap.md#d-import`).
 - **Lattice maths.** `grid` reuses the `cell` tool; `honeycomb` and `concentric` need new
   cell maths beside it. Grid is first; the other two come later.
@@ -162,7 +159,7 @@ zooms with the wheel and pans with its scrollbars or a middle-button drag.
 The **button** pane (`2.1.1`, was `command`) carries map-level commands (`D-button-palette`,
 `D-pipeline-elixir`):
 
-- `view: map` / `name` / `text` / `uid` / `color` / `direct` / `color + direct` — `run {verb: "view", args: {view}}`. `direct` has the rows of
+- `view: map` / `name` / `text` / `uid` / `icon` / `icon + color` / `color` / `direct` / `color + direct` — `run {verb: "view", args: {view}}`. `direct` has the rows of
   `map` and the columns `node` and `merge`; the window draws the arrows' nodes and the merges from them, and the map
   says when it is shown (`ptopmap.md#d-views`);
 - `sort` — `run {verb: "sort"}`: the hub closes up the numbers, or refuses (`ptopmap.md#d-sort`). It answers

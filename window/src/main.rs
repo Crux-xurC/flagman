@@ -42,6 +42,7 @@ use outline::Outline;
 mod direct;
 mod guide;
 mod hub;
+mod icon;
 mod import;
 mod outline;
 mod place;
@@ -151,6 +152,9 @@ struct Node {
     /// what `name` gave; `text` draws it
     #[serde(default, deserialize_with = "typed_text")]
     name: Option<String>,
+    /// the name of its picture, in `icon`
+    #[serde(default, deserialize_with = "typed_text")]
+    icon: Option<String>,
     #[serde(default)]
     within: Option<String>,
     /// made by `direct` (a relation or a merge). As written: the table may hold
@@ -568,6 +572,22 @@ impl Ui {
     /// Do the circles hold UIDs?
     fn has_uids(&self) -> bool {
         self.grown > 1.0
+    }
+
+    /// The picture asked for a node, where pictures are shown.
+    fn icon_of<'a>(&self, n: &'a Node) -> Option<&'a str> {
+        let shown = self.cfg.view.split('+').any(|use_| use_ == "icon");
+        n.icon.as_deref().map(str::trim).filter(|i| shown && !i.is_empty())
+    }
+
+    /// Those asked for that are not there, each once.
+    fn icons_missing(&self) -> Vec<&str> {
+        let parents = self.parents();
+        let asked = self.nodes.iter().filter(|n| !parents.contains(&n.id)).filter_map(|n| self.icon_of(n));
+        let mut missing: Vec<&str> = asked.filter(|i| icon::picture(i).is_none()).collect();
+        missing.sort_unstable();
+        missing.dedup();
+        missing
     }
 
     fn ends(&self, from: &str, to: &str) -> [Outline; 2] {
@@ -1530,6 +1550,11 @@ fn draw_notes(ui: &Ui, cr: &Context, h: f64) {
         cr.move_to(10.0, h - 28.0);
         let _ = cr.show_text(text);
     }
+    let missing = ui.icons_missing();
+    if !missing.is_empty() {
+        cr.move_to(10.0, h - 44.0);
+        let _ = cr.show_text(&format!("no such icon: {}", missing.join(", ")));
+    }
     if let (Some(to), Some(from)) = (ui.link_target(), &ui.selected) {
         // the arrow the next click would make, as it would lie
         let mut arcs: Vec<_> = ui.cfg.arcs.iter().map(|a| (a.from.as_str(), a.to.as_str())).collect();
@@ -1690,7 +1715,7 @@ fn draw_graph(ui: &Ui, cr: &Context) {
             continue;
         }
         if ui.has_uids() {
-            draw_uid(cr, c, NODE_R * ui.grown, n, &ui.font, sel);
+            draw_uid(cr, c, NODE_R * ui.grown, n, ui.icon_of(n), &ui.font, sel);
             continue;
         }
         draw_node(cr, ruler.as_ref().unwrap_or(cr), c, &n.color, &n.id, n.label.as_deref(), &ui.font, sel);
@@ -1797,11 +1822,19 @@ fn draw_frame(cr: &Context, ruler: &Context, c: (f64, f64), half: [f64; 2], n: &
     }
 }
 
-/// A node in `uid`: its id over the first of its name.
-fn draw_uid(cr: &Context, (cx, cy): (f64, f64), r: f64, n: &Node, font: &str, selected: bool) {
+/// A node in `uid`: its id over the first of its name, and in `icon` its picture
+/// between them, in the node's colour.
+fn draw_uid(cr: &Context, (cx, cy): (f64, f64), r: f64, n: &Node, icon: Option<&str>, font: &str, selected: bool) {
     draw_ring(cr, (cx, cy), r, &n.color, selected);
     let (id, name) = outline::uid(&n.id, n.name.as_deref());
-    let rows = if name.is_empty() { vec![(id, 4.0)] } else { vec![(id, -3.0), (name, LINE - 3.0)] };
+    let (red, green, blue) = rgb(&n.color);
+    cr.set_source_rgb(red, green, blue);
+    let drawn = icon.and_then(icon::picture).is_some_and(|p| p.draw(cr, (cx, cy), icon::SIZE).is_ok());
+    let rows = match (drawn, name.is_empty()) {
+        (true, _) => vec![(id, -icon::SIZE / 2.0 - 3.0), (name, icon::SIZE / 2.0 + LINE - 3.0)],
+        (false, true) => vec![(id, 4.0)],
+        (false, false) => vec![(id, -3.0), (name, LINE - 3.0)],
+    };
     cr.set_source_rgb(0.812, 0.914, 0.859);
     for (text, down) in rows {
         cr.move_to(cx - text_width(cr, font, &text, true) / 2.0, cy + down);
@@ -2306,7 +2339,22 @@ fn dictionary_pane(ui: Rc<RefCell<Ui>>, table: &vte::Terminal) -> (GtkBox, Rc<dy
                     continue;
                 }
                 let n = shown.borrow().len() + 1;
-                list.append(&candidate_row(n, c, def.source == "colours"));
+                if n > MOST_ROWS {
+                    let more = Label::new(Some("more: type to narrow"));
+                    more.set_xalign(0.0);
+                    let row = gtk::ListBoxRow::new();
+                    row.set_child(Some(&more));
+                    row.set_selectable(false);
+                    row.set_activatable(false);
+                    list.append(&row);
+                    break;
+                }
+                let words = candidate_row(n, c, def.source == "colours");
+                if def.source == "icons" {
+                    list.append(&beside_picture(&c.word, &words));
+                } else {
+                    list.append(&words);
+                }
                 shown.borrow_mut().push(c.word.clone());
             }
             let current = shown.borrow().iter().position(|w| *w == def.value).unwrap_or(0);
@@ -2425,6 +2473,24 @@ fn candidate_row(n: usize, c: &Candidate, colour: bool) -> Label {
     ));
     row.set_xalign(0.0);
     row.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    row
+}
+
+/// A candidate's words, and before them the picture they name.
+fn beside_picture(name: &str, words: &Label) -> GtkBox {
+    let area = DrawingArea::new();
+    area.set_content_width(icon::SIZE as i32);
+    area.set_content_height(icon::SIZE as i32);
+    let name = name.to_string();
+    area.set_draw_func(move |_, cr, w, h| {
+        if let Some(p) = icon::picture(&name) {
+            cr.set_source_rgb(0.812, 0.914, 0.859);
+            let _ = p.draw(cr, (w as f64 / 2.0, h as f64 / 2.0), icon::SIZE);
+        }
+    });
+    let row = GtkBox::new(Orientation::Horizontal, 10);
+    row.append(&area);
+    row.append(words);
     row
 }
 
@@ -2772,6 +2838,9 @@ fn listen_hub(
 
 // --- reflect: snapshot the current realization as a JSON + SVG version ------
 
+/// The dictionary lists no more than this at once; there may be thousands of icons.
+const MOST_ROWS: usize = 200;
+
 /// How many version pairs to keep (FIFO, oldest pushed out), as in tezcatl.
 const KEEP_VERSIONS: usize = 8;
 
@@ -2843,6 +2912,9 @@ fn snapshot_json(ui: &Ui) -> String {
             }
             if let Some(name) = &n.name {
                 o.insert("name".into(), json!(name));
+            }
+            if let Some(icon) = &n.icon {
+                o.insert("icon".into(), json!(icon));
             }
             if let Some(w) = &n.within {
                 o.insert("within".into(), json!(w));
@@ -2998,7 +3070,7 @@ fn resolve_nodes_path() -> PathBuf {
         // fresh rows start from the example's arcs, not a former map's, unmoved
         let _ = std::fs::remove_file(beside(&store, "map"));
         let _ = std::fs::remove_file(beside(&store, "activity"));
-        for file in ["plain", "name", "text", "uid", "color", "direct"] {
+        for file in ["plain", "name", "text", "uid", "icon", "color", "direct"] {
             let _ = std::fs::remove_file(beside(&store, file).with_extension("jsonl"));
         }
         let _ = std::fs::write(&store, seed);

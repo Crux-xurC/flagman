@@ -3,7 +3,7 @@ defmodule FlagHub.Dictionary do
   The candidates for one cell of the table (docs/ui.md, "The dictionary"): pure
   suggestions, chosen by a person. The source follows the cell's column: the
   colours the map draws, the nodes an arrow may join (or that may contain a
-  node), or words.
+  node), the icons that were imported (`$XDG_DATA_HOME/flagman/icons`), or words.
 
   Words come from `$FLAGMAN_DICT`, else `$XDG_DATA_HOME/flagman/dict.json`, in the
   shape of tezcatl's dictionary (`{"lists": {<name>: [{"word", "note"}]}}`, every
@@ -58,6 +58,12 @@ defmodule FlagHub.Dictionary do
 
   defp candidates(_model, _id, column) when column in @closed, do: {"none", []}
   defp candidates(_model, _id, "color"), do: {"colours", Enum.map(@colours, &{&1, ""})}
+
+  defp candidates(_model, _id, "icon") do
+    files = Path.wildcard(Path.join([FlagHub.Model.data_dir(), "icons", "*.svg"]))
+    names = files |> Enum.map(&Path.basename(&1, ".svg")) |> Enum.sort()
+    {"icons", if(names == [], do: [], else: [{"", "none"} | for(n <- names, do: {n, ""})])}
+  end
 
   defp candidates(model, _id, column) do
     used = for n <- FlagHub.Model.view_rows(model, FlagHub.Model.view(model)), is_binary(n[column]), n[column] != "", do: {n[column], "used"}

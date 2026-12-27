@@ -240,7 +240,7 @@ The first composition is `color + direct` (`#d-views`).
 
 ## A use as an adjunction: what is given, what is shown  {#d-adjoint}
 
-*Decided with taro. `map`, `name`, `text`, `uid`, `color` and `direct` are so, by `window/uses.json`; the next uses are not built yet.*
+*Decided with taro. `map`, `name`, `text`, `uid`, `icon`, `color` and `direct` are so, by `window/uses.json`; the next uses are not built yet.*
 
 ```
         F: add the columns, all empty
@@ -294,7 +294,7 @@ open they stay as they were. A new use needs its entry in `window/uses.json`, an
 
 ## Candidates, and what each needs  {#d-candidates}
 
-*`name`, `text`, `uid`, `shape`, `icon` and `color` are decided with taro; the others are candidates. Built are `name`, `text`, `uid`, `color` and `direct`.*
+*`name`, `text`, `uid`, `shape`, `icon` and `color` are decided with taro; the others are candidates. Built are `name`, `text`, `uid`, `icon`, `color` and `direct`.*
 
 A use that needs much is cut into uses that need little, each on the one before: gathering by colour is a use of a map that
 has colours, not one that gives them. **Given**: columns a person fills. **Taken**: columns of what it stands on. **For the whole**:
@@ -317,7 +317,7 @@ one value for the map. **Reach**: what a value is computed from (`#d-adjoint`).
 | `text` (built) | `name` | — | `id` `name` `at_` `cell` | — | `size_` `cell_` | row; all for `cell_` |
 | `shape` | `text` | `shape` (node) | `size_` `at_` `cell_` | — | `outer_` `cell_` | row; all for `cell_` |
 | `uid` (built) | `name` | — | `id` `name` `cell` | — | `uid_` `cell_` | row |
-| `icon` | `uid` | `icon` (node) | — | — | — | row |
+| `icon` (built) | `uid` | `icon` (node) | — | — | — | row |
 | `direct` (built) | `map` | `node` (relation), `merge` (merged) | `from` `to` `at_` | — | `node_at_` `merge_at_` | ends |
 
 - **On more than one** (`a + b`) is their composition, joined over what both stand on. So `on` is to take a list.
@@ -366,20 +366,27 @@ share them). An `id` of more than four is cut to three and `…`; `sort` gives s
 
 - One size needs no search for room: circles and cell are both twice `map`'s (`outline.rs`, `TWICE`), so the drawing is
   `map`'s, twice as large, with letters and lines as they were. Nothing meets that did not there, arrows go the same way, and it fits either guide. `cell` is not rewritten.
-- Twice is room for the widest three characters with a picture of 20 pixels between the two lines, so `icon` will change no size.
+- Twice is room for the widest three characters with a picture of 20 pixels between the two lines, so `icon` changes no size.
 - A node's `label` is not drawn here; the table has the whole name, and a container is titled by it.
 - `text` and `uid` both say what a node looks like, and `cell_`; so they are not composed.
 
-`icon` (not built) stands on `uid` and adds the picture only: a name in the column `icon`, chosen from a list made
-beforehand, which the dictionary pane offers. Which pictures are in it is open (`issues.md`).
+`icon` stands on `uid` and adds the picture only, between the two lines: the column `icon` has its name. The pictures are a person's own, none
+come with flagman: `flagman import FILE.svg` (or a folder) keeps a copy as `$XDG_DATA_HOME/flagman/icons/<name>.svg`, and
+the dictionary pane offers what is there, picture and name (`icon.rs`).
 
-## Views: `map`, `name`, `text`, `uid`, `color`, `direct`, `color + direct`  {#d-views}
+- A picture is a shape. It is drawn in its node's colour, which `icon + color` gives; its own colours would be lost on the dark ground, or be lost as a sign of kind.
+- A name that has no picture leaves the node as in `uid`, and is said under the map. One name stands for one picture: another file
+  of that name is refused, unless `--replace` says so, as maps may use it.
+- What cannot be read, or shows nothing, is not kept, and why is said; the others of the folder are. Only the folder's own files are taken, not those in folders within it.
+- A reflected SVG has the pictures in it.
+
+## Views: `map`, `name`, `text`, `uid`, `icon`, `color`, `direct`, and two together  {#d-views}
 
 A **view** is a use, or several joined over what they stand on. Its file has every row and column of `map` and those of its uses:
-`orders.name.jsonl`, `orders.text.jsonl`, `orders.uid.jsonl`, `orders.color.jsonl`, `orders.direct.jsonl`, and `orders.color+direct.jsonl`, which is made when it is opened. In the hub a use's values are
+`orders.name.jsonl`, `orders.text.jsonl`, `orders.uid.jsonl`, `orders.icon.jsonl`, `orders.color.jsonl`, `orders.direct.jsonl`, and `orders.color+direct.jsonl`, which is made when it is opened. In the hub a use's values are
 kept by the row's `id`, once, and each file is written from them; a composition has nothing of its own.
 
-Rows are added and deleted in `map`, `name`, `text`, `uid` and `color`, where there is a point for each node and a line for each arrow. `direct` draws more than
+Rows are added and deleted in `map`, `name`, `text`, `uid`, `icon` and `color`, where there is a point for each node and a line for each arrow. `direct` draws more than
 there are rows, so not there (`"rows": "fixed"` in `uses.json`). It adds two columns:
 
 | column | on | what is drawn |

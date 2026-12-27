@@ -268,6 +268,16 @@ defmodule FlagHub.ModelTest do
     assert "row.delete" in Model.map_message(model, 1)["can"]
   end
 
+  test "icon stands on uid and has a picture's name for each node" do
+    assert FlagHub.Uses.view("uid+icon") == "icon" and FlagHub.Uses.view("color + icon") == "icon+color"
+    assert FlagHub.Uses.view("icon+text") == nil
+    model = Model.set_view(Model.load(), "icon")
+    save(Model.set_cell(model, "acc", "icon", "user"))
+    assert Model.read_view("icon") =~ ~s("icon":"user")
+    refute Model.read_view("uid") =~ "user"
+    assert Model.load().given["acc"]["icon"] == "user"
+  end
+
   test "a view of two uses is one file with the columns of both, on the same map" do
     assert for(t <- ["direct+color", " color + direct", "map+color+direct"], do: FlagHub.Uses.view(t)) == List.duplicate("color+direct", 3)
     assert for(t <- ["map", "map+color", "gone", "color+gone", "", nil], do: FlagHub.Uses.view(t)) == ["map", "color", nil, nil, nil, nil]
@@ -278,11 +288,11 @@ defmodule FlagHub.ModelTest do
     one = Model.load()
     refute "color+direct" in Model.views(one)
     model = save(shift(Model.set_view(one, "color+direct"), "f1", {"f1", "node"}, [0, 1]))
-    assert Model.views(model) == ["map", "name", "text", "uid", "color", "direct", "color+direct"]
+    assert Model.views(model) == ["map", "name", "text", "uid", "icon", "color", "direct", "color+direct"]
     assert %{"color+direct" => path} = Model.map_message(model, 1)["files"]
     assert String.ends_with?(path, "orders.color+direct.jsonl") and "row.delete" not in Model.map_message(model, 1)["can"]
     # what each has alone, joined by id
-    [map, _name, _text, _uid, color, direct, both] = for v <- Model.views(model), do: Model.view_rows(model, v)
+    [map, _name, _text, _uid, _icon, color, direct, both] = for v <- Model.views(model), do: Model.view_rows(model, v)
     assert both == for({c, d} <- Enum.zip(color, direct), do: Map.merge(c, d))
     assert map == for(r <- both, do: Map.drop(r, ["color", "node", "merge"]))
     shown = Model.shown(model)
@@ -530,6 +540,11 @@ defmodule FlagHub.ModelTest do
     assert words.("f4", "from") == ["acc", "place", "b", "svc"]
     assert words.("f4", "in") == ["true", ""]
     assert words.("acc", "id") == []
+    # the pictures that were imported, by name
+    assert words.("acc", "icon") == []
+    File.mkdir_p!(Path.join(Model.data_dir(), "icons"))
+    for f <- ["user.svg", "図.svg", ".new-1", "a.txt"], do: File.write!(Path.join([Model.data_dir(), "icons", f]), "")
+    assert words.("acc", "icon") == ["", "user", "図"] and words.("f1", "icon") == []
     assert FlagHub.Dictionary.definition(model, "nobody", "color") == nil
   end
 

@@ -31,6 +31,7 @@ pub fn directed(mut nodes: Vec<Node>, arrows: Vec<ArcDef>) -> (Vec<Node>, Vec<Ar
         color: "grey".into(),
         label: None,
         name: None,
+        icon: None,
         within,
         derived: json!(true),
         merge: None,

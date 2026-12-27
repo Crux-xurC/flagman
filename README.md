@@ -20,6 +20,8 @@ Needs [Nix](https://nixos.org) with flakes.
 - **Import a mermaid flowchart**: `flagman import FILE...` draws each as an SVG and prints where it is:
   `~/.local/share/flagman/imports/<name>/`, beside a copy of the file and the list of its objects. The
   file itself is not changed. A line that is not understood is named, and nothing is drawn.
+- **Import icons**: `flagman import FILE.svg...`, or a folder of them, keeps copies in `~/.local/share/flagman/icons/`. In
+  `view: icon`, `Shift+→` on a cell of the column `icon` offers them. None come with flagman.
 - **Another map**: set `FLAGMAN_NODES` (and `FLAGMAN_MAP`) to its files. Each map has a window, a hub and
   a table of its own.
 - **The engine's tests**: `nix develop .#default -c bash -c 'cd haskell && cabal test'`

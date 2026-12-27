@@ -10,6 +10,8 @@
   { "verb": "view",    "label": "view: name",   "args": { "view": "name" } },
   { "verb": "view",    "label": "view: text",   "args": { "view": "text" } },
   { "verb": "view",    "label": "view: uid",    "args": { "view": "uid" } },
+  { "verb": "view",    "label": "view: icon",   "args": { "view": "icon" } },
+  { "verb": "view",    "label": "view: icon + color", "args": { "view": "icon+color" } },
   { "verb": "view",    "label": "view: color",  "args": { "view": "color" } },
   { "verb": "view",    "label": "view: direct", "args": { "view": "direct" } },
   { "verb": "view",    "label": "view: color + direct", "args": { "view": "color+direct" } },

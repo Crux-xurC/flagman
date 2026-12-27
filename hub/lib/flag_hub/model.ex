@@ -783,7 +783,7 @@ defmodule FlagHub.Model do
 
   # Keys in one order, whatever the row: the table takes its columns from the
   # rows, and they must not shift under the cursor when the hub writes.
-  @columns ["id", "from", "to", "name", "label", "color", "at", "at_", "size_", "uid_", "in", "node", "node_at_", "merge", "merge_at_", "derived"]
+  @columns ["id", "from", "to", "name", "icon", "label", "color", "at", "at_", "size_", "uid_", "in", "node", "node_at_", "merge", "merge_at_", "derived"]
   defp row_to_raw(row) do
     rest = Enum.sort(Map.keys(row) -- @columns)
     keys = Enum.filter(@columns, &is_map_key(row, &1)) ++ rest

@@ -4,24 +4,49 @@
 //! and the list is laid out and drawn. All of it is kept together, in
 //! `$XDG_DATA_HOME/flagman/imports/<name>/`; the file itself is only read. No
 //! window, no hub and no display are needed.
+//!
+//! An `.svg`, or a folder of them, is icons (`icon.rs`).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::{json, Value};
 
-use crate::{render_svg, MapConfig, Page, Ui};
+use crate::{icon, render_svg, MapConfig, Page, Ui};
 
 /// Import each file, saying where its SVG is. False if one could not be read.
-pub fn run(files: &[String]) -> bool {
-    if files.is_empty() {
-        eprintln!("usage: flagman import FILE...   (mermaid flowcharts; each is drawn as an SVG)");
+pub fn run(args: &[String]) -> bool {
+    let (flags, files): (Vec<&String>, Vec<&String>) = args.iter().partition(|a| a.starts_with("--"));
+    if files.is_empty() || flags.iter().any(|f| *f != "--replace") {
+        eprintln!("usage: flagman import FILE...              mermaid flowcharts; each is drawn as an SVG");
+        eprintln!("       flagman import [--replace] ICON...   .svg files, or folders of them: icons, by their names");
         return false;
     }
+    let replace = !flags.is_empty();
     let store = crate::data_dir().join("imports");
     let mut all = true;
     for file in files {
-        match import(Path::new(file), &store) {
+        let path = Path::new(file);
+        if path.is_dir() || icon::is_one(path) {
+            let icons = icon::store();
+            let done = if path.is_dir() {
+                icon::keep_all(path, &icons, replace)
+            } else {
+                icon::keep(path, &icons, replace).map(|(to, _)| (to.display().to_string(), true))
+            };
+            match done {
+                Ok((said, whole)) => {
+                    println!("{said}");
+                    all &= whole;
+                }
+                Err(e) => {
+                    eprintln!("flagman: {file}: {e}");
+                    all = false;
+                }
+            }
+            continue;
+        }
+        match import(path, &store) {
             Ok(svg) => println!("{}", svg.display()),
             Err(e) => {
                 eprintln!("flagman: {file}: {e}");
