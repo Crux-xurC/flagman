@@ -20,14 +20,16 @@ defmodule FlagHub.Uses do
 
   @doc """
   A view as it is written here: its uses in their order, none that another stands on.
-  Nil if it names something else.
+  Nil if it names something else, or two that would both say one column (`text+uid`).
   """
   def view(text) when is_binary(text) do
     asked = text |> String.split("+") |> Enum.map(&String.trim/1)
 
     if Enum.all?(asked, &(&1 in @names)) do
       below = for a <- asked, use <- tl(Enum.reverse(under(a))), do: use["name"]
-      Enum.join(for(n <- @names, n in asked and n not in below, do: n), "+")
+      view = Enum.join(for(n <- @names, n in asked and n not in below, do: n), "+")
+      said = for use <- chain(view), c <- Map.keys(use["columns"]) ++ Map.keys(use["shown"]), do: c
+      if said == Enum.uniq(said), do: view
     end
   end
 

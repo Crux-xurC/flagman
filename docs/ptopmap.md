@@ -110,8 +110,7 @@ the final cell.
 - `arcs` — directed, with their ids and no looks; `in` marks containment. `[from, to]` will do in a map written by hand.
 
 An **icon** per node (a simpleicons / lucide glyph) was considered for the base and dropped as
-too heavy for a primordial type; it may return later as an optional glyph over the circle
-(`issues.md`).
+too heavy for a primordial type; it returns as a use of its own (`#uid`).
 
 ## Import: the object list  {#d-import}
 
@@ -241,7 +240,7 @@ The first composition is `color + direct` (`#d-views`).
 
 ## A use as an adjunction: what is given, what is shown  {#d-adjoint}
 
-*Decided with taro. `map`, `name`, `text`, `color` and `direct` are so, by `window/uses.json`; the next uses are not built yet.*
+*Decided with taro. `map`, `name`, `text`, `uid`, `color` and `direct` are so, by `window/uses.json`; the next uses are not built yet.*
 
 ```
         F: add the columns, all empty
@@ -295,7 +294,7 @@ open they stay as they were. A new use needs its entry in `window/uses.json`, an
 
 ## Candidates, and what each needs  {#d-candidates}
 
-*`name`, `text`, `shape` and `color` are decided with taro; the others are candidates. Built are `name`, `text`, `color` and `direct`.*
+*`name`, `text`, `uid`, `shape`, `icon` and `color` are decided with taro; the others are candidates. Built are `name`, `text`, `uid`, `color` and `direct`.*
 
 A use that needs much is cut into uses that need little, each on the one before: gathering by colour is a use of a map that
 has colours, not one that gives them. **Given**: columns a person fills. **Taken**: columns of what it stands on. **For the whole**:
@@ -317,7 +316,8 @@ one value for the map. **Reach**: what a value is computed from (`#d-adjoint`).
 | `angle` | `map` | `angle` `length` (relation) | `from` `to` `at_` | — | `at_` | all |
 | `text` (built) | `name` | — | `id` `name` `at_` `cell` | — | `size_` `cell_` | row; all for `cell_` |
 | `shape` | `text` | `shape` (node) | `size_` `at_` `cell_` | — | `outer_` `cell_` | row; all for `cell_` |
-| `icon` | `text` | `icon` (node) | `size_` `at_` `cell_` | — | `outer_` `cell_` | row; all for `cell_` |
+| `uid` (built) | `name` | — | `id` `name` `cell` | — | `uid_` `cell_` | row |
+| `icon` | `uid` | `icon` (node) | — | — | — | row |
 | `direct` (built) | `map` | `node` (relation), `merge` (merged) | `from` `to` `at_` | — | `node_at_` `merge_at_` | ends |
 
 - **On more than one** (`a + b`) is their composition, joined over what both stand on. So `on` is to take a list.
@@ -333,7 +333,7 @@ one value for the map. **Reach**: what a value is computed from (`#d-adjoint`).
 The first to make on a map: a column `name` for each node and arrow, and nothing shown. The drawing is `map`'s, and it is
 not the `id`: arrows go by that, two rows may have one name, and a changed name renames nothing. The table is where it is
 typed and seen. It is not `label`, which `map` has and draws. A map is worked on in steps: names first (`name`), then a
-frame set by each name (`text`), then its shape.
+frame set by each name (`text`) and then its shape; or, beside that, a short sign of one size (`uid`) and then a picture (`icon`).
 
 ### `color` is not `map`'s
 
@@ -358,13 +358,28 @@ Nodes less than a cell apart both ways are left as they are, and may overlap.
   the line comes out. The head cannot be hidden, and is put where the line crosses the outline.
 - `shape` widens the cell by one factor for both sides, so straight lines keep their direction. `text` may change it.
 
-## Views: `map`, `name`, `text`, `color`, `direct`, `color + direct`  {#d-views}
+### `uid` and `icon`  {#uid}
+
+`uid` stands on `name` too, and goes the other way: every node stays one size, and what is said of it is cut to that. Its **UID** is the `id`
+over the first three characters of the name, seven at most; the `id` tells nodes apart, and the three only remind of the name (many
+share them). An `id` of more than four is cut to three and `…`; `sort` gives short ones. With no name there is the `id` alone. `uid_` holds it as drawn.
+
+- One size needs no search for room: circles and cell are both twice `map`'s (`outline.rs`, `TWICE`), so the drawing is
+  `map`'s, twice as large, with letters and lines as they were. Nothing meets that did not there, arrows go the same way, and it fits either guide. `cell` is not rewritten.
+- Twice is room for the widest three characters with a picture of 20 pixels between the two lines, so `icon` will change no size.
+- A node's `label` is not drawn here; the table has the whole name, and a container is titled by it.
+- `text` and `uid` both say what a node looks like, and `cell_`; so they are not composed.
+
+`icon` (not built) stands on `uid` and adds the picture only: a name in the column `icon`, chosen from a list made
+beforehand, which the dictionary pane offers. Which pictures are in it is open (`issues.md`).
+
+## Views: `map`, `name`, `text`, `uid`, `color`, `direct`, `color + direct`  {#d-views}
 
 A **view** is a use, or several joined over what they stand on. Its file has every row and column of `map` and those of its uses:
-`orders.name.jsonl`, `orders.text.jsonl`, `orders.color.jsonl`, `orders.direct.jsonl`, and `orders.color+direct.jsonl`, which is made when it is opened. In the hub a use's values are
+`orders.name.jsonl`, `orders.text.jsonl`, `orders.uid.jsonl`, `orders.color.jsonl`, `orders.direct.jsonl`, and `orders.color+direct.jsonl`, which is made when it is opened. In the hub a use's values are
 kept by the row's `id`, once, and each file is written from them; a composition has nothing of its own.
 
-Rows are added and deleted in `map`, `name`, `text` and `color`, where there is a point for each node and a line for each arrow. `direct` draws more than
+Rows are added and deleted in `map`, `name`, `text`, `uid` and `color`, where there is a point for each node and a line for each arrow. `direct` draws more than
 there are rows, so not there (`"rows": "fixed"` in `uses.json`). It adds two columns:
 
 | column | on | what is drawn |

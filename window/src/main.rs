@@ -377,6 +377,8 @@ struct Ui {
     sizes: HashMap<String, [f64; 2]>,
     /// and the least cell that has room for them, whatever `cell` says
     room: [f64; 2],
+    /// how much larger than its `cell` says the map is drawn, circles and all: 1 but in `uid`
+    grown: f64,
     /// each node's `at` before the last `place` command, to undo it.
     before_place: Option<HashMap<String, Option<[f64; 2]>>>,
     font: String,
@@ -441,6 +443,7 @@ impl Ui {
             base: HashMap::new(),
             sizes: HashMap::new(),
             room: [0.0; 2],
+            grown: 1.0,
             deleting: None,
             before_place: None,
             font,
@@ -477,9 +480,9 @@ impl Ui {
     }
 
     /// The cell the map is drawn in (`cell_`): square on the rings, so that they are
-    /// round, and with room for the frames.
+    /// round, with room for the frames, and grown as the circles are.
     fn cell(&self) -> [f64; 2] {
-        let [w, h] = self.cfg.cell.map(|v| v.max(8.0));
+        let [w, h] = self.cfg.cell.map(|v| v.max(8.0) * self.grown);
         let (w, h) = (w.max(self.room[0]), h.max(self.room[1]));
         if self.guide() == Guide::Grid { [w, h] } else { [w.max(h); 2] }
     }
@@ -492,10 +495,13 @@ impl Ui {
         self.cfg.arcs.iter().map(|a| (a.from.clone(), a.to.clone())).collect()
     }
 
-    /// The frames, if a use shown has them.
+    /// The frames and the larger circles, if a use shown has them.
     fn recompute_sizes(&mut self) {
         (self.sizes, self.room) = (HashMap::new(), [0.0; 2]);
-        if !shown_columns(&self.cfg.view).iter().any(|(_, (function, _))| function == "text_size") {
+        let shown = shown_columns(&self.cfg.view);
+        let has = |name: &str| shown.iter().any(|(_, (function, _))| function == name);
+        self.grown = if has("twice") { outline::TWICE } else { 1.0 };
+        if !has("text_size") {
             return;
         }
         let Some(cr) = measure() else { return };
@@ -556,7 +562,12 @@ impl Ui {
 
     /// What a node's line goes round.
     fn outline(&self, id: &str) -> Outline {
-        self.sizes.get(id).map_or(Outline::Circle, |s| Outline::of_size(*s))
+        self.sizes.get(id).map_or(Outline::Circle(NODE_R * self.grown), |s| Outline::of_size(*s))
+    }
+
+    /// Do the circles hold UIDs?
+    fn has_uids(&self) -> bool {
+        self.grown > 1.0
     }
 
     fn ends(&self, from: &str, to: &str) -> [Outline; 2] {
@@ -565,7 +576,7 @@ impl Ui {
 
     /// What a container is called here.
     fn title<'a>(&self, n: &'a Node) -> &'a str {
-        if self.sizes.is_empty() { n.title() } else { n.words() }
+        if self.sizes.is_empty() && !self.has_uids() { n.title() } else { n.words() }
     }
 
     /// Fill in a position for every node without an `at` (docs: computed, not
@@ -681,6 +692,14 @@ impl Ui {
                 }
                 continue;
             }
+            if function == "uid" {
+                for n in self.nodes.iter().filter(|n| n.part.is_none() && !parents.contains(&n.id)) {
+                    let (id, name) = outline::uid(&n.id, n.name.as_deref());
+                    let text = format!("{id} {name}");
+                    rows.entry(n.id.clone()).or_default().insert(column.clone(), json!(text.trim_end()));
+                }
+                continue;
+            }
             for n in self.nodes.iter().filter(|n| !parents.contains(&n.id)) {
                 let row = match (function.as_str(), &n.part) {
                     ("place", None) => &n.id,
@@ -734,6 +753,10 @@ impl Ui {
                 if let Outline::Box([w, h]) = self.outline(&n.id) {
                     return Some(Rect { x0: cx - w, y0: cy - h, x1: cx + w, y1: cy + h });
                 }
+                if self.has_uids() {
+                    let r = NODE_R * self.grown; // all that is said is in it
+                    return Some(Rect { x0: cx - r, y0: cy - r, x1: cx + r, y1: cy + r });
+                }
                 let (_, under) = node_text(&cr, &self.font, &n.id, n.label.as_deref());
                 let half = under.iter().map(|(t, bold)| text_width(&cr, &self.font, t, *bold) / 2.0);
                 let half = half.fold(NODE_R, f64::max);
@@ -779,7 +802,7 @@ impl Ui {
             }
             None
         };
-        let least = [up(widest + 8.0).max(48.0), up(tallest + 8.0).max(48.0)];
+        let least = [widest, tallest].map(|v| up((v + 8.0) / self.grown).max(48.0));
         let apart = |ui: &Ui| {
             let boxes = ui.boxes();
             (0..boxes.len()).all(|i| boxes[i + 1..].iter().all(|b| !b.meets(&boxes[i])))
@@ -846,20 +869,24 @@ impl Ui {
         let parents = self.parents();
         let at: HashMap<&str, (f64, f64)> =
             self.nodes.iter().filter_map(|n| Some((n.id.as_str(), self.center(&n.id)?))).collect();
+        // found as large as in `map` and then grown, so that it is the same way
+        let grown = self.grown;
+        let small = |(x, y): (f64, f64)| (x / grown, y / grown);
         let there: HashSet<(&str, &str)> = arcs.iter().copied().collect();
         let mut before: HashMap<(&str, &str), usize> = HashMap::new();
         let one = |from: &str, to: &str, aside: usize| {
-            let (p, q) = (*at.get(from)?, *at.get(to)?);
+            let (p, q) = (small(*at.get(from)?), small(*at.get(to)?));
             let others: Vec<(f64, f64)> = at
                 .iter()
                 .filter(|(id, _)| **id != from && **id != to && !parents.contains(**id))
                 .flat_map(|(id, c)| self.outline(id).stones(*c))
+                .map(small)
                 .collect();
-            let tall = self.outline(from).half()[1] / NODE_R;
+            let tall = self.outline(from).half()[1] / (NODE_R * grown);
             if from == to && tall > 1.0 {
-                return Some(route::looped(p, tall * (1.0 + 0.35 * aside as f64)));
+                return Some(route::looped(p, tall * (1.0 + 0.35 * aside as f64)).grown(grown));
             }
-            Some(route::route(p, q, &others, aside))
+            Some(route::route(p, q, &others, aside).grown(grown))
         };
         let mut routes = Vec::new();
         for (from, to) in arcs {
@@ -1522,7 +1549,7 @@ fn draw_notes(ui: &Ui, cr: &Context, h: f64) {
     if ui.adding {
         // where the next click would make it
         cr.new_path();
-        cr.arc(ui.pointer.0, ui.pointer.1, NODE_R * ui.zoom, 0.0, TAU);
+        cr.arc(ui.pointer.0, ui.pointer.1, NODE_R * ui.grown * ui.zoom, 0.0, TAU);
         cr.set_line_width(RING);
         cr.set_dash(&[4.0, 4.0], 0.0);
         let _ = cr.stroke();
@@ -1662,6 +1689,10 @@ fn draw_graph(ui: &Ui, cr: &Context) {
             draw_frame(cr, ruler.as_ref().unwrap_or(cr), c, half, n, &ui.font, sel);
             continue;
         }
+        if ui.has_uids() {
+            draw_uid(cr, c, NODE_R * ui.grown, n, &ui.font, sel);
+            continue;
+        }
         draw_node(cr, ruler.as_ref().unwrap_or(cr), c, &n.color, &n.id, n.label.as_deref(), &ui.font, sel);
     }
     draw_arc_texts(ui, cr, &routes);
@@ -1679,7 +1710,8 @@ fn draw_arc(cr: &Context, route: &route::Route, ends: [Outline; 2], arc: &ArcDef
     cr.set_line_width(1.4);
     let len = route.length();
     let mut d = cell;
-    while d < len - NODE_R {
+    let end = if let Outline::Circle(r) = ends[1] { r } else { NODE_R };
+    while d < len - end {
         let ((x, y), (ux, uy)) = route.at(d);
         cr.move_to(x + uy * 3.0, y - ux * 3.0);
         cr.line_to(x - uy * 3.0, y + ux * 3.0);
@@ -1765,30 +1797,48 @@ fn draw_frame(cr: &Context, ruler: &Context, c: (f64, f64), half: [f64; 2], n: &
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_node(cr: &Context, ruler: &Context, (cx, cy): (f64, f64), color: &str, id: &str, label: Option<&str>, font: &str, selected: bool) {
+/// A node in `uid`: its id over the first of its name.
+fn draw_uid(cr: &Context, (cx, cy): (f64, f64), r: f64, n: &Node, font: &str, selected: bool) {
+    draw_ring(cr, (cx, cy), r, &n.color, selected);
+    let (id, name) = outline::uid(&n.id, n.name.as_deref());
+    let rows = if name.is_empty() { vec![(id, 4.0)] } else { vec![(id, -3.0), (name, LINE - 3.0)] };
+    cr.set_source_rgb(0.812, 0.914, 0.859);
+    for (text, down) in rows {
+        cr.move_to(cx - text_width(cr, font, &text, true) / 2.0, cy + down);
+        let _ = cr.show_text(&text);
+    }
+}
+
+/// A node's circle: its identity arrow.
+fn draw_ring(cr: &Context, (cx, cy): (f64, f64), radius: f64, color: &str, selected: bool) {
     if selected {
         cr.new_path(); // text drawn before leaves a point, which the arc would start from
-        cr.arc(cx, cy, NODE_R + 3.5, 0.0, 2.0 * PI);
+        cr.arc(cx, cy, radius + 3.5, 0.0, 2.0 * PI);
         cr.set_source_rgb(0.890, 0.698, 0.290); // amber ring
         cr.set_line_width(2.0);
         let _ = cr.stroke();
     }
 
-    // its identity arrow: once round, and back to where it starts. The gap is at
+    // once round, and back to where it starts. The gap is at
     // the top, between the two feet of an arrow that is a loop over the node.
     let (r, g, b) = rgb(color);
     cr.new_path();
-    cr.arc(cx, cy, NODE_R, 0.0, 2.0 * PI);
+    cr.arc(cx, cy, radius, 0.0, 2.0 * PI);
     cr.set_source_rgb(0.039, 0.059, 0.051);
     let _ = cr.fill();
     cr.set_source_rgb(r, g, b);
     cr.set_line_width(RING);
-    let rim = |a: f64| (cx + NODE_R * a.cos(), cy + NODE_R * a.sin());
+    let rim = |a: f64| (cx + radius * a.cos(), cy + radius * a.sin());
     let (start, end) = (-PI * 0.36, PI * 1.40);
-    cr.arc(cx, cy, NODE_R, start, end);
+    cr.arc(cx, cy, radius, start, end);
     let _ = cr.stroke();
-    draw_head(cr, rim(end + 0.38), rim(end - 0.05));
+    let on = |px: f64| px / radius; // the head is one size, whatever the circle's
+    draw_head(cr, rim(end + on(6.08)), rim(end - on(0.8)));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_node(cr: &Context, ruler: &Context, (cx, cy): (f64, f64), color: &str, id: &str, label: Option<&str>, font: &str, selected: bool) {
+    draw_ring(cr, (cx, cy), NODE_R, color, selected);
 
     // measured as `fit` does, whatever this draws on, so a borderline id is in
     // the same place in the window and in a reflected SVG
@@ -2948,7 +2998,7 @@ fn resolve_nodes_path() -> PathBuf {
         // fresh rows start from the example's arcs, not a former map's, unmoved
         let _ = std::fs::remove_file(beside(&store, "map"));
         let _ = std::fs::remove_file(beside(&store, "activity"));
-        for file in ["plain", "name", "text", "color", "direct"] {
+        for file in ["plain", "name", "text", "uid", "color", "direct"] {
             let _ = std::fs::remove_file(beside(&store, file).with_extension("jsonl"));
         }
         let _ = std::fs::write(&store, seed);
@@ -3681,8 +3731,49 @@ mod tests {
         // in the others a name changes nothing
         for view in ["map", "name", "color", "direct"] {
             let ui = named(view, json!("a name that is rather long"));
-            assert!(ui.sizes.is_empty() && ui.cell() == [48.0, 48.0] && ui.outline("a") == Outline::Circle);
+            assert!(ui.sizes.is_empty() && ui.cell() == [48.0, 48.0] && ui.outline("a") == Outline::Circle(NODE_R));
         }
+    }
+
+    #[test]
+    fn uid_is_the_map_drawn_twice_as_large() {
+        let made = |view: &str| {
+            let def = json!({"name": "t", "view": view, "cell": [56, 64], "nodes": [{"id": "a", "at": [0, 0], "name": "注文を受ける"}, {"id": "b", "at": [2, 0]},
+                {"id": "service", "at": [1, 0.1], "label": "long and drawn in map only"}, {"id": "d", "at": [2.3, 0.7]}],
+                "arcs": [{"id": "f1", "from": "a", "to": "b"}, {"id": "f2", "from": "a", "to": "a"}, {"id": "f3", "from": "b", "to": "a"}, {"id": "f4", "from": "d", "to": "a"}]});
+            let def = serde_json::from_value::<HubDef>(def).unwrap().drawn();
+            Ui::new(def.cfg, def.nodes, "monospace".into(), None)
+        };
+        let (mut map, mut uid) = (made("map"), made("uid"));
+        for lattice in ["grid", "concentric"] {
+            for ui in [&mut map, &mut uid] {
+                ui.cfg.lattice = lattice.into();
+                ui.recompute_layout();
+            }
+            assert_eq!((uid.cell(), uid.cfg.cell), (map.cell().map(|v| 2.0 * v), [56.0, 64.0]));
+            for n in &map.nodes {
+                let (p, q) = (map.center(&n.id).unwrap(), uid.center(&n.id).unwrap());
+                let (a, b) = (map.outline(&n.id).half(), uid.outline(&n.id).half());
+                // about the picture's own origin
+                let o = (map.at_px([0.0; 2]), uid.at_px([0.0; 2]));
+                assert!((q.0 - o.1.0 - 2.0 * (p.0 - o.0.0)).abs() < 1e-9 && (q.1 - o.1.1 - 2.0 * (p.1 - o.0.1)).abs() < 1e-9);
+                assert_eq!(b, a.map(|v| 2.0 * v));
+            }
+            // each arrow goes the same way, past the same nodes, a loop too
+            for (r, s) in map.routes().iter().zip(uid.routes()) {
+                let (r, s) = (r.as_ref().unwrap(), s.unwrap());
+                assert!((s.length() - 2.0 * r.length()).abs() < 1e-6);
+            }
+        }
+        let said = uid.shown_rows();
+        assert_eq!((&said["a"]["uid_"], &said["b"]["uid_"], &said["service"]["uid_"]), (&json!("a 注文を"), &json!("b"), &json!("ser…")));
+        let c = uid.center("a").unwrap();
+        assert_eq!((uid.hit(c.0, c.1 + 31.0).as_deref(), uid.hit(c.0, c.1 + 33.0)), (Some("a"), None));
+        // `fit` gives the cell of `map`, in which these have room
+        uid.cfg.lattice = "grid".into();
+        assert!(uid.fit_cell() && !overlapping(&uid));
+        assert_eq!(uid.cell(), uid.cfg.cell.map(|v| 2.0 * v));
+        assert!(shown_columns("uid").iter().all(|(_, (f, _))| ["place", "uid", "twice"].contains(&f.as_str())));
     }
 
     #[test]

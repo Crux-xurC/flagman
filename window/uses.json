@@ -25,6 +25,12 @@
       "size_": { "for": "node", "fn": "text_size", "of": ["name", "id"] },
       "cell_": { "for": "map",  "fn": "room",      "of": ["cell", "size_", "at_"] }
     } },
+  { "name": "uid", "on": "name",
+    "columns": {},
+    "shown": {
+      "uid_":  { "for": "node", "fn": "uid",   "of": ["id", "name"] },
+      "cell_": { "for": "map",  "fn": "twice", "of": ["cell"] }
+    } },
   { "name": "color", "on": "map",
     "columns": {
       "color": { "for": "row" }

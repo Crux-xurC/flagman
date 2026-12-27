@@ -71,6 +71,12 @@ pub fn looped((x, y): Point, size: f64) -> Route {
 }
 
 impl Route {
+    /// The same way, so many times as large.
+    pub fn grown(mut self, by: f64) -> Route {
+        self.0.iter_mut().for_each(|p| *p = (p.0 * by, p.1 * by));
+        self
+    }
+
     pub fn length(&self) -> f64 {
         self.0.windows(2).map(|s| dist(s[0], s[1])).sum()
     }
