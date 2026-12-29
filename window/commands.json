@@ -16,5 +16,8 @@
   { "group": "rows", "verb": "sort",    "label": "sort: close up the numbers" },
   { "group": "rows", "verb": "undelete", "label": "delete: undo" },
   { "group": "versions", "verb": "reflect", "label": "reflect", "local": true },
-  { "group": "versions", "verb": "moves",   "label": "moves: show / hide", "local": true }
+  { "group": "versions", "verb": "moves",   "label": "moves: show / hide", "local": true },
+  { "group": "tree", "verb": "tree",  "label": "tree: show / hide" },
+  { "group": "tree", "verb": "go",    "label": "go: to a point of the tree (go j3)", "typed": true },
+  { "group": "tree", "verb": "point", "label": "point: name the point that is here (point NAME)", "typed": true }
 ]

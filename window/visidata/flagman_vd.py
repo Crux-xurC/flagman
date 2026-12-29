@@ -14,7 +14,8 @@ D-table-visidata):
                       meanwhile, it is read first and the value goes to the row of
                       the same id, so neither change is lost;
   * flagman_open_cell — Shift+Right: ask the hub to open the dictionary on the
-                      current cell; what is picked comes back through the file;
+                      current cell; what is picked comes back through the file. In the tree
+                      the row's command goes to the command line, for Tab to type;
   * flagman_listen  — put the cursor on the row of the node selected on the map,
                       and show the file of the view that the map shows;
   * flagman_delete  — d, x and Del delete the row through the hub, at once, a node
@@ -178,7 +179,7 @@ def flagman_delete(vd, sheet, rows, usual):
         sheet.execCommand(usual)
         return
     if not vd.flagman_can or "row.delete" not in vd.flagman_can:
-        vd.warning("rows are not deleted in `direct`: view `map` or `color` first" if vd.flagman_can else "the hub does not answer")
+        vd.warning("rows are not deleted here: view `map` or `color` first" if vd.flagman_can else "the hub does not answer")
         return
     ids = [r.get("id") for r in rows]
     event = {"pane": "table", "on": "row.delete", "ids": ids}

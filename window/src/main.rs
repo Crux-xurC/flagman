@@ -114,6 +114,9 @@ struct MapConfig {
     /// the names each `sort` changed, oldest first
     #[serde(default)]
     sorted: Vec<Sorted>,
+    /// in the tree of what was done: the point the map is at
+    #[serde(default)]
+    here: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -259,6 +262,9 @@ struct Cmd {
     args: Option<serde_json::Value>,
     #[serde(default)]
     local: bool,
+    /// it takes a word, so it is only typed: `go j3`
+    #[serde(default)]
+    typed: bool,
 }
 
 /// The hub's `{ "pane":"map", "def": {...}, ... }` message (docs/ui.md). The
@@ -282,6 +288,11 @@ impl MapConfig {
     /// Is `direct` one of the uses shown? Then more is drawn than there are rows.
     fn directed(&self) -> bool {
         self.view.split('+').any(|u| u == "direct")
+    }
+
+    /// Is it no view of the map, but the tree of what was done to it? That is only looked at.
+    fn is_tree(&self) -> bool {
+        self.view == "tree"
     }
 }
 
@@ -420,6 +431,8 @@ struct Ui {
     drag_pan: Option<(f64, f64)>,
     /// the window has no hub to report to; the map says so.
     alone: bool,
+    /// the pan and the zoom of the map, while the tree is in its place
+    map_view: Option<((f64, f64), f64)>,
     /// a reflected version laid under the map, to compare (`#commands`).
     overlay: Option<Box<Overlay>>,
     /// the movement log, and whether its arrows are shown.
@@ -473,6 +486,7 @@ impl Ui {
             pointer: (0.0, 0.0),
             drag_pan: None,
             alone: false,
+            map_view: None,
             overlay: None,
             activity: Vec::new(),
             show_moves: false,
@@ -1108,6 +1122,7 @@ impl Ui {
         let node = selected.as_ref().is_some_and(|id| self.nodes.iter().any(|n| n.id == *id));
         self.quiet();
         match (key.to_lower().to_unicode(), key) {
+            (Some('i' | 'a' | 'x' | 'm' | 'c' | '\u{7f}'), _) if self.cfg.is_tree() => self.only_looked_at(),
             // (the second is Delete)
             (Some('i' | 'a' | 'x' | '\u{7f}'), _) if self.cfg.directed() => {
                 self.notice = Some("nodes and arrows are not added or deleted in `direct`: view `map` or `color` first".into());
@@ -1210,6 +1225,28 @@ impl Ui {
         self.marked = arrows;
         self.marked.push(id.clone());
         self.deleting = Some(id);
+    }
+
+    fn only_looked_at(&mut self) {
+        self.notice = Some("this is the tree, only looked at: `tree` shows the map again".into());
+    }
+
+    /// The tree has come in the map's place, or the map again (`other`), in an area so large:
+    /// the point that is here in the middle, if it is out of sight, or the map as it lay.
+    fn turn(&mut self, other: bool, w: f64, h: f64) {
+        if self.cfg.is_tree() {
+            if other {
+                self.map_view = Some((self.pan, self.zoom));
+                self.zoom = 1.0;
+            }
+            let Some((x, y)) = self.cfg.here.clone().and_then(|id| self.center(&id)) else { return };
+            let (sx, sy) = (x * self.zoom + self.pan.0, y * self.zoom + self.pan.1);
+            if other || !(0.0..w).contains(&sx) || !(0.0..h - 2.0 * NODE_R).contains(&sy) {
+                self.pan = (w / 2.0 - x * self.zoom, h / 2.0 - y * self.zoom);
+            }
+        } else if let Some((pan, zoom)) = self.map_view.take() {
+            (self.pan, self.zoom) = (pan, zoom);
+        }
     }
 
     fn quiet(&mut self) {
@@ -1522,6 +1559,9 @@ fn draw(ui: &Ui, cr: &Context, w: i32, h: i32, layers: &[Layer]) {
             }
             Layer::Graph => {
                 draw_graph(ui, cr);
+                if let Some(here) = &ui.cfg.here {
+                    draw_here(ui, cr, here);
+                }
                 if let Some(diff) = &diff {
                     draw_rings(ui, cr, &diff.added, (0.341, 0.851, 0.545)); // green
                 }
@@ -1655,6 +1695,17 @@ fn draw_move(cr: &Context, (x1, y1): (f64, f64), (x2, y2): (f64, f64), there: Ou
     cr.line_to(bx + uy * 5.0, by - ux * 5.0);
     cr.close_path();
     let _ = cr.fill();
+}
+
+/// The point of the tree that the map is at: a light round it.
+fn draw_here(ui: &Ui, cr: &Context, id: &str) {
+    let Some(c) = ui.center(id) else { return };
+    for (width, alpha) in [(14.0, 0.18), (7.0, 0.35), (2.4, 1.0)] {
+        cr.set_source_rgba(0.890, 0.698, 0.290, alpha); // amber
+        cr.set_line_width(width);
+        ui.outline(id).trace(cr, c, 5.0);
+        let _ = cr.stroke();
+    }
 }
 
 /// A ring around each named node (containers, drawn as regions, have none).
@@ -2026,6 +2077,11 @@ fn commands() -> Vec<Cmd> {
 
 /// Run a command: a `local` verb here (e.g. `reflect`), else `run` to the hub.
 fn dispatch(ui: &Rc<RefCell<Ui>>, area: &DrawingArea, cmd: &Cmd) {
+    if cmd.local && ui.borrow().cfg.is_tree() {
+        ui.borrow_mut().only_looked_at();
+        area.queue_draw();
+        return;
+    }
     if cmd.local {
         match cmd.verb.as_str() {
             "reflect" => match reflect(&mut ui.borrow_mut()) {
@@ -2074,6 +2130,10 @@ fn dispatch(ui: &Rc<RefCell<Ui>>, area: &DrawingArea, cmd: &Cmd) {
         msg.insert("args".into(), args.clone());
     }
     ui.borrow().emit(serde_json::Value::Object(msg));
+    // one goes there to edit
+    if cmd.verb == "go" {
+        area.grab_focus();
+    }
 }
 
 /// A dropdown's entry: its label and what it runs.
@@ -2178,6 +2238,7 @@ fn button_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> (GtkBox, Rc<dyn Fn()>
 fn command_items(catalog: &[Cmd], ui: &Rc<RefCell<Ui>>, area: &DrawingArea) -> Vec<Item> {
     catalog
         .iter()
+        .filter(|cmd| !cmd.typed)
         .cloned()
         .map(|cmd| {
             let (ui, area) = (ui.clone(), area.clone());
@@ -2192,7 +2253,8 @@ fn command_items(catalog: &[Cmd], ui: &Rc<RefCell<Ui>>, area: &DrawingArea) -> V
 /// while something is typed (or after Down: everything), and the chosen row is what
 /// Enter runs. Esc empties the line and goes back to the map. The rest of the pane is
 /// free, for the dialogue. Returns the pane and the line.
-fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> (GtkBox, gtk::SearchEntry) {
+/// What the hub last put there is typed by Tab (docs/ui.md#clip).
+fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> (GtkBox, gtk::SearchEntry, Rc<dyn Fn(ClipMsg)>) {
     let b = GtkBox::new(Orientation::Vertical, 0);
     b.add_css_class("pane");
     b.set_hexpand(true);
@@ -2200,7 +2262,7 @@ fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> (GtkBox, gtk::Search
     b.append(&tag("palette", "2.2.1", "declarative · dialogue swaps in"));
 
     let entry = gtk::SearchEntry::new();
-    entry.set_placeholder_text(Some("command   ( : from the map, ↓ lists all )"));
+    entry.set_placeholder_text(Some(&hint(None)));
     entry.set_margin_top(8);
     entry.set_margin_bottom(8);
     entry.set_margin_start(8);
@@ -2232,6 +2294,10 @@ fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> (GtkBox, gtk::Search
                 items.extend(version_items(&ui, &area));
                 items.retain(|(label, _)| matches(&query, label) || named(&query, label));
                 items.sort_by_key(|(label, _)| !named(&query, label));
+                if let Some(cmd) = typed(&catalog, &query) {
+                    let (ui, area) = (ui.clone(), area.clone());
+                    items.insert(0, (query.trim().to_string(), Box::new(move || dispatch(&ui, &area, &cmd))));
+                }
             }
             list.remove_all();
             for (label, _) in &items {
@@ -2287,7 +2353,28 @@ fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> (GtkBox, gtk::Search
         });
     }
     list.connect_row_activated(move |_, row| run(row.index()));
+    let clip: Rc<RefCell<Option<String>>> = Rc::default();
+    let take: Rc<dyn Fn(ClipMsg)> = {
+        let (clip, entry) = (clip.clone(), entry.downgrade());
+        Rc::new(move |msg: ClipMsg| {
+            let Some(entry) = entry.upgrade() else { return };
+            entry.set_placeholder_text(Some(&hint(msg.clip.as_deref())));
+            *clip.borrow_mut() = msg.clip;
+            if msg.focus {
+                entry.grab_focus();
+            }
+        })
+    };
+    let line = entry.downgrade();
     on_keys(&entry, move |key, _| match key {
+        // typed, not run: what it does is seen before Enter. (With nothing there, Tab goes on as ever.)
+        gtk::gdk::Key::Tab => {
+            let text = clip.borrow().clone();
+            let (Some(line), Some(text)) = (line.upgrade(), text) else { return false };
+            line.set_text(&text);
+            line.set_position(-1);
+            true
+        }
         gtk::gdk::Key::Down if shown.borrow().is_empty() => {
             refresh(true);
             true
@@ -2296,7 +2383,31 @@ fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> (GtkBox, gtk::Search
         gtk::gdk::Key::Up => choose(&list, -1),
         _ => false,
     });
-    (b, entry)
+    (b, entry, take)
+}
+
+/// The hub's word to the command line: what Tab types there, and whether to go there now.
+#[derive(serde::Deserialize)]
+struct ClipMsg {
+    clip: Option<String>,
+    #[serde(default)]
+    focus: bool,
+}
+
+/// What the empty command line says.
+fn hint(clip: Option<&str>) -> String {
+    match clip {
+        Some(text) => format!("Tab: {text}   ( ↓ lists all )"),
+        None => "command   ( : from the map, ↓ lists all )".into(),
+    }
+}
+
+/// A command that takes a word, as it was typed (`go j3`), with that word.
+fn typed(catalog: &[Cmd], query: &str) -> Option<Cmd> {
+    let (verb, word) = query.trim().split_once(char::is_whitespace)?;
+    let mut cmd = catalog.iter().find(|c| c.typed && c.verb == verb.to_lowercase())?.clone();
+    cmd.args = Some(json!({"text": word.trim()}));
+    Some(cmd)
 }
 
 /// Whether a command is what was typed, whole, and does not only have it in it:
@@ -2817,6 +2928,7 @@ fn listen_hub(
     ui: Rc<RefCell<Ui>>,
     dictionary: Rc<dyn Fn(DictMsg)>,
     say_view: Rc<dyn Fn()>,
+    clip: Rc<dyn Fn(ClipMsg)>,
     mut reader: BufReader<UnixStream>,
 ) {
     let (tx, rx) = async_channel::unbounded::<String>();
@@ -2845,6 +2957,13 @@ fn listen_hub(
                 match serde_json::from_value(msg) {
                     Ok(m) => dictionary(m),
                     Err(e) => eprintln!("flagman-window: unreadable dictionary message: {e}"),
+                }
+                continue;
+            }
+            if msg["pane"] == "palette" {
+                match serde_json::from_value(msg) {
+                    Ok(m) => clip(m),
+                    Err(e) => eprintln!("flagman-window: unreadable message to the command line: {e}"),
                 }
                 continue;
             }
@@ -2899,8 +3018,10 @@ fn listen_hub(
                     u.recompute_layout();
                     u.sync_overlay();
                     u.tell_shown();
+                    if u.cfg.is_tree() || u.map_view.is_some() {
+                        u.turn(other, w, h);
                     // drawn in another size: keep the nodes in sight
-                    if u.cell() != cell || (seen && u.sizes != sizes && !u.in_sight(w, h)) {
+                    } else if u.cell() != cell || (seen && u.sizes != sizes && !u.in_sight(w, h)) {
                         u.show_all(w, h);
                     }
                 }
@@ -3280,10 +3401,10 @@ fn build_ui(app: &Application) {
     let (table, term) = table_pane(&nodes_path);
     let (dictionary, take) = dictionary_pane(ui.clone(), &term);
     let (button, say_view) = button_pane(ui.clone(), &area);
+    let (palette, line, clip) = palette_pane(ui.clone(), &area);
     if let Some(reader) = reader {
-        listen_hub(&area, ui.clone(), take, say_view, reader);
+        listen_hub(&area, ui.clone(), take, say_view, clip, reader);
     }
-    let (palette, line) = palette_pane(ui.clone(), &area);
     colon(&area, ui.clone(), &line);
 
     // Initial divider positions: default-size fractions of the skin ratios.
@@ -3703,7 +3824,7 @@ mod tests {
     fn commands_are_in_groups_and_the_one_typed_whole_is_first() {
         let catalog = commands();
         let groups = groups(&catalog);
-        assert_eq!(groups.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["view", "layout", "rows", "versions"]);
+        assert_eq!(groups.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["view", "layout", "rows", "versions", "tree"]);
         assert_eq!(groups.iter().map(|(_, of)| of.len()).sum::<usize>(), catalog.len());
         assert!(groups.iter().all(|(_, of)| of.len() <= 9));
         let first = |q: &str| {
@@ -3713,6 +3834,41 @@ mod tests {
         };
         assert_eq!([first("view color"), first("Color"), first("icon+color")], ["view: color", "view: color", "view: icon + color"]);
         assert_eq!([first("reflect"), first("guide conc"), first("nothing")], ["reflect", "guide: concentric", ""]);
+    }
+
+    #[test]
+    fn a_command_that_takes_a_word_is_typed_with_it() {
+        let word = |q: &str| typed(&commands(), q).map(|c| (c.verb, c.args.unwrap()["text"].as_str().unwrap().to_string()));
+        assert_eq!(word(" go  j3 "), Some(("go".into(), "j3".into())));
+        assert_eq!(word("point before the change"), Some(("point".into(), "before the change".into())));
+        assert_eq!([word("go"), word("go "), word("view map"), word("gone j3")], [None, None, None, None]);
+    }
+
+    #[test]
+    fn the_tree_is_only_looked_at_and_the_map_lies_as_it_did_after() {
+        use gtk::gdk::Key;
+        let tree = json!({"name": "t", "cell": [170, 72], "view": "tree", "here": "j90",
+            "nodes": [{"id": "j0", "at": [0, 0]}, {"id": "j90", "at": [0, 90], "label": "move n1"}],
+            "arcs": [{"id": "e90", "from": "j0", "to": "j90"}]});
+        let def = serde_json::from_value::<HubDef>(tree).unwrap().drawn();
+        let mut ui = Ui::new(def.cfg, def.nodes, FONT.into(), None);
+        (ui.pan, ui.zoom) = ((7.0, 9.0), 0.5);
+        ui.turn(true, 600.0, 400.0);
+        // the point that is here is in the middle, and stays where it is while in sight
+        let c = ui.center("j90").unwrap();
+        assert_eq!((ui.zoom, c.0 + ui.pan.0, c.1 + ui.pan.1), (1.0, 300.0, 200.0));
+        ui.pan.1 += 50.0;
+        let pan = ui.pan;
+        ui.turn(false, 600.0, 400.0);
+        assert_eq!(ui.pan, pan);
+        ui.selected = Some("j90".into());
+        for key in [Key::m, Key::c, Key::x, Key::a, Key::i] {
+            assert!(ui.key(key) && ui.moving.is_none() && !ui.adding && !ui.linking && ui.deleting.is_none());
+            assert!(ui.notice.as_deref().unwrap().contains("only looked at"));
+        }
+        ui.cfg.view = "map".into();
+        ui.turn(true, 600.0, 400.0);
+        assert_eq!((ui.pan, ui.zoom, ui.map_view), ((7.0, 9.0), 0.5, None));
     }
 
     #[test]

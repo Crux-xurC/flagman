@@ -59,6 +59,17 @@ commands are in the dropdowns above it: `view`, `layout`, `rows`, `versions`.
 
 Before an SVG is given to anyone: one made in `icon` has the pictures in it ([scope.md](scope.md)).
 
+### Going back: the tree
+
+`tree` in the command line shows what was done, step by step, in the map's place; `tree` again shows the map. The point with the light is where the map is now.
+
+1. Click a point. Its row is chosen in the table, and the command line says `Tab: go j3`.
+2. `:`, then `Tab`, then `Enter`. The map is as it was there, and what was edited is selected: `m` moves it at once.
+3. Edit: that is a branch. The other one stays, and one goes back to it in the same way.
+
+From the table the way is `Shift+→` (the row's command goes to the command line), `Tab`, `Enter`. `point NAME` names the point that is here; named ones are never pushed out. In
+the table `name` and `go` can be written; `go` is what `Tab` types in place of `go j3`.
+
 ## 5. A demonstration, in five minutes
 
 | Step | To show |

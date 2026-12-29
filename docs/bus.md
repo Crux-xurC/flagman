@@ -54,6 +54,25 @@ as a pane for this (`window/visidata/flagman_vd.py`); keys sent through tmux wou
 being edited. The dictionary's `Shift+→` goes the other way, from the table's cell to the
 candidates and back (`ui.md`). Both go through the hub, so the picture and the table stay on one selection.
 
+## The tree of what was done  {#d-tree}
+
+*Decided with taro (2026-12-30).* Every change of rows or columns goes through the hub, from the map or from the table, and so each is recorded in one place:
+
+```
+map, table ── edit ──→ hub ── {verb, ids, view, time} ──→ steps (haskell_svgs): the tree so far → the tree with it
+                        └──── the tree, in the map's place ←──┘
+```
+
+- What was done is told from the rows before and after: `add`, `delete`, `move` (one node), `place` (many), the column where one was written, `sort`, else `edit`. The same node
+  moved again is one step. Changing the view, the guide or the cell is none.
+- The hub keeps the tree (`orders.tree.jsonl`, its rows as in haskell_svgs' `docs/steps.md`) and, for each point, the rows of the map with every use's columns (`orders.tree/j3.json`), 200 points
+  and those with a name. It is there when the hub starts again; what was edited with no hub becomes a step.
+- `FlagHub.Tree` is a process of its own: a change is said to it, not waited for. Without `steps`, or if that fails, the map is edited as ever and `tree` says why there is none.
+
+`{"on":"run","verb":"tree"}` sends the tree in the map's place, a `def` like another (`"view": "tree"`, `here`: the point the map is at), with its file for the table. It is only looked at: in the
+table, `name` and `go` are taken, and nothing else. `{"verb":"go","args":{"text":"j3"}}` gives the map the rows of that point, in the view it had, and selects what was
+edited there. It is no step; the next edit is one, of that point, so a branch. `{"verb":"point","args":{"text":NAME}}` names the point that is here.
+
 ## Interop with tezcatlipoca
 
 By a path and a command (`structure.md#d-interop-path-command`): a tezcatlipoca tool is handed

@@ -231,6 +231,21 @@ window, writes the store and broadcasts the new `def`. The window and table only
 render the result. `view: direct` does not change the map: the hub sends the same rows with two columns more, and the
 window draws the rest from them (`ptopmap.md#d-views`).
 
+## The clip: from a row to the command line  {#clip}
+
+*Decided with taro (2026-12-30).* The hub holds one text for the command line, apart from the desktop's clipboard, which it never touches:
+
+```json
+{ "pane": "palette", "clip": "go j3", "focus": false }     // hub → pane
+```
+
+The empty line says it (`Tab: go j3`), and `Tab` types it. Nothing runs before `Enter`, so what it does is seen first. With no clip `Tab` goes on to the next pane; `Shift+Tab` does always.
+
+In the tree (`bus.md#d-tree`) each row has such a text: `go_`, or what a person wrote in `go` (any command of the line; none is a shell's). Selecting a point puts it on the clip; `Shift+→` in the
+table does, and goes to the line too. So: a point → its row → `Shift+→` → `Tab` → `Enter`, or straight from the picture `:` → `Tab` → `Enter`; and one is on the map, at what was edited there.
+
+A command that takes a word (`go j3`, `point NAME`; `"typed": true` in `commands.json`) is only typed: it is in no dropdown.
+
 ## The pane contract
 
 ```json

@@ -182,6 +182,32 @@ defmodule FlagHub.Model do
     end
   end
 
+  # --- the tree of what was done (docs/bus.md#d-tree) ---------------------------
+
+  @doc "What the map has now, for a point of the tree: every row with what every use gave."
+  def state(model),
+    do: %{"rows" => for(r <- rows(model), do: Map.merge(r, model.given[r["id"]] || %{})), "sorted" => model.cfg["sorted"] || []}
+
+  @doc """
+  The map as it was. A number given since is not used again, and the moves logged stay:
+  going back is none.
+  """
+  def back_to(model, %{"rows" => rows} = state),
+    do: put_in(take_rows(%{model | given: %{}}, rows).cfg["sorted"], state["sorted"] || [])
+
+  @colours %{"add" => "green", "delete" => "amber", "move" => "blue", "place" => "blue"}
+
+  @doc "The message that shows the tree in the map's pane: a map like another, only looked at."
+  def tree_message(model, tree, rev) do
+    {points, arrows} = Enum.split_with(tree, &(&1["from"] == &1["to"]))
+    nodes = for p <- points, do: %{"id" => p["id"], "at" => p["at_"], "label" => p["what_"], "color" => @colours[p["verb"]] || "grey"}
+    here = Enum.find_value(points, &(&1["here"] == true && &1["id"]))
+    def_ = %{"name" => model.cfg["name"], "lattice" => "grid", "view" => "tree", "cell" => [170, 72], "sorted" => model.cfg["sorted"] || []}
+    def_ = Map.merge(def_, %{"nodes" => nodes, "arcs" => for(a <- arrows, do: Map.take(a, ["id", "from", "to"])), "here" => here})
+    files = model |> views() |> Map.new(&{&1, view_path(&1)}) |> Map.put("tree", tree_path())
+    %{"pane" => "map", "rev" => rev, "def" => def_, "can" => ["select"], "files" => files}
+  end
+
   # --- the rows: arrows, the nodes among them ---------------------------------
 
   @doc """
@@ -751,7 +777,8 @@ defmodule FlagHub.Model do
     for row <- read_rows(raw), do: row |> Map.reject(fn {c, _} -> Uses.computed?(c) end) |> typed_place()
   end
 
-  defp read_rows(raw) do
+  @doc "The rows of a file's text, as they are."
+  def read_rows(raw) do
     raw
     |> String.split("\n", trim: true)
     |> Enum.map(&String.trim/1)
@@ -783,7 +810,7 @@ defmodule FlagHub.Model do
 
   # Keys in one order, whatever the row: the table takes its columns from the
   # rows, and they must not shift under the cursor when the hub writes.
-  @columns ["id", "from", "to", "name", "icon", "label", "color", "at", "at_", "size_", "uid_", "in", "node", "node_at_", "merge", "merge_at_", "derived"]
+  @columns ["id", "from", "to", "name", "what_", "go", "go_", "here", "icon", "label", "color", "at", "at_", "size_", "uid_", "in", "node", "node_at_", "merge", "merge_at_", "derived", "verb", "ids", "view", "time", "times"]
   defp row_to_raw(row) do
     rest = Enum.sort(Map.keys(row) -- @columns)
     keys = Enum.filter(@columns, &is_map_key(row, &1)) ++ rest
@@ -837,7 +864,8 @@ defmodule FlagHub.Model do
   def write_activity(model),
     do: replace(activity_path(), JSON.encode!(%{"moves" => model.activity}) <> "\n")
 
-  defp replace(path, text) do
+  @doc "Write a file whole, in the place of the former."
+  def replace(path, text) do
     tmp = path <> ".tmp"
     File.write!(tmp, text)
     File.rename!(tmp, path)
@@ -884,6 +912,10 @@ defmodule FlagHub.Model do
   @doc "The movement log, beside the node rows (`orders.activity.json`)."
   def activity_path, do: beside(nodes_path(), "activity")
 
+  @doc "The tree of what was done (`orders.tree.jsonl`)."
+  def tree_path, do: tree_of(nodes_path())
+  defp tree_of(nodes), do: String.replace_suffix(beside(nodes, "tree"), ".json", ".jsonl")
+
   defp beside(nodes, what) do
     stem = nodes |> String.replace_suffix(".jsonl", "") |> String.replace_suffix(".nodes", "")
     "#{stem}.#{what}.json"
@@ -906,6 +938,8 @@ defmodule FlagHub.Model do
       # fresh rows start from the example's arcs, not a former map's, unmoved
       File.rm(beside(store, "map"))
       File.rm(beside(store, "activity"))
+      File.rm(tree_of(store))
+      File.rm_rf(Path.rootname(tree_of(store)))
       for what <- ["plain" | tl(Uses.names())], do: File.rm(Path.rootname(beside(store, what)) <> ".jsonl")
       File.write!(store, @example_nodes)
     end

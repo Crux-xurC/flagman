@@ -14,7 +14,10 @@ defmodule FlagHub.Server do
     dictionary pane gets its candidates, and a `pick` is written to that cell.
     The hub says which pane has the focus, as it knows the layout;
   - a node selected on the map is passed on to the table (`select`), and one made
-    there (`node.add`) is selected in both.
+    there (`node.add`) is selected in both;
+  - each change is said to `FlagHub.Tree`, and its tree is shown in the map's place when
+    it is asked for (`tree`). A point selected there is on the **clip**: the text that Tab
+    types in the command line, the hub's own and not the desktop's clipboard.
   """
   use GenServer
   require Logger
@@ -57,7 +60,8 @@ defmodule FlagHub.Server do
         model = FlagHub.Model.load()
         raws = Map.new(FlagHub.Model.views(model), &{&1, FlagHub.Model.read_view(&1)})
         :timer.send_interval(@poll_ms, :poll)
-        {:ok, %{lsock: lsock, path: path, model: model, raws: raws, plain: FlagHub.Model.read_plain_raw(), panes: [], rev: 1, cell: nil, deleted: []}}
+        FlagHub.Tree.found(FlagHub.Model.state(model), FlagHub.Model.view(model))
+        {:ok, %{lsock: lsock, path: path, model: model, raws: raws, plain: FlagHub.Model.read_plain_raw(), panes: [], rev: 1, cell: nil, deleted: [], tree: false, clip: nil}}
 
       {:error, reason} ->
         {:stop, {:listen_failed, path, reason}}
@@ -71,13 +75,93 @@ defmodule FlagHub.Server do
 
   @impl true
   def handle_cast({:connect, sock}, st) do
-    :gen_tcp.send(sock, line(st.model, st.rev))
+    :gen_tcp.send(sock, line(st))
+    :gen_tcp.send(sock, JSON.encode!(clip_message(st.clip, false)) <> "\n")
     {:noreply, %{st | panes: [sock | st.panes]}}
   end
 
   @impl true
   def handle_cast({:disconnect, sock}, st) do
     {:noreply, %{st | panes: List.delete(st.panes, sock)}}
+  end
+
+  # the tree has another point, or another name for one
+  @impl true
+  def handle_cast(:tree, st) do
+    if st.tree, do: broadcast(st)
+    {:noreply, st}
+  end
+
+  # the tree shown in the map's place, or the map again
+  @impl true
+  def handle_cast({:event, %{"on" => "run", "verb" => "tree"}}, st) do
+    st = poll(st)
+
+    case {st.tree, FlagHub.Tree.rows()} do
+      {false, {:error, why}} -> say(st, why, [])
+      _ -> :ok
+    end
+
+    {:noreply, show_tree(st, not st.tree and match?({:ok, _}, FlagHub.Tree.rows()))}
+  end
+
+  # to a point of the tree: the map as it was there, in the view it was in, at what was
+  # edited. What the map is now has a point of its own, so nothing is lost by going.
+  @impl true
+  def handle_cast({:event, %{"on" => "run", "verb" => "go", "args" => %{"text" => id}}}, st) do
+    # (what the table saved a moment ago is a step too)
+    st = poll(st)
+
+    case FlagHub.Tree.go(String.trim(id)) do
+      {:ok, point, state} ->
+        model = st.model |> FlagHub.Model.back_to(state) |> FlagHub.Model.set_view(point["view"])
+        st = commit(%{st | deleted: [], tree: false, cell: nil}, model, :known)
+        there = for r <- FlagHub.Model.rows(model), do: r["id"]
+        ids = Enum.filter(point["ids"] || [], &(&1 in there))
+        say(st, "at #{point["id"]}: #{point["what_"]}", ids)
+        for id <- Enum.take(ids, 1), pane <- ["map", "table"], do: tell(st, %{"pane" => pane, "on" => "select", "id" => id})
+        {:noreply, st}
+
+      {:error, why} ->
+        say(st, why, [])
+        {:noreply, st}
+    end
+  end
+
+  @impl true
+  def handle_cast({:event, %{"on" => "run", "verb" => "point", "args" => %{"text" => name}}}, st) do
+    st = poll(st)
+
+    case FlagHub.Tree.name(name) do
+      {:ok, id} ->
+        say(st, "#{id} is called #{String.trim(name)}", [])
+        if st.tree, do: broadcast(st)
+
+      {:error, why} ->
+        say(st, why, [])
+    end
+
+    {:noreply, st}
+  end
+
+  # The tree is only looked at: a point selected, or its row in the table (Shift+Right),
+  # is put on the clip; the second goes to the command line, too.
+  @impl true
+  def handle_cast({:event, %{"pane" => "map", "on" => "select", "id" => id}}, %{tree: true} = st) do
+    tell(st, %{"pane" => "table", "on" => "select", "id" => id})
+    {:noreply, clip(st, id, false)}
+  end
+
+  @impl true
+  def handle_cast({:event, %{"on" => "cell.open", "id" => id}}, %{tree: true} = st), do: {:noreply, clip(st, id, true)}
+
+  @impl true
+  def handle_cast({:event, %{"on" => "shown"}}, %{tree: true} = st), do: {:noreply, st}
+
+  @impl true
+  def handle_cast({:event, %{"on" => on} = event}, %{tree: true} = st) when on != "run" or :erlang.map_get("verb", event) != "view" do
+    say(st, "this is the tree, only looked at: `tree` shows the map again", [])
+    {:noreply, st}
   end
 
   @impl true
@@ -89,7 +173,7 @@ defmodule FlagHub.Server do
 
       view ->
         # what the table saved a moment ago is read first; then its next file is made
-        st = poll(st)
+        st = %{poll(st) | tree: false}
         {:noreply, configure(write_views(st, FlagHub.Model.set_view(st.model, view)), "view", view)}
     end
   end
@@ -124,7 +208,7 @@ defmodule FlagHub.Server do
       {:ok, model, names} ->
         same = model == st.model
         # (what was deleted before has the former names)
-        st = if same, do: st, else: commit(%{st | deleted: []}, model)
+        st = if same, do: st, else: commit(%{st | deleted: []}, model, "sort")
         say(st, if(same, do: "sorted already", else: "sorted, #{map_size(names)} renamed"), [])
         {:noreply, st}
 
@@ -296,10 +380,11 @@ defmodule FlagHub.Server do
   defp take(st, view, current, rows) do
     model = FlagHub.Model.put_rows(st.model, rows, view)
     save_beside(st.model, model)
+    record(st, model, nil)
     # what the hub completed (a name, an end, a renamed node) goes to the table
     same = not completed?(rows, model) and FlagHub.Model.same_columns?(model, rows, view)
     st = %{st | plain: keep_plain(st, model), rev: st.rev + 1} |> write_views(model, if(same, do: %{view => current}, else: %{}))
-    broadcast(st.panes, model, st.rev)
+    broadcast(st)
     Logger.info("flag-hub: the file of #{view} changed outside -> broadcast (rev #{st.rev})")
     st
   end
@@ -340,19 +425,54 @@ defmodule FlagHub.Server do
     model = %{st.model | cfg: Map.put(st.model.cfg, key, value)}
     FlagHub.Model.write_map(model)
     rev = st.rev + 1
-    broadcast(st.panes, model, rev)
+    st = %{st | model: model, rev: rev}
+    broadcast(st)
     Logger.info("flag-hub: #{key} -> #{inspect(value)} (rev #{rev})")
-    %{st | model: model, rev: rev}
+    st
   end
 
   # take an edited model: write what changed, and show it to every pane
-  defp commit(st, model) do
+  # and tell the tree what was done (`verb`: its name, if the rows do not say it; `:known`:
+  # the tree has it)
+  defp commit(st, model, verb \\ nil) do
     save_beside(st.model, model)
+    record(st, model, verb)
     st = %{st | plain: keep_plain(st, model), rev: st.rev + 1} |> write_views(model)
-    broadcast(st.panes, model, st.rev)
+    broadcast(st)
     Logger.info("flag-hub: wrote rows, broadcast (rev #{st.rev})")
     st
   end
+
+  defp record(_st, _model, :known), do: :ok
+
+  defp record(st, model, verb) do
+    state = FlagHub.Model.state(model)
+
+    if change = FlagHub.Tree.change(FlagHub.Model.state(st.model), state) do
+      change = if verb, do: %{"verb" => verb, "ids" => []}, else: change
+      FlagHub.Tree.record(Map.put(change, "view", FlagHub.Model.view(st.model)), state)
+    end
+  end
+
+  defp show_tree(st, shown) do
+    st = %{st | tree: shown, cell: nil, rev: st.rev + 1}
+    broadcast(st)
+    st
+  end
+
+  # what a row of the tree says to do: a person's `go`, else `go_`. An arrow's is that of
+  # the point it leads to.
+  defp clip(st, id, focus) do
+    with {:ok, rows} <- FlagHub.Tree.rows(), %{"to" => to} <- Enum.find(rows, &(&1["id"] == id)), %{} = point <- Enum.find(rows, &(&1["id"] == to)) do
+      text = point["go"] || point["go_"]
+      tell(st, clip_message(text, focus))
+      %{st | clip: text}
+    else
+      _ -> st
+    end
+  end
+
+  defp clip_message(text, focus), do: %{"pane" => "palette", "clip" => text, "focus" => focus}
 
   defp save_beside(old, model) do
     if old.activity != model.activity, do: FlagHub.Model.write_activity(model)
@@ -374,12 +494,22 @@ defmodule FlagHub.Server do
   # every pane hears it, and takes what is addressed to it
   defp tell(st, msg), do: Enum.each(st.panes, &:gen_tcp.send(&1, JSON.encode!(msg) <> "\n"))
 
-  defp broadcast(panes, model, rev) do
-    msg = line(model, rev)
-    Enum.each(panes, fn sock -> :gen_tcp.send(sock, msg) end)
+  defp broadcast(st) do
+    msg = line(st)
+    Enum.each(st.panes, fn sock -> :gen_tcp.send(sock, msg) end)
   end
 
-  defp line(model, rev), do: JSON.encode!(FlagHub.Model.map_message(model, rev)) <> "\n"
+  # what is shown: the map, or the tree
+  defp line(st) do
+    msg =
+      with true <- st.tree, {:ok, rows} <- FlagHub.Tree.rows() do
+        FlagHub.Model.tree_message(st.model, rows, st.rev)
+      else
+        _ -> FlagHub.Model.map_message(st.model, st.rev)
+      end
+
+    JSON.encode!(msg) <> "\n"
+  end
 
   # --- the socket -----------------------------------------------------------
 
