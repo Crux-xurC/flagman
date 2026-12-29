@@ -17,7 +17,6 @@ Needs [Nix](https://nixos.org) with flakes.
 - **Install**: `nix profile add .` — then `flagman`, or flagman in the application menu. (To
   try it first: `nix run .`; to take a newer checkout: `nix profile upgrade flagman`.)
 - **From the checkout**: `./run/flagman`, or `nix develop .#window -c cargo run` in `window/`
-- **To import**, `abstract-nonsense` is needed too, a program of its own that reads the files (`docs/how-to-use.md`).
 - **Import a mermaid flowchart**, or a Markdown file with some: `flagman import FILE...` draws each as an SVG and prints where it is:
   `~/.local/share/flagman/imports/<name>/`, beside a copy of the file and the list of its objects. The
   file itself is not changed. A line that is not understood is named, and nothing is drawn.
@@ -33,7 +32,7 @@ The map is kept in `~/.local/share/flagman/`, whichever way flagman is started.
 
 ## What it does today
 
-- **import** — a mermaid flowchart → a list of its objects and arrows, by `abstract-nonsense`; `flagman open` makes a map of it.
+- **import** — a mermaid flowchart → a list of its objects and arrows, by `abstract-nonsense` of [haskell_svgs](https://github.com/Crux-xurC/haskell_svgs); `flagman open` makes a map of it.
 - **direct** — reify every edge into a relation node, insert a merge node where relations
   converge, keep containment as an arc (drawn by the window; the rows stay the map's).
 - **place** — lay the nodes on a lattice (a grid, or a concentric guide sized to the map);

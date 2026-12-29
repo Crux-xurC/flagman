@@ -114,7 +114,7 @@ too heavy for a primordial type; it returns as a use of its own (`#uid`).
 
 ## Import: the object list  {#d-import}
 
-A diagram file is first turned into a **list**, by `abstract-nonsense`, a repository of its own that any program may call (taro, 2026-12-30:
+A diagram file is first turned into a **list**, by `abstract-nonsense` of haskell_svgs, a repository of its own that any program may call (taro, 2026-12-30:
 it takes a file and prints the path of the JSON it made): the map's name and the source's path, and then a row for
 each object and arrow, as `#d-identity` has them. Whatever the source format, the list is what flagman opens.
 

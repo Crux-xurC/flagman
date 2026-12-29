@@ -7,10 +7,9 @@ promised: [scope.md](scope.md).
 
 ```sh
 nix profile add .                                  # in flagman's checkout; later: nix profile upgrade flagman
-nix profile add path:../self_tools/abstract_nonsense   # reads the diagrams and icons (wherever its checkout is)
 ```
 
-`import` calls `abstract-nonsense` by its name, or what `ABSTRACT_NONSENSE` names. `flagman` alone opens the map `orders`, an example at first.
+`import` calls `abstract-nonsense` ([haskell_svgs](https://github.com/Crux-xurC/haskell_svgs)), which comes along; `ABSTRACT_NONSENSE` names another. `flagman` alone opens the map `orders`, an example at first.
 
 ## 2. Icons (once)
 

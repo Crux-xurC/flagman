@@ -102,8 +102,7 @@ below — the authoritative snapshot.**
 State: flagman is its own git repo with
 
 - the **Haskell engine** (`haskell/`): `flag-direct undirect` (a former directed store → L0). The importer is
-  `abstract-nonsense`, a repository of its own since 2026-12-30 (`~/my_app/self_tools/abstract_nonsense`, provisional name, not published yet: then it
-  becomes an input of the flake; until then it is installed beside flagman);
+  `abstract-nonsense` since 2026-12-30, in [haskell_svgs](https://github.com/Crux-xurC/haskell_svgs), an input of the flake;
 - the **Rust window** (`window/`, `flagman-window`, gtk4-rs): one GTK4 window with the five panes
   laid out by the skin's split tree (nested `gtk::Paned`). The **map** pane draws the scene with
   cairo (grid, containment regions, directed arcs with ticks, node glyphs); the **table** pane is

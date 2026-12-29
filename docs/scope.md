@@ -20,7 +20,7 @@ It is **a person's reading of a diagram, not a source of truth** about the progr
 
 | What | What happens | What a person does |
 |---|---|---|
-| **Reading files of other formats.** flagman reads no mermaid and no SVG collection itself: `abstract-nonsense`, a program of its own, makes JSON of them, with a scope of its own (`docs/scope.md` there) | Without it `import` says that it is not there, and nothing is made. All else works | Install it beside flagman, or name it in `ABSTRACT_NONSENSE` |
+| **Reading files of other formats.** flagman reads no mermaid and no SVG collection itself: `abstract-nonsense`, a program of its own, makes JSON of them, with [a scope of its own](https://github.com/Crux-xurC/haskell_svgs/blob/main/docs/scope.md) | Without it `import` says that it is not there, and nothing is made. All else works | It comes with the Nix package; else name it in `ABSTRACT_NONSENSE` |
 | **Any diagram but a flowchart** (sequence, class, state, gantt …) | Refused, with the line | — |
 | **The look of the source**: its colours, styles and direction | Not taken over. Shapes are kept in the column `shape`, and not drawn yet | Give colours in `color` |
 | **Following the source.** An import is a copy | A changed file changes nothing. Importing it again makes a new list and SVG; **a map that was opened stays as it is**, without the changes | Put the change in by hand; or move the map's files (`<name>.nodes.jsonl` and those beside it) away, and open it anew |
@@ -51,4 +51,4 @@ It is **a person's reading of a diagram, not a source of truth** about the progr
 
 ## Planned
 
-`shape` over `text`; the honeycomb lattice; `abstract-nonsense` as an input of flagman's flake, once it is published.
+`shape` over `text`; the honeycomb lattice.

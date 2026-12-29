@@ -6,7 +6,13 @@
   # download). Bump both together when updating.
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/6201e203d09599479a3b3450ed24fa81537ebc4e";
 
-  outputs = { self, nixpkgs, ... }:
+  # abstract-nonsense, which `import` calls
+  inputs.haskell-svgs = {
+    url = "github:Crux-xurC/haskell_svgs";
+    inputs.nixpkgs.follows = "nixpkgs";
+  };
+
+  outputs = { self, nixpkgs, haskell-svgs, ... }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
@@ -27,6 +33,7 @@
       ];
 
       engine = pkgs.haskell.lib.justStaticExecutables flagmanHs;
+      svgs = haskell-svgs.packages.${system}.default;
 
       # The hub as one file, run by Erlang; flag-direct on its PATH. The example
       # map is compiled in, so its source comes along.
@@ -56,8 +63,8 @@
         '';
       };
 
-      # The window; VisiData and tmux, the table's programs, on its PATH. `import` calls
-      # abstract-nonsense, which is a repository of its own and is installed beside this.
+      # The window; VisiData and tmux, the table's programs, on its PATH, and
+      # abstract-nonsense, for `import`.
       window = pkgs.rustPlatform.buildRustPackage {
         pname = "flagman-window";
         version = "0.1.0";
@@ -76,7 +83,7 @@
         '';
         preFixup = ''
           gappsWrapperArgs+=(
-            --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.visidata pkgs.tmux ]}
+            --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.visidata pkgs.tmux svgs ]}
             --set-default FLAGMAN_VD $out/share/flagman/flagman_vd.py
           )
         '';
@@ -150,7 +157,7 @@
           # cargo/rustc build it; visidata + tmux are the table pane's program;
           # elixir + the engine run the hub, which the window starts.
           packages = [
-            pkgs.elixir engine
+            pkgs.elixir engine svgs
             pkgs.cargo pkgs.rustc pkgs.clippy pkgs.rust-analyzer
             pkgs.visidata pkgs.tmux
           ];
