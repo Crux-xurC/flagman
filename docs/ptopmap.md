@@ -325,7 +325,9 @@ There are three ways from a use to `map`, and they are kept apart:
 | the command, answered "settle" | a change by a named function | written | the same |
 
 Nothing is settled unasked: to look at `flow` would else lay out `map` anew. The command asks, and only where the two differ: nodes joined by
-arrows that kept their direction and length are one piece, with one question.
+arrows that kept their direction and length are one piece, with one question. The answer is a number: `0`, the default, is "back"; `1` settles by the use's
+function; `2` to `9` are a person's to define, as other parameters of it. The nodes of a loop have one rank, and no column says where it might be cut: the
+rank is an order to go on editing from in `map`.
 
 What a pair of ways keeps to: `map` changes in no column that `back` does not name; settled and shown again, the picture is the same; settled twice is once;
 renamed and then shown is shown and then renamed. These are a lens's laws. It is no adjunction, and no pullback: that is two uses together (`#d-views`).
