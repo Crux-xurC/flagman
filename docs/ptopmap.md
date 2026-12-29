@@ -296,6 +296,40 @@ The plain map has no shown column, and what is typed in `id`, `from` and `to` is
 The window computes, for it draws; it says the values to the hub (`shown`), which writes them in the table's files. With no window
 open they stay as they were. A new use needs its entry in `window/uses.json`, and a function if none there will do.
 
+## Going back: chosen, not given  {#d-back}
+
+*Decided with taro (2026-12-30). The functions for `flow` are in [haskell_svgs](https://github.com/Crux-xurC/haskell_svgs/blob/main/docs/back.md), to be tried in a terminal; nothing of it is in the window or in `uses.json` yet.*
+
+`U` forgets columns, and does not say what a use's picture means for the map below: its `at_` is dropped, and `map` is drawn by its own `at`. Where
+it should mean something, the use says so, by a named function for each column that is written: `back`, beside `columns` and `shown`.
+
+```json
+{"name": "flow", "on": "map",
+ "columns": {"lane": {"for": "node"}},
+ "shown":   {"rank_": {"for": "node", "fn": "rank",    "of": ["from", "to", "in"]},
+             "at_":   {"for": "node", "fn": "by_rank", "of": ["rank_", "lane"]}},
+ "back":    {"lane":  {"when": "move",   "fn": "across", "of": ["at_"]},
+             "at":    {"when": "settle", "fn": "same",   "of": ["at_"]}}}
+```
+
+- **`move`**: a node is let go of in the use's picture. What is written is the use's own column, as far as the place is a person's to choose. The `shift` of
+  `direct` (how far a point is from its own place) is one of these, there already.
+- **`settle`**: the map below is given what the use shows. It is an edit of `map`, done before its columns are forgotten; so `U` and the adjunction stay as they are.
+
+There are three ways from a use to `map`, and they are kept apart:
+
+| | what it is | `at` of `map` | the use's columns |
+|---|---|---|---|
+| the dropdown | another picture of the same rows | stays | stay |
+| the command, answered "back" | `U` | stays | kept by `id`, for the next time it is opened |
+| the command, answered "settle" | a change by a named function | written | the same |
+
+Nothing is settled unasked: to look at `flow` would else lay out `map` anew. The command asks, and only where the two differ: nodes joined by
+arrows that kept their direction and length are one piece, with one question.
+
+What a pair of ways keeps to: `map` changes in no column that `back` does not name; settled and shown again, the picture is the same; settled twice is once;
+renamed and then shown is shown and then renamed. These are a lens's laws. It is no adjunction, and no pullback: that is two uses together (`#d-views`).
+
 ## Candidates, and what each needs  {#d-candidates}
 
 *`name`, `text`, `uid`, `shape`, `icon` and `color` are decided with taro; the others are candidates. Built are `name`, `text`, `uid`, `icon`, `color` and `direct`.*
@@ -312,7 +346,7 @@ one value for the map. **Reach**: what a value is computed from (`#d-adjoint`).
 | `name` (built) | `map` | `name` (row) | — | — | — | row |
 | `color` (built) | `map` | `color` (row) | — | — | — | row |
 | `paint` | `map` + `rank` | — | `rank_` | `palette` | `color_` | row |
-| `flow` | `map` + `rank` + `ends` | — | `at_` `rank_` `end_` | `towards`, `step` | `at_` | all |
+| `flow` (`#d-back`) | `map` + `rank` | `lane` (node) | `rank_` | `towards`, `step` | `lane_` `at_` | all |
 | `gather` | `color` | — | `at_` `color` | `gap` | `at_` | all |
 | `lanes` | `flow` + `color` | — | `at_` `color` | `gap` | `at_` | all |
 | `polar` | `map` | — | `at_` | `center`: a node | `r_` `theta_` | row, and the centre |

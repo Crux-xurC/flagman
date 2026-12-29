@@ -51,4 +51,4 @@ It is **a person's reading of a diagram, not a source of truth** about the progr
 
 ## Planned
 
-`shape` over `text`; the honeycomb lattice.
+`flow` and the way back from it (`ptopmap.md#d-back`); `shape` over `text`; the honeycomb lattice.

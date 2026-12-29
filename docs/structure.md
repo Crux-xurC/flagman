@@ -65,6 +65,7 @@ canvas's objects in tezcatlipoca.
 | `D-sort` | numbers are closed up only by the `sort` command, which refuses a node joined to nothing | `ptopmap.md#d-sort` |
 | `D-complexify` | the plain map, `id`, `from`, `to`, is the base; a complexification (`map` the first) adds columns, never rows, and independent ones compose | `ptopmap.md#d-complexify` |
 | `D-adjoint` | a use adds empty columns (left adjoint to forgetting them); what a person gave and what is computed from it are kept apart (`window/uses.json`) | `ptopmap.md#d-adjoint` |
+| `D-back` | what a use's picture means for the map below is chosen by named functions (`back`), and asked for, not done by itself (`flow`; not in the window yet) | `ptopmap.md#d-back` |
 | `D-candidates` | uses are cut small and stacked, each listed with what it needs; `text` on `name`, then `shape` over it; `uid` on `name`, then `icon` over it (`shape` decided, not built) | `ptopmap.md#d-candidates` |
 | `D-uniform-node` | one node kind, one size; relations and merges are nodes | `ptopmap.md#d-uniform-node` |
 | `D-connection-invariant` | every node wired; no type needed | `ptopmap.md#d-connection-invariant` |
