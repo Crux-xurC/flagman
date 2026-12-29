@@ -17,9 +17,11 @@ Needs [Nix](https://nixos.org) with flakes.
 - **Install**: `nix profile add .` — then `flagman`, or flagman in the application menu. (To
   try it first: `nix run .`; to take a newer checkout: `nix profile upgrade flagman`.)
 - **From the checkout**: `./run/flagman`, or `nix develop .#window -c cargo run` in `window/`
-- **Import a mermaid flowchart**: `flagman import FILE...` draws each as an SVG and prints where it is:
+- **To import**, `abstract-nonsense` is needed too, a program of its own that reads the files (`docs/how-to-use.md`).
+- **Import a mermaid flowchart**, or a Markdown file with some: `flagman import FILE...` draws each as an SVG and prints where it is:
   `~/.local/share/flagman/imports/<name>/`, beside a copy of the file and the list of its objects. The
   file itself is not changed. A line that is not understood is named, and nothing is drawn.
+  `flagman open <name>` opens it as a map.
 - **Import icons**: `flagman import FILE.svg...`, or a folder of them, keeps copies in `~/.local/share/flagman/icons/`. In
   `view: icon`, `Shift+→` on a cell of the column `icon` offers them. None come with flagman.
 - **Another map**: set `FLAGMAN_NODES` (and `FLAGMAN_MAP`) to its files. Each map has a window, a hub and
@@ -31,7 +33,7 @@ The map is kept in `~/.local/share/flagman/`, whichever way flagman is started.
 
 ## What it does today
 
-- **import** — a mermaid flowchart → a list of its objects and arrows, or L0 JSON (`flag-import`).
+- **import** — a mermaid flowchart → a list of its objects and arrows, by `abstract-nonsense`; `flagman open` makes a map of it.
 - **direct** — reify every edge into a relation node, insert a merge node where relations
   converge, keep containment as an arc (drawn by the window; the rows stay the map's).
 - **place** — lay the nodes on a lattice (a grid, or a concentric guide sized to the map);
@@ -68,7 +70,7 @@ The map is kept in `~/.local/share/flagman/`, whichever way flagman is started.
 
 ## Three languages, three jobs
 
-- **Haskell** — the transform engine up to the graph: `import`. The `Tzp.Tool`
+- **Haskell** — the engine that takes a former directed map back to its source (the importer is `abstract-nonsense` now). The `Tzp.Tool`
   pattern of `self_tools`, whose grid-cell maths (`cell`) and staged drawing (`fire`) it builds
   on. (`haskell/`)
 - **Elixir** — the routing and communication hub: the single writer of the map, the seam
@@ -87,11 +89,12 @@ Still to come: the honeycomb lattice. See `docs/issues.md`.
 ## Read in this order
 
 1. this README — what it is and how to run it
-2. `docs/ptopmap.md` — the map: its one node, the connection invariant, the JSON, the pipeline
-3. `docs/structure.md` — the principles, what already exists, the three-language division, the decisions (`D-…`)
-4. `docs/ui.md` — the window's panes, their layout and contract, the commands, the image it is after
-5. `docs/bus.md` — the hub and the pane ↔ hub messages
-6. `docs/issues.md` — the current state, what is not yet decided, and the next steps
+2. `docs/how-to-use.md` — from a diagram to a map, step by step; `docs/scope.md` — what is not promised
+3. `docs/ptopmap.md` — the map: its one node, the connection invariant, the JSON, the pipeline
+4. `docs/structure.md` — the principles, what already exists, the three-language division, the decisions (`D-…`)
+5. `docs/ui.md` — the window's panes, their layout and contract, the commands, the image it is after
+6. `docs/bus.md` — the hub and the pane ↔ hub messages
+7. `docs/issues.md` — the current state, what is not yet decided, and the next steps
 
 The conversation is in Japanese; these documents are in English, following tezcatlipoca. A
 Japanese companion sits beside each (`*.ja.md`, kept out of git).

@@ -1,9 +1,10 @@
-//! `flagman import FILE…`: a diagram file, drawn as an SVG (docs/ptopmap.md#d-import).
+//! `flagman import FILE…`: a diagram file, drawn as an SVG (docs/ptopmap.md#d-import);
+//! `flagman open NAME`: the same diagram, as a map in a window.
 //!
-//! The file is copied, the copy is turned into the object list by `flag-import`,
-//! and the list is laid out and drawn. All of it is kept together, in
-//! `$XDG_DATA_HOME/flagman/imports/<name>/`; the file itself is only read. No
-//! window, no hub and no display are needed.
+//! What a file holds is read by a program of its own, `abstract-nonsense`, which
+//! makes JSON of it and says where that is. Here the list is laid out and drawn. All
+//! of it is kept together, in `$XDG_DATA_HOME/flagman/imports/<name>/`; the file
+//! itself is only read. For `import` no window, no hub and no display are needed.
 //!
 //! An `.svg`, or a folder of them, is icons (`icon.rs`).
 
@@ -18,36 +19,17 @@ use crate::{icon, render_svg, MapConfig, Page, Ui};
 pub fn run(args: &[String]) -> bool {
     let (flags, files): (Vec<&String>, Vec<&String>) = args.iter().partition(|a| a.starts_with("--"));
     if files.is_empty() || flags.iter().any(|f| *f != "--replace") {
-        eprintln!("usage: flagman import FILE...              mermaid flowcharts; each is drawn as an SVG");
+        eprintln!("usage: flagman import FILE...              mermaid flowcharts, or Markdown with some; each is drawn as an SVG");
         eprintln!("       flagman import [--replace] ICON...   .svg files, or folders of them: icons, by their names");
         return false;
     }
-    let replace = !flags.is_empty();
-    let store = crate::data_dir().join("imports");
     let mut all = true;
     for file in files {
-        let path = Path::new(file);
-        if path.is_dir() || icon::is_one(path) {
-            let icons = icon::store();
-            let done = if path.is_dir() {
-                icon::keep_all(path, &icons, replace)
-            } else {
-                icon::keep(path, &icons, replace).map(|(to, _)| (to.display().to_string(), true))
-            };
-            match done {
-                Ok((said, whole)) => {
-                    println!("{said}");
-                    all &= whole;
-                }
-                Err(e) => {
-                    eprintln!("flagman: {file}: {e}");
-                    all = false;
-                }
+        match import(Path::new(file), !flags.is_empty()) {
+            Ok((said, whole)) => {
+                said.iter().for_each(|s| println!("{s}"));
+                all &= whole;
             }
-            continue;
-        }
-        match import(path, &store) {
-            Ok(svg) => println!("{}", svg.display()),
             Err(e) => {
                 eprintln!("flagman: {file}: {e}");
                 all = false;
@@ -57,48 +39,127 @@ pub fn run(args: &[String]) -> bool {
     all
 }
 
-fn import(file: &Path, store: &Path) -> Result<PathBuf, String> {
-    let source = file.canonicalize().map_err(|e| e.to_string())?;
-    let name = source.file_stem().ok_or("it has no name")?.to_string_lossy().into_owned();
-    let home = home_of(&source, &name, store);
-
+/// What was made of one file or folder, to be said, and whether that is all of it.
+fn import(path: &Path, replace: bool) -> Result<(Vec<String>, bool), String> {
+    let source = path.canonicalize().map_err(|e| e.to_string())?;
+    let store = crate::data_dir().join("imports");
     // made aside and then put in place, so a file with a mistake in it leaves the
     // last good import as it was
     let new = store.join(format!(".new-{}", std::process::id()));
-    let made = make(&source, &name, &new).and_then(|()| put(&new, &home).map_err(|e| e.to_string()));
+    let done = read(&source, &new.join("json")).and_then(|(lists, whole)| {
+        if source.is_dir() || icon::is_one(&source) {
+            let mut said = Vec::new();
+            let mut all = whole;
+            for list in lists {
+                let list = std::fs::read_to_string(list).map_err(|e| e.to_string())?;
+                let (line, kept) = icon::keep_all(&list, &icon::store(), replace)?;
+                said.push(line);
+                all &= kept;
+            }
+            return Ok((said, all));
+        }
+        let mut said = Vec::new();
+        for list in lists {
+            let name = list.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            let home = home_of(&source, &name, &store);
+            let aside = new.join("made");
+            make(&source, &list, &name, &aside)?;
+            put(&aside, &home).map_err(|e| e.to_string())?;
+            said.push(home.join(format!("{name}.svg")).display().to_string());
+        }
+        Ok((said, whole))
+    });
     let _ = std::fs::remove_dir_all(&new);
-    made.map(|()| home.join(format!("{name}.svg")))
+    done
+}
+
+/// The JSON that `abstract-nonsense` (`$ABSTRACT_NONSENSE`) makes of a source, in the
+/// folder `out`, and whether it took all of it.
+fn read(source: &Path, out: &Path) -> Result<(Vec<PathBuf>, bool), String> {
+    const TOOL: &str = "abstract-nonsense";
+    let tool = std::env::var_os("ABSTRACT_NONSENSE").unwrap_or_else(|| TOOL.into());
+    let done = Command::new(&tool).arg("--out").arg(out).arg(source).output().map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("{} is not there: files are read by it (docs/how-to-use.md)", tool.to_string_lossy()),
+        _ => format!("{} could not be run: {e}", tool.to_string_lossy()),
+    })?;
+    let said = String::from_utf8_lossy(&done.stderr);
+    for line in said.lines() {
+        eprintln!("flagman: {}", line.strip_prefix("abstract-nonsense: ").unwrap_or(line));
+    }
+    let made: Vec<PathBuf> = String::from_utf8_lossy(&done.stdout).lines().map(PathBuf::from).collect();
+    if made.is_empty() {
+        return Err("not imported".into());
+    }
+    Ok((made, done.status.success()))
 }
 
 /// Everything of one import, in the folder `new`.
-fn make(source: &Path, name: &str, new: &Path) -> Result<(), String> {
+fn make(source: &Path, list: &Path, name: &str, new: &Path) -> Result<(), String> {
     let text = |e: std::io::Error| e.to_string();
     std::fs::create_dir_all(new).map_err(text)?;
-    let copy = new.join(source.file_name().unwrap_or_default());
-    std::fs::write(&copy, std::fs::read(source).map_err(text)?).map_err(text)?;
+    std::fs::write(new.join(source.file_name().unwrap_or_default()), std::fs::read(source).map_err(text)?).map_err(text)?;
     std::fs::write(new.join(SOURCE), source.as_os_str().as_encoded_bytes()).map_err(text)?;
-
-    let out = Command::new("flag-import")
-        .arg("list")
-        .arg(&copy)
-        .output()
-        .map_err(|e| format!("flag-import could not be run: {e}"))?;
-    let said = String::from_utf8_lossy(&out.stderr);
-    let said: Vec<&str> = said.lines().map(|l| l.trim_start_matches("flag-import: ")).collect();
-    if !out.status.success() {
-        return Err(format!("not imported\n  {}", said.join("\n  ")));
-    }
-    for note in said {
-        eprintln!("flagman: {}: {note}", source.display());
-    }
-    let list = String::from_utf8_lossy(&out.stdout);
-    std::fs::write(new.join(format!("{name}.list.jsonl")), list.as_bytes()).map_err(text)?;
+    let list = std::fs::read_to_string(list).map_err(text)?;
+    std::fs::write(new.join(format!("{name}.list.jsonl")), &list).map_err(text)?;
 
     let mut ui = map_of(&list)?;
     if !ui.fit_all() {
         eprintln!("flagman: {}: some texts cover others", source.display());
     }
     render_svg(&mut ui, &new.join(format!("{name}.svg")), Page::Tight)
+}
+
+/// The rows of an import, as a map that the window opens and the hub keeps. They are
+/// made the first time only: from then on the map is a person's, and a later import
+/// of the file does not touch it.
+pub fn open(args: &[String]) -> Result<PathBuf, String> {
+    let store = crate::data_dir().join("imports");
+    let name = match args {
+        [name] if !name.is_empty() && !name.starts_with('.') && !name.contains('/') => name,
+        _ => return Err(format!("usage: flagman open NAME   an import, by its name{}", names(&store))),
+    };
+    let home = store.join(name);
+    let rows = home.join(format!("{name}.nodes.jsonl"));
+    if rows.exists() {
+        return Ok(rows);
+    }
+    // (a second file of one name is in `<name>-2`, under its own name there)
+    let list = std::fs::read_dir(&home).into_iter().flatten().flatten().map(|f| f.path())
+        .find(|p| p.to_string_lossy().ends_with(".list.jsonl"))
+        .ok_or_else(|| format!("no import is named {name}{}", names(&store)))?;
+    let (text, map) = store_of(&std::fs::read_to_string(list).map_err(|e| e.to_string())?)?;
+    // the rows last: they say that it is whole
+    std::fs::write(home.join(format!("{name}.map.json")), map).map_err(|e| e.to_string())?;
+    std::fs::write(&rows, text).map_err(|e| e.to_string())?;
+    Ok(rows)
+}
+
+fn names(store: &Path) -> String {
+    let mut names: Vec<_> = std::fs::read_dir(store).into_iter().flatten().flatten()
+        .map(|f| f.file_name().to_string_lossy().into_owned()).filter(|n| !n.starts_with('.')).collect();
+    names.sort();
+    if names.is_empty() { "; there is none yet".into() } else { format!("; there are: {}", names.join(", ")) }
+}
+
+/// The list as the hub's two files: the rows, each node where the SVG has it, and the
+/// map's config.
+fn store_of(list: &str) -> Result<(String, String), String> {
+    let mut ui = map_of(list)?;
+    ui.fit_all();
+    let boxes = ui.parents();
+    let mut rows = String::new();
+    for line in list.lines().skip(1) {
+        let mut row: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
+        let id = row["id"].as_str().unwrap_or_default().to_string();
+        if row["from"] == row["id"] && row["to"] == row["id"] && !boxes.contains(&id) {
+            if let Some(at) = ui.eff_at(&id) {
+                row["at"] = json!(at);
+            }
+        }
+        rows += &format!("{row}\n");
+    }
+    let map = json!({"name": ui.cfg.name, "lattice": "grid", "cell": ui.cfg.cell, "view": "map"});
+    Ok((rows, format!("{map}\n")))
 }
 
 /// The file in an import that says what it was made from.
@@ -192,6 +253,23 @@ mod tests {
         let no_loop = size(&mut ui);
         assert!(whole > no_text && no_text > one_head && one_head > no_loop);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_import_opens_as_a_map_where_its_svg_has_it() {
+        let (rows, map) = store_of(LIST).unwrap();
+        let rows: Vec<Value> = rows.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(rows.len(), LIST.lines().count() - 1, "the name is no row");
+        let drawn = map_of(LIST).unwrap();
+        for r in &rows {
+            let id = r["id"].as_str().unwrap();
+            let seated = ["a", "b", "c"].contains(&id);
+            assert_eq!(r["at"], if seated { json!(drawn.eff_at(id).unwrap()) } else { Value::Null }, "{id}");
+        }
+        assert_eq!((&rows[1]["label"], &rows[1]["shape"], &rows[0]["box"]), (&json!("A"), &json!("round"), &json!(true)));
+        let map: MapConfig = serde_json::from_str(&map).unwrap();
+        assert_eq!((map.name.as_str(), map.view.as_str()), ("m", "map"));
+        assert!(open(&["../x".into()]).is_err() && open(&[]).is_err());
     }
 
     #[test]

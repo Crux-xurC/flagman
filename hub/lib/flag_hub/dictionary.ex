@@ -10,6 +10,11 @@ defmodule FlagHub.Dictionary do
   list is read), then from what the column already holds.
   """
 
+  # Thousands of icons may be there: this many are offered before anything is typed.
+  # They start as these, and what is picked comes to the front and pushes the last out.
+  @few 16
+  @first ~w(file folder database terminal user box shield network code braces git-branch search settings globe lock play)
+
   # the names the window's `rgb` knows
   @colours ["blue", "green", "amber", "grey"]
 
@@ -31,7 +36,9 @@ defmodule FlagHub.Dictionary do
         "column" => column,
         "value" => if(is_binary(row[column]), do: row[column], else: ""),
         "source" => source,
-        "candidates" => for({word, note} <- candidates, do: %{"word" => word, "note" => note})
+        "candidates" => for({word, note} <- candidates, do: %{"word" => word, "note" => note}),
+        # so many are shown until something is typed; nil: all
+        "few" => if(source == "icons", do: Enum.count(candidates, &(elem(&1, 1) != "")))
       }
     end
   end
@@ -62,13 +69,39 @@ defmodule FlagHub.Dictionary do
   defp candidates(_model, _id, "icon") do
     files = Path.wildcard(Path.join([FlagHub.Model.data_dir(), "icons", "*.svg"]))
     names = files |> Enum.map(&Path.basename(&1, ".svg")) |> Enum.sort()
-    {"icons", if(names == [], do: [], else: [{"", "none"} | for(n <- names, do: {n, ""})])}
+    there = MapSet.new(names)
+    known = Enum.filter(few(), &(&1 in there))
+    {few, rest} = Enum.split(known ++ (names -- known), @few)
+    {"icons", if(names == [], do: [], else: [{"", "none"}] ++ for(n <- few, do: {n, "at hand"}) ++ for(n <- rest, do: {n, ""}))}
   end
 
   defp candidates(model, _id, column) do
     used = for n <- FlagHub.Model.view_rows(model, FlagHub.Model.view(model)), is_binary(n[column]), n[column] != "", do: {n[column], "used"}
     {"words", Enum.uniq_by(words() ++ used, &elem(&1, 0))}
   end
+
+  @doc "An icon was picked: it is offered first from now on, and the last of the few goes."
+  def picked("icon", name) when name != "" do
+    names = Enum.take([name | List.delete(few(), name)], @few)
+    File.mkdir_p!(Path.dirname(few_path()))
+    File.write!(few_path() <> ".tmp", JSON.encode!(names))
+    File.rename!(few_path() <> ".tmp", few_path())
+  end
+
+  def picked(_column, _value), do: :ok
+
+  # one list for every map; one that cannot be read is as none
+  defp few do
+    with {:ok, text} <- File.read(few_path()),
+         {:ok, [_ | _] = names} <- JSON.decode(text),
+         true <- Enum.all?(names, &is_binary/1) do
+      names
+    else
+      _ -> @first
+    end
+  end
+
+  defp few_path, do: Path.join(FlagHub.Model.data_dir(), "icons.few.json")
 
   # a node and all it contains: none of them can contain it
   defp descendants(_nodes, [], seen), do: seen

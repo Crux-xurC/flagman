@@ -128,23 +128,21 @@ pub enum Kept {
     Replaced,
 }
 
-/// Keep a copy under the file's name. Another picture that has the name stays, unless
+/// Keep a picture under its name. Another picture that has the name stays, unless
 /// it is to be replaced: maps may use it.
-pub fn keep(source: &Path, store: &Path, replace: bool) -> Result<(PathBuf, Kept), String> {
+pub fn keep(name: &str, svg: &str, store: &Path, replace: bool) -> Result<Kept, String> {
     let text = |e: std::io::Error| e.to_string();
-    let name = source.file_stem().and_then(|n| n.to_str()).map(str::trim).unwrap_or_default();
     let to = file(name, store).ok_or("its name cannot be a word in the table")?;
-    if std::fs::metadata(source).map_err(text)?.len() > MOST as u64 {
+    if svg.len() > MOST {
         return Err("it is larger than 1 MiB".into());
     }
-    let svg = std::fs::read(source).map_err(text)?;
-    match Picture::read(&svg)?.covers()? {
+    match Picture::read(svg.as_bytes())?.covers()? {
         c if c < 0.001 => return Err("nothing is seen in it".into()),
-        c if c > 0.98 => eprintln!("flagman: {}: it has a background, and will be a filled square", source.display()),
+        c if c > 0.98 => eprintln!("flagman: {name}: it has a background, and will be a filled square"),
         _ => {}
     }
     let kept = match std::fs::read(&to) {
-        Ok(old) if old == svg => return Ok((to, Kept::Same)),
+        Ok(old) if old == svg.as_bytes() => return Ok(Kept::Same),
         Ok(_) if !replace => return Err(format!("another icon is named {name} (--replace puts this one in its place)")),
         Ok(_) => Kept::Replaced,
         Err(_) => Kept::New,
@@ -153,25 +151,21 @@ pub fn keep(source: &Path, store: &Path, replace: bool) -> Result<(PathBuf, Kept
     // whole or not at all: the window may be reading it
     let aside = store.join(format!(".new-{}", std::process::id()));
     std::fs::write(&aside, svg).and_then(|()| std::fs::rename(&aside, &to)).map_err(text)?;
-    Ok((to, kept))
+    Ok(kept)
 }
 
-/// Every SVG in a folder (not in those within it), and what became of them in a line.
-pub fn keep_all(folder: &Path, store: &Path, replace: bool) -> Result<(String, bool), String> {
-    let files = std::fs::read_dir(folder).map_err(|e| e.to_string())?;
-    let mut files: Vec<PathBuf> = files.flatten().map(|f| f.path()).filter(|p| is_one(p) && p.is_file()).collect();
-    if files.is_empty() {
-        return Err("there is no .svg in this folder".into());
-    }
-    files.sort();
+/// Every icon of a list that `abstract-nonsense` made, and what became of them in a line.
+pub fn keep_all(list: &str, store: &Path, replace: bool) -> Result<(String, bool), String> {
     let (mut new, mut same, mut replaced, mut not) = (0, 0, 0, 0);
-    for f in &files {
-        match keep(f, store, replace) {
-            Ok((_, Kept::New)) => new += 1,
-            Ok((_, Kept::Same)) => same += 1,
-            Ok((_, Kept::Replaced)) => replaced += 1,
+    for line in list.lines().skip(1) {
+        let row: serde_json::Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
+        let word = |k: &str| row[k].as_str().unwrap_or_default();
+        match keep(word("icon").trim(), word("svg"), store, replace) {
+            Ok(Kept::New) => new += 1,
+            Ok(Kept::Same) => same += 1,
+            Ok(Kept::Replaced) => replaced += 1,
             Err(e) => {
-                eprintln!("flagman: {}: {e}", f.display());
+                eprintln!("flagman: {}: {e}", word("path"));
                 not += 1;
             }
         }
@@ -208,33 +202,25 @@ mod tests {
 
     #[test]
     fn an_icon_is_kept_by_its_name_and_not_lost_to_another() {
-        let dir = std::env::temp_dir().join(format!("flagman-icons-{}", std::process::id()));
-        let (from, store) = (dir.join("from"), dir.join("icons"));
-        std::fs::create_dir_all(&from).unwrap();
-        let put = |name: &str, svg: &str| {
-            std::fs::write(from.join(name), svg).unwrap();
-            from.join(name)
-        };
-        let one = put("図.svg", DISC);
-        assert_eq!(keep(&one, &store, false).unwrap(), (store.join("図.svg"), Kept::New));
-        assert_eq!(keep(&one, &store, false).unwrap().1, Kept::Same);
-        put("図.svg", LINE);
-        assert!(keep(&one, &store, false).unwrap_err().contains("--replace"));
+        let store = std::env::temp_dir().join(format!("flagman-icons-{}", std::process::id()));
+        assert_eq!(keep("図", DISC, &store, false), Ok(Kept::New));
+        assert_eq!(keep("図", DISC, &store, false), Ok(Kept::Same));
+        assert!(keep("図", LINE, &store, false).unwrap_err().contains("--replace"));
         assert_eq!(std::fs::read_to_string(store.join("図.svg")).unwrap(), DISC);
-        assert_eq!(keep(&one, &store, true).unwrap().1, Kept::Replaced);
-        // what is no picture is not kept, and the others of the folder are
-        put("broken.svg", "<svg");
-        put("empty.svg", r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"/>"#);
-        put("line.SVG", LINE);
-        put("notes.txt", "no");
-        let (said, all) = keep_all(&from, &store, false).unwrap();
-        assert!(said.ends_with("1 new, 1 there already, 0 replaced, 2 not imported") && !all, "{said}");
+        assert_eq!(keep("図", LINE, &store, true), Ok(Kept::Replaced));
+        // what is no picture is not kept, and the others of the list are
+        let nothing = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"/>"#;
+        let mut list = String::from("{\"icons\":\"i\",\"source\":\"/i\"}\n");
+        for (name, svg) in [("broken", "<svg"), ("empty", nothing), ("line", LINE), ("図", LINE), ("../x", LINE)] {
+            list += &format!("{}\n", serde_json::json!({"icon": name, "path": format!("/i/{name}.svg"), "svg": svg}));
+        }
+        let (said, all) = keep_all(&list, &store, false).unwrap();
+        assert!(said.ends_with("1 new, 1 there already, 0 replaced, 3 not imported") && !all, "{said}");
         let mut there: Vec<_> = std::fs::read_dir(&store).unwrap().map(|f| f.unwrap().file_name()).collect();
         there.sort();
         assert_eq!(there, ["line.svg", "図.svg"]);
-        assert!(keep_all(&store.join("none"), &store, false).is_err());
         // a name in the table does not lead out of the store
         assert!(file("../x", &store).is_none() && file("", &store).is_none() && file(".x", &store).is_none());
-        std::fs::remove_dir_all(dir).unwrap();
+        std::fs::remove_dir_all(store).unwrap();
     }
 }

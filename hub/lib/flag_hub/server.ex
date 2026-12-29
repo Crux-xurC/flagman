@@ -251,6 +251,7 @@ defmodule FlagHub.Server do
     case {on, event["value"], st.cell} do
       {"pick", value, {id, column}} when is_binary(value) ->
         model = FlagHub.Model.set_cell(st.model, id, column, value)
+        FlagHub.Dictionary.picked(column, value)
         Logger.info("flag-hub: dictionary -> #{id}.#{column}")
         {:noreply, commit(%{st | cell: nil}, model)}
 

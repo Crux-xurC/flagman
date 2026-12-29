@@ -252,6 +252,9 @@ struct ArcDef {
 struct Cmd {
     verb: String,
     label: String,
+    /// the dropdown it is in
+    #[serde(default = "other")]
+    group: String,
     #[serde(default)]
     args: Option<serde_json::Value>,
     #[serde(default)]
@@ -346,6 +349,9 @@ struct DictDef {
     value: String,
     source: String,
     candidates: Vec<Candidate>,
+    /// so many of them are shown until something is typed; else all
+    #[serde(default)]
+    few: Option<usize>,
 }
 
 #[derive(serde::Deserialize)]
@@ -355,6 +361,9 @@ struct Candidate {
     note: String,
 }
 
+fn other() -> String {
+    "other".into()
+}
 fn unnamed() -> String {
     "map".into()
 }
@@ -2102,41 +2111,67 @@ fn dropdown(title: &str, items: impl Fn() -> Vec<Item> + 'static) -> gtk::MenuBu
     mb
 }
 
-/// The button pane: map-level commands as a dropdown (a compact palette) — the
-/// hub runs them, or a `local` verb runs here. Per-element edits stay in the
-/// table and the map (docs/ui.md#commands).
-fn button_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> GtkBox {
+/// The groups of the catalog, in its order, each a dropdown's: so a new command, or a
+/// new group, is a line in `commands.json`.
+fn groups(catalog: &[Cmd]) -> Vec<(String, Vec<Cmd>)> {
+    let mut groups: Vec<(String, Vec<Cmd>)> = Vec::new();
+    for cmd in catalog {
+        match groups.iter_mut().find(|(name, _)| *name == cmd.group) {
+            Some((_, of)) => of.push(cmd.clone()),
+            None => groups.push((cmd.group.clone(), vec![cmd.clone()])),
+        }
+    }
+    groups
+}
+
+/// The button pane: map-level commands, a dropdown for each group — the hub runs
+/// them, or a `local` verb runs here. Per-element edits stay in the table and the map
+/// (docs/ui.md#commands). Also what to call when the view may have changed: the `view`
+/// button says which is shown.
+fn button_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> (GtkBox, Rc<dyn Fn()>) {
     let b = GtkBox::new(Orientation::Vertical, 0);
     b.add_css_class("pane");
     b.set_hexpand(true);
     b.set_vexpand(true);
     b.append(&tag("button", "2.1.1", "declarative · map commands"));
 
-    let body = GtkBox::new(Orientation::Horizontal, 6);
+    // (they go to a second line where the column is narrow)
+    let body = gtk::FlowBox::new();
     body.add_css_class("body");
+    body.set_selection_mode(gtk::SelectionMode::None);
+    body.set_max_children_per_line(8);
     body.set_hexpand(true);
     body.set_vexpand(true);
+    body.set_valign(gtk::Align::Start);
     body.set_margin_top(8);
     body.set_margin_bottom(8);
     body.set_margin_start(8);
     body.set_margin_end(8);
 
-    let catalog = commands();
-    {
-        let (ui, area) = (ui.clone(), area.clone());
-        body.append(&dropdown("commands", move || command_items(&catalog, &ui, &area)));
-    }
-    let area = area.clone();
-    body.append(&dropdown("versions", move || {
-        let mut items = version_items(&ui, &area);
-        if items.is_empty() {
-            items.push(("none yet (run reflect)".into(), Box::new(|| {})));
+    let mut view = None;
+    for (name, of) in groups(&commands()) {
+        let (ui, area, versions) = (ui.clone(), area.clone(), name == "versions");
+        let button = dropdown(&name, move || {
+            let mut items = command_items(&of, &ui, &area);
+            if versions {
+                items.extend(version_items(&ui, &area));
+            }
+            items
+        });
+        if name == "view" {
+            view = Some(button.clone());
         }
-        items
-    }));
-
+        body.append(&button);
+    }
     b.append(&body);
-    b
+
+    let say: Rc<dyn Fn()> = Rc::new(move || {
+        if let Some(button) = &view {
+            button.set_label(&format!("view: {}", ui.borrow().cfg.view.replace('+', " + ")));
+        }
+    });
+    say();
+    (b, say)
 }
 
 /// The catalog as items to run: what the `commands` dropdown and the palette show.
@@ -2153,9 +2188,11 @@ fn command_items(catalog: &[Cmd], ui: &Rc<RefCell<Ui>>, area: &DrawingArea) -> V
         .collect()
 }
 
-/// The palette pane: every command and version in one searchable list. Typing
-/// narrows it, Up / Down choose, Enter or a click runs, Esc clears the search.
-fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> GtkBox {
+/// The palette pane: a line to type a command in. What fits is listed under it only
+/// while something is typed (or after Down: everything), and the chosen row is what
+/// Enter runs. Esc empties the line and goes back to the map. The rest of the pane is
+/// free, for the dialogue. Returns the pane and the line.
+fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> (GtkBox, gtk::SearchEntry) {
     let b = GtkBox::new(Orientation::Vertical, 0);
     b.add_css_class("pane");
     b.set_hexpand(true);
@@ -2163,7 +2200,7 @@ fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> GtkBox {
     b.append(&tag("palette", "2.2.1", "declarative · dialogue swaps in"));
 
     let entry = gtk::SearchEntry::new();
-    entry.set_placeholder_text(Some("search commands"));
+    entry.set_placeholder_text(Some("command   ( : from the map, ↓ lists all )"));
     entry.set_margin_top(8);
     entry.set_margin_bottom(8);
     entry.set_margin_start(8);
@@ -2176,51 +2213,62 @@ fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> GtkBox {
     let scroll = gtk::ScrolledWindow::new();
     scroll.set_vexpand(true);
     scroll.set_child(Some(&list));
+    scroll.set_visible(false);
     b.append(&scroll);
 
     // the items shown, in the list's order
     let shown: Rc<RefCell<Vec<Item>>> = Rc::default();
 
-    let refresh: Rc<dyn Fn()> = {
+    let refresh: Rc<dyn Fn(bool)> = {
         let (list, entry, shown, area) =
             (list.clone(), entry.downgrade(), shown.clone(), area.clone());
         let catalog = commands();
-        Rc::new(move || {
+        Rc::new(move |all| {
             let Some(entry) = entry.upgrade() else { return };
             let query = entry.text();
-            let mut items = command_items(&catalog, &ui, &area);
-            items.extend(version_items(&ui, &area));
-            items.retain(|(label, _)| matches(&query, label));
-            // the same list again: keep the row chosen
-            let same = items.iter().map(|i| &i.0).eq(shown.borrow().iter().map(|i| &i.0));
-            if !same {
-                list.remove_all();
-                for (label, _) in &items {
-                    let row = Label::new(Some(label));
-                    row.set_xalign(0.0);
-                    list.append(&row);
-                }
-                list.select_row(list.row_at_index(0).as_ref());
+            let mut items = Vec::new();
+            if all || !query.trim().is_empty() {
+                items = command_items(&catalog, &ui, &area);
+                items.extend(version_items(&ui, &area));
+                items.retain(|(label, _)| matches(&query, label) || named(&query, label));
+                items.sort_by_key(|(label, _)| !named(&query, label));
             }
+            list.remove_all();
+            for (label, _) in &items {
+                let row = Label::new(Some(label));
+                row.set_xalign(0.0);
+                list.append(&row);
+            }
+            list.select_row(list.row_at_index(0).as_ref());
+            scroll.set_visible(!items.is_empty());
             *shown.borrow_mut() = items;
         })
     };
 
-    // run a row; the list may change by it (a new version), so look again after
+    // run a row, and empty the line for the next command. Not in the event itself: GTK
+    // is then telling the very rows, and ends the program if they are gone.
     let run: Rc<dyn Fn(i32)> = {
-        let (shown, refresh) = (shown.clone(), refresh.clone());
+        let (shown, refresh, entry) = (shown.clone(), refresh.clone(), entry.downgrade());
         Rc::new(move |index| {
-            if let Some((_, act)) = shown.borrow().get(index as usize) {
+            let (shown, refresh, entry) = (shown.clone(), refresh.clone(), entry.clone());
+            glib::idle_add_local_once(move || {
+                let item = {
+                    let mut shown = shown.borrow_mut();
+                    ((index as usize) < shown.len()).then(|| shown.swap_remove(index as usize))
+                };
+                let Some((_, act)) = item else { return };
                 act();
-            }
-            let refresh = refresh.clone();
-            glib::idle_add_local_once(move || refresh());
+                if let Some(entry) = entry.upgrade() {
+                    entry.set_text("");
+                }
+                refresh(false);
+            });
         })
     };
 
     {
         let refresh = refresh.clone();
-        entry.connect_changed(move |_| refresh());
+        entry.connect_changed(move |_| refresh(false));
     }
     {
         let (list, run) = (list.clone(), run.clone());
@@ -2230,36 +2278,54 @@ fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> GtkBox {
             }
         });
     }
-    entry.connect_stop_search(|e| e.set_text(""));
-    list.connect_row_activated(move |_, row| run(row.index()));
-
     {
-        let list = list.clone();
-        on_keys(&entry, move |key, _| match key {
-            gtk::gdk::Key::Down => choose(&list, 1),
-            gtk::gdk::Key::Up => choose(&list, -1),
-            _ => false,
+        let (refresh, area) = (refresh.clone(), area.clone());
+        entry.connect_stop_search(move |e| {
+            e.set_text("");
+            refresh(false);
+            area.grab_focus();
         });
     }
-
-    // versions also come from the button pane: look again when the pane is used.
-    // Not in the event itself: GTK is then telling the very rows that the pointer
-    // or the focus came to them, and ends the program if they are gone.
-    refresh();
-    let later: Rc<dyn Fn()> = Rc::new(move || {
-        let refresh = refresh.clone();
-        glib::idle_add_local_once(move || refresh());
+    list.connect_row_activated(move |_, row| run(row.index()));
+    on_keys(&entry, move |key, _| match key {
+        gtk::gdk::Key::Down if shown.borrow().is_empty() => {
+            refresh(true);
+            true
+        }
+        gtk::gdk::Key::Down => choose(&list, 1),
+        gtk::gdk::Key::Up => choose(&list, -1),
+        _ => false,
     });
-    let enter = gtk::EventControllerMotion::new();
-    {
-        let later = later.clone();
-        enter.connect_enter(move |_, _, _| later());
-    }
-    b.add_controller(enter);
-    let focus = gtk::EventControllerFocus::new();
-    focus.connect_enter(move |_| later());
-    b.add_controller(focus);
-    b
+    (b, entry)
+}
+
+/// Whether a command is what was typed, whole, and does not only have it in it:
+/// `view color`, or `color`, for `view: color`. Enter runs that one.
+fn named(query: &str, label: &str) -> bool {
+    let words = |s: &str| s.to_lowercase().replace([':', '+'], " ").split_whitespace().map(String::from).collect::<Vec<_>>();
+    let query = words(query);
+    query == words(label) || label.split_once(':').is_some_and(|(_, rest)| query == words(rest))
+}
+
+/// `:` on the map goes to the command line.
+fn colon(area: &DrawingArea, ui: Rc<RefCell<Ui>>, line: &gtk::SearchEntry) {
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let line = line.downgrade();
+    let map = area.downgrade();
+    keys.connect_key_pressed(move |_, key, _, _| {
+        if key != gtk::gdk::Key::colon || ui.borrow().moving.is_some() {
+            return glib::Propagation::Proceed;
+        }
+        // as any other key it leaves what the map was asking
+        ui.borrow_mut().key(key);
+        if let (Some(line), Some(map)) = (line.upgrade(), map.upgrade()) {
+            map.queue_draw();
+            line.grab_focus();
+        }
+        glib::Propagation::Stop
+    });
+    area.add_controller(keys);
 }
 
 /// Give keys to `act` before the entry has them; it says which it took.
@@ -2334,12 +2400,10 @@ fn dictionary_pane(ui: Rc<RefCell<Ui>>, table: &vte::Terminal) -> (GtkBox, Rc<dy
             let Some(def) = open.as_ref() else { return };
             let text = entry.text();
             let query = if text == def.value { "" } else { text.as_str() };
-            for c in &def.candidates {
-                if !matches(query, &format!("{} {}", c.word, c.note)) {
-                    continue;
-                }
+            for c in narrowed(def, query) {
                 let n = shown.borrow().len() + 1;
-                if n > MOST_ROWS {
+                // a row with a picture costs more to make
+                if n > if def.few.is_some() { MOST_PICTURES } else { MOST_ROWS } {
                     let more = Label::new(Some("more: type to narrow"));
                     more.set_xalign(0.0);
                     let row = gtk::ListBoxRow::new();
@@ -2501,6 +2565,23 @@ fn choose(list: &gtk::ListBox, step: i32) -> bool {
         list.select_row(Some(&row));
     }
     true
+}
+
+/// The candidates for what is typed: with nothing typed the few, where the hub says how
+/// many; else those that match, and where there are few, first the names that begin so.
+fn narrowed<'a>(def: &'a DictDef, query: &str) -> Vec<&'a Candidate> {
+    let Some(few) = def.few else {
+        return def.candidates.iter().filter(|c| matches(query, &format!("{} {}", c.word, c.note))).collect();
+    };
+    if query.trim().is_empty() {
+        // the cell's own too: it is what is chosen until another is
+        let own = def.candidates.iter().skip(few).find(|c| c.word == def.value);
+        return def.candidates.iter().take(few).chain(own).collect();
+    }
+    let start = query.trim().to_lowercase();
+    let mut found: Vec<_> = def.candidates.iter().filter(|c| matches(query, &c.word)).collect();
+    found.sort_by_key(|c| (!c.word.to_lowercase().starts_with(&start), c.word.chars().count()));
+    found
 }
 
 /// Whether a label has every word of the query, in any order and case.
@@ -2735,6 +2816,7 @@ fn listen_hub(
     area: &DrawingArea,
     ui: Rc<RefCell<Ui>>,
     dictionary: Rc<dyn Fn(DictMsg)>,
+    say_view: Rc<dyn Fn()>,
     mut reader: BufReader<UnixStream>,
 ) {
     let (tx, rx) = async_channel::unbounded::<String>();
@@ -2823,6 +2905,7 @@ fn listen_hub(
                     }
                 }
             }
+            say_view();
             area.queue_draw();
         }
         // the hub is gone: say so, rather than drop what is done from here on
@@ -2840,6 +2923,8 @@ fn listen_hub(
 
 /// The dictionary lists no more than this at once; there may be thousands of icons.
 const MOST_ROWS: usize = 200;
+/// Nor than this, if each has a picture.
+const MOST_PICTURES: usize = 40;
 
 /// How many version pairs to keep (FIFO, oldest pushed out), as in tezcatl.
 const KEEP_VERSIONS: usize = 8;
@@ -3194,11 +3279,12 @@ fn build_ui(app: &Application) {
     let (map, area) = map_pane(ui.clone());
     let (table, term) = table_pane(&nodes_path);
     let (dictionary, take) = dictionary_pane(ui.clone(), &term);
+    let (button, say_view) = button_pane(ui.clone(), &area);
     if let Some(reader) = reader {
-        listen_hub(&area, ui.clone(), take, reader);
+        listen_hub(&area, ui.clone(), take, say_view, reader);
     }
-    let button = button_pane(ui.clone(), &area);
-    let palette = palette_pane(ui.clone(), &area);
+    let (palette, line) = palette_pane(ui.clone(), &area);
+    colon(&area, ui.clone(), &line);
 
     // Initial divider positions: default-size fractions of the skin ratios.
     let bottom = split(Orientation::Horizontal, &table, &dictionary, 500); // 2:1
@@ -3222,6 +3308,19 @@ fn main() -> glib::ExitCode {
     if args.first().is_some_and(|a| a == "import") {
         return if import::run(&args[1..]) { glib::ExitCode::SUCCESS } else { glib::ExitCode::FAILURE };
     }
+    if args.first().is_some_and(|a| a == "open") {
+        match import::open(&args[1..]) {
+            // SAFETY: nothing else runs yet
+            Ok(rows) => unsafe {
+                std::env::set_var("FLAGMAN_NODES", rows);
+                std::env::remove_var("FLAGMAN_MAP");
+            },
+            Err(e) => {
+                eprintln!("flagman: {e}");
+                return glib::ExitCode::FAILURE;
+            }
+        }
+    }
     let key = hub::map_key();
     if std::env::var_os("FLAGMAN_HUB").is_none() {
         // SAFETY: nothing else runs yet
@@ -3236,7 +3335,7 @@ fn main() -> glib::ExitCode {
         gtk::Window::set_default_icon_name(APP_ID);
     });
     app.connect_activate(build_ui);
-    let code = app.run();
+    let code = app.run_with_args(&["flagman"]); // the words are read above
     hub::stop();
     code
 }
@@ -3598,6 +3697,40 @@ mod tests {
         ui.nodes[1].within = Some("box".into());
         assert!(ui.fit_cell() && ui.intruded());
         assert!(ui.cfg.cell[0] < 100.0);
+    }
+
+    #[test]
+    fn commands_are_in_groups_and_the_one_typed_whole_is_first() {
+        let catalog = commands();
+        let groups = groups(&catalog);
+        assert_eq!(groups.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["view", "layout", "rows", "versions"]);
+        assert_eq!(groups.iter().map(|(_, of)| of.len()).sum::<usize>(), catalog.len());
+        assert!(groups.iter().all(|(_, of)| of.len() <= 9));
+        let first = |q: &str| {
+            let mut found: Vec<_> = catalog.iter().filter(|c| matches(q, &c.label) || named(q, &c.label)).collect();
+            found.sort_by_key(|c| !named(q, &c.label));
+            found.first().map(|c| c.label.clone()).unwrap_or_default()
+        };
+        assert_eq!([first("view color"), first("Color"), first("icon+color")], ["view: color", "view: color", "view: icon + color"]);
+        assert_eq!([first("reflect"), first("guide conc"), first("nothing")], ["reflect", "guide: concentric", ""]);
+    }
+
+    #[test]
+    fn a_few_icons_are_shown_until_something_is_typed() {
+        let candidates: Vec<_> = ["", "file", "user", "ant", "big-file", "file-text", "zebra"]
+            .iter().map(|w| json!({"word": w, "note": ""})).collect();
+        let mut def: DictDef = serde_json::from_value(
+            json!({"id":"a","column":"icon","value":"","source":"icons","candidates":candidates,"few":3})).unwrap();
+        let words = |def: &DictDef, q: &str| narrowed(def, q).iter().map(|c| c.word.clone()).collect::<Vec<_>>();
+        assert_eq!(words(&def, ""), ["", "file", "user"]);
+        assert_eq!(words(&def, "fi"), ["file", "file-text", "big-file"]);
+        // what the cell has is there, and once
+        def.value = "zebra".into();
+        assert_eq!(words(&def, ""), ["", "file", "user", "zebra"]);
+        def.value = "file".into();
+        assert_eq!(words(&def, " "), ["", "file", "user"]);
+        def.few = None;
+        assert_eq!(words(&def, "").len(), 7);
     }
 
     #[test]

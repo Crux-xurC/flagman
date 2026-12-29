@@ -114,11 +114,12 @@ too heavy for a primordial type; it returns as a use of its own (`#uid`).
 
 ## Import: the object list  {#d-import}
 
-A diagram file is first turned into a **list** (`flag-import list FILE`): its name, and then a row for
+A diagram file is first turned into a **list**, by `abstract-nonsense`, a repository of its own that any program may call (taro, 2026-12-30:
+it takes a file and prints the path of the JSON it made): the map's name and the source's path, and then a row for
 each object and arrow, as `#d-identity` has them. Whatever the source format, the list is what flagman opens.
 
 ```json
-{"map":"orders"}
+{"map":"orders","source":"/…/orders.mmd"}
 {"id":"svc","from":"svc","to":"svc","label":"Service","box":true,"line":4}
 {"id":"ord","from":"ord","to":"ord","label":"Order","note":"what it is","shape":"round","line":5}
 {"id":"f1","from":"place","to":"ord","label":"makes","dash":true,"line":7}
@@ -140,12 +141,15 @@ silence. An id that is only named in an arrow is noted, as a mistyped one would 
 styles (`classDef`, `style`) are passed over.
 
 **To an SVG.** `flagman import FILE...` (decided with taro: a command, not a window) copies the file,
-makes the list from the copy, lays it out and draws it, all kept in
+has the list made, lays it out and draws it, all kept in
 `$XDG_DATA_HOME/flagman/imports/<name>/` (`<name>.mmd`, `.list.jsonl`, `.svg`, and `source`, the path it
 came from; another file of the same name gets `<name>-2`). It needs no display and no hub. A file with a
 mistake in it leaves its last good import as it was. The nodes are seated box by box down the page and,
 in each, along the flow of the arcs (`place::by_boxes`, also `place` on the grid); the cell grows until
 nodes and arc texts have room. The drawing is that of the diagram as written: `direct` is not run.
+
+**To a map.** `flagman open NAME` makes the hub's rows of the list, once: without its first line, each node with the `at` that the SVG has. The hub writes the
+plain map and the uses from them. From then on it is a person's map, and importing the file again does not touch it.
 
 Checked against mermaid's own parser, on real files and generated ones, it differs in two places. In
 `a---order`, with no space, mermaid takes the `o` (or an `x`) for the arrow's head and names the node
@@ -372,7 +376,8 @@ share them). An `id` of more than four is cut to three and `…`; `sort` gives s
 
 `icon` stands on `uid` and adds the picture only, between the two lines: the column `icon` has its name. The pictures are a person's own, none
 come with flagman: `flagman import FILE.svg` (or a folder) keeps a copy as `$XDG_DATA_HOME/flagman/icons/<name>.svg`, and
-the dictionary pane offers what is there, picture and name (`icon.rs`).
+the dictionary pane offers what is there, picture and name (`icon.rs`): 16 before anything is typed, the last picked first (`icons.few.json`, one for all
+maps; at first some common names of lucide's), as there may be thousands.
 
 - A picture is a shape. It is drawn in its node's colour, which `icon + color` gives; its own colours would be lost on the dark ground, or be lost as a sign of kind.
 - A name that has no picture leaves the node as in `uid`, and is said under the map. One name stands for one picture: another file

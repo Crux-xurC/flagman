@@ -59,7 +59,7 @@ definition. The dialogue shares the palette's slot (six surfaces in five slots).
 | **table** | terminal | **VisiData over the map's rows, under tmux** | a path + a topic; events are VisiData's bus lines (`cell.edit`, `row.add` / `row.del`) |
 | **dictionary** | declarative | candidates for the table's current cell | def → pane; events `pick`, `leave` |
 | **button** | declarative | **map-command buttons** — a simplified, composed form of the palette: run the pipeline (`direct` / `place` / `fit`, in bulk or in sequence) and change the guide (the lattice). Per-element edits are not here — they are resolved in the table (a cell) and the map (select → verb) | def → pane; event `run {verb, args}` |
-| **palette** | declarative | the full command list (searchable); a button is a composed, pinned command from it | def → pane; events `run {verb, args}`, `pick` |
+| **palette** | declarative | a command line over the full list; a button is a composed, pinned command from it | def → pane; events `run {verb, args}`, `pick` |
 | **dialogue** | terminal | a VTE running the Haskell engine's interactive mode; it **swaps into the palette's slot** when launched | a path + a command |
 
 The **dictionary is a fixed pane** (chosen over a floating window for simpler state); a
@@ -81,7 +81,7 @@ keys itself — the hub, which knows the layout, does.
 - **The source switches by the cell's column**: a `color` cell offers a colour palette;
   an arrow's `from` and `to` offer the nodes, and for one marked `in` only those that may contain (not the
   node itself nor what it holds);
-  `icon` offers the pictures that were imported, each beside its name (`ptopmap.md#uid`; 200 at once, typing narrows them);
+  `icon` offers the pictures that were imported, each beside its name (`ptopmap.md#uid`): 16 at hand, where a pick comes first and pushes the last out; typing searches all, 40 at once;
   any other column offers the dictionary's words, then those the column already has. `id`, `at`
   and `derived` offer nothing. One source is shown at a time, named.
 - **The words** are in `$XDG_DATA_HOME/flagman/dict.json` (else `$FLAGMAN_DICT`), in the shape of
@@ -215,13 +215,18 @@ A **button** is a composed, pinned command (its verb and args fixed); pressing i
 target and sends `run {verb, args}` over the bus. The **palette** is the full list; a button is a
 simplified form of it.
 
-The button pane is built as a **dropdown** (a `MenuButton` holding the list) from a **command
-catalog** (`commands.json`: `verb`, `label`, optional `args`, and `local` for a verb the window
-runs itself, like `reflect`). The catalog provider and the dropdown widget are kept apart, so each
-is reused — the palette shows the same catalog (and the versions) with a search, and the dropdown can hold any list.
+The button pane is built of **dropdowns** (a `MenuButton` holding a list), one for each `group` of the **command
+catalog** (`commands.json`: `group`, `verb`, `label`, optional `args`, and `local` for a verb the window
+runs itself, like `reflect`): `view`, which says the one shown, `layout`, `rows` and `versions`, where the versions follow the commands.
+A new command or group is a line there. The catalog provider and the dropdown widget are kept apart, so each
+is reused — the palette has the same catalog (and the versions), and a dropdown can hold any list.
+
+**The palette is a line to type in** (taro, 2026-12-30). What fits is listed under it only while something is typed, or after `↓`, which lists all; what is
+typed whole (`view color`, or `color`) comes first; `↑` `↓` choose, `Enter` or a click runs the chosen row, and the line is empty for the next. `:` on the map goes to it, `Esc` back.
+The rest of the pane stays free: the slot is kept for the `dialogue`, for programs that talk.
 
 **The pipeline runs through Elixir.** A `run` reaches the hub, which orchestrates: it runs the
-Haskell binaries (`flag-import`, `flag-direct`) over the model, triggers `place` / `fit` in the
+Haskell binary (`flag-direct`) over the model, triggers `place` / `fit` in the
 window, writes the store and broadcasts the new `def`. The window and table only send commands and
 render the result. `view: direct` does not change the map: the hub sends the same rows with two columns more, and the
 window draws the rest from them (`ptopmap.md#d-views`).

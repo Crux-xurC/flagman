@@ -5,4 +5,4 @@ set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root/window"
-exec nix develop "$root#window" -c bash -c '(cd ../hub && mix compile) && exec cargo run'
+exec nix develop "$root#window" -c bash -c '(cd ../hub && mix compile) && exec cargo run -- "$@"' flagman "$@"

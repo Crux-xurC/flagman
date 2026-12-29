@@ -548,6 +548,35 @@ defmodule FlagHub.ModelTest do
     assert FlagHub.Dictionary.definition(model, "nobody", "color") == nil
   end
 
+  test "a few icons are at hand, and one that is picked pushes the last of them out" do
+    model = Model.load()
+    dir = Path.join(Model.data_dir(), "icons")
+    File.mkdir_p!(dir)
+    first = ~w(file folder database terminal user box shield network code braces git-branch search settings globe lock play)
+    for n <- first ++ ["zebra", "ant"], do: File.write!(Path.join(dir, n <> ".svg"), "")
+    at_hand = fn ->
+      d = FlagHub.Dictionary.definition(model, "acc", "icon")
+      {["" | few], rest} = d["candidates"] |> Enum.map(& &1["word"]) |> Enum.split(d["few"])
+      assert length(few ++ rest) == 18 and FlagHub.Dictionary.definition(model, "acc", "color")["few"] == nil
+      few
+    end
+
+    assert at_hand.() == first
+    FlagHub.Dictionary.picked("icon", "zebra")
+    assert at_hand.() == ["zebra" | Enum.drop(first, -1)]
+    FlagHub.Dictionary.picked("icon", "user")
+    assert Enum.take(at_hand.(), 3) == ["user", "zebra", "file"] and length(at_hand.()) == 16
+    FlagHub.Dictionary.picked("icon", "")
+    FlagHub.Dictionary.picked("color", "blue")
+    assert hd(at_hand.()) == "user"
+    # what is no longer there is not offered, and a broken list is as none
+    File.rm!(Path.join(dir, "zebra.svg"))
+    refute "zebra" in for(c <- FlagHub.Dictionary.definition(model, "acc", "icon")["candidates"], do: c["word"])
+    File.write!(Path.join(dir, "zebra.svg"), "")
+    File.write!(Path.join(Model.data_dir(), "icons.few.json"), "{")
+    assert at_hand.() == first
+  end
+
   test "a node put in another container is there in the view" do
     model = Model.load() |> direct() |> Model.set_cell("f4", "from", "b")
     assert Enum.find(Model.shown(model).nodes, &(&1["id"] == "ord"))["within"] == "b"

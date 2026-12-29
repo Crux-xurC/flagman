@@ -1,7 +1,7 @@
 cabal-version:      3.0
 name:               flagman
 version:            0.1.0
-synopsis:           PtoPmap engine: mermaid/JSON to L0, and the transforms toward an SVG
+synopsis:           PtoPmap engine: a former directed map back to its source
 build-type:         Simple
 
 common base
@@ -14,19 +14,7 @@ library
   import:           base
   hs-source-dirs:   src
   exposed-modules:  Flagman.L0
-                    Flagman.List
-                    Flagman.Mermaid
-                    Flagman.Mermaid.Arrows
-                    Flagman.Mermaid.Objects
-                    Flagman.Mermaid.Syntax
                     Flagman.Direct
-
--- flag-import: read a mermaid flowchart, write the object list or L0 JSON on stdout
-executable flag-import
-  import:           base
-  hs-source-dirs:   app
-  main-is:          Import.hs
-  build-depends:    flagman, filepath
 
 -- flag-direct undirect: a map that `direct` was written over, back to its source
 executable flag-direct

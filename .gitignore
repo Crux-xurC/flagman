@@ -7,6 +7,11 @@ CLAUDE.md
 # Inspiration art (third-party: "SUBSPACE COM NET", BASILL 2011), not source
 image/
 
+# Icons that a person imports (lucide, simple-icons …): others' work, not flagman's to hand out.
+# They are kept in ~/.local/share/flagman/icons/; these are for a copy that ends up here.
+/icons/
+/SVG/
+
 # Build artifacts
 /target/
 **/target/

@@ -12,7 +12,7 @@
       pkgs = nixpkgs.legacyPackages.${system};
       hp = pkgs.haskellPackages;
 
-      # The engine: mermaid/JSON -> L0, and the transforms (callCabal2nix, as self_tools).
+      # The engine: `flag-direct undirect` (callCabal2nix, as self_tools).
       flagmanHs = hp.callCabal2nix "flagman" (pkgs.lib.fileset.toSource {
         root = ./haskell;
         fileset = pkgs.lib.fileset.unions
@@ -56,8 +56,8 @@
         '';
       };
 
-      # The window; VisiData and tmux, the table's programs, on its PATH, and the
-      # engine, for `import`.
+      # The window; VisiData and tmux, the table's programs, on its PATH. `import` calls
+      # abstract-nonsense, which is a repository of its own and is installed beside this.
       window = pkgs.rustPlatform.buildRustPackage {
         pname = "flagman-window";
         version = "0.1.0";
@@ -76,7 +76,7 @@
         '';
         preFixup = ''
           gappsWrapperArgs+=(
-            --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.visidata pkgs.tmux engine ]}
+            --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.visidata pkgs.tmux ]}
             --set-default FLAGMAN_VD $out/share/flagman/flagman_vd.py
           )
         '';
@@ -136,8 +136,7 @@
         };
 
         # nix develop .#hub -c mix run --no-halt — the flagman hub (hub/).
-        # flag-import / flag-direct on PATH: the hub runs the pipeline (all
-        # pipeline steps go through Elixir).
+        # flag-direct on PATH: the hub runs it.
         hub = pkgs.mkShell {
           packages = [ pkgs.elixir engine ];
         };

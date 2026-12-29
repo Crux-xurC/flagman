@@ -101,8 +101,9 @@ below — the authoritative snapshot.**
 
 State: flagman is its own git repo with
 
-- the **Haskell engine** (`haskell/`): steps 1–2 done — `flag-import` (mermaid → L0) and
-  `flag-direct undirect` (a former directed store → L0);
+- the **Haskell engine** (`haskell/`): `flag-direct undirect` (a former directed store → L0). The importer is
+  `abstract-nonsense`, a repository of its own since 2026-12-30 (`~/my_app/self_tools/abstract_nonsense`, provisional name, not published yet: then it
+  becomes an input of the flake; until then it is installed beside flagman);
 - the **Rust window** (`window/`, `flagman-window`, gtk4-rs): one GTK4 window with the five panes
   laid out by the skin's split tree (nested `gtk::Paned`). The **map** pane draws the scene with
   cairo (grid, containment regions, directed arcs with ticks, node glyphs); the **table** pane is
@@ -180,7 +181,7 @@ The **button** pane (`2.1.1`, was `command`) carries map-level commands (`D-butt
   **diagram (ids + arcs) invariant**; the geometry is one realization. Unit-tested: render writes
   an SVG, the snapshot keeps ids + arcs.
 
-The button pane is a **dropdown** (a `MenuButton`) built from a command catalog
+The button pane is **dropdowns** (`MenuButton`s), one for each group, built from a command catalog
 (`window/commands.json`) by two reusable pieces — `commands()` (the catalog provider) and
 `dropdown()` (the widget); a `local` verb (`reflect`) runs in the window, the rest send `run`.
 A second dropdown, **versions**, compares: it lays a reflected version faintly under the live map
@@ -190,8 +191,8 @@ A second dropdown, **versions**, compares: it lays a reflected version faintly u
 sends it in the `def`; `moves: show / hide` draws them as amber arrows over the map, since the
 compared version, else since the last reflect. A record, not the rules file that
 tezcatlipoca calls `activity.json`. The window alone (no hub) saves no moves, so it logs none.
-The **palette** pane lists every catalog command and version in one searchable list (Up / Down,
-Enter or a click; Esc clears), running them through the same `dispatch` as the dropdowns.
+The **palette** pane is a command line over every catalog command and version (`:` from the map; a list only while typing; Up / Down,
+Enter or a click; Esc goes back), running them through the same `dispatch` as the dropdowns.
 The **dictionary** pane works on the table's cell (`ui.md`, `bus.md`): `Shift+→` in VisiData sends
 `cell.open`, the hub (`FlagHub.Dictionary`) answers with the column's candidates, and a pick is
 written to the cell. It needs the hub.

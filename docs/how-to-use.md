@@ -1,0 +1,73 @@
+# How to use
+
+How a diagram becomes a map, and how the map is put in order. Why things are so: [ptopmap.md](ptopmap.md), [ui.md](ui.md). What is not
+promised: [scope.md](scope.md).
+
+## 1. Install
+
+```sh
+nix profile add .                                  # in flagman's checkout; later: nix profile upgrade flagman
+nix profile add path:../self_tools/abstract_nonsense   # reads the diagrams and icons (wherever its checkout is)
+```
+
+`import` calls `abstract-nonsense` by its name, or what `ABSTRACT_NONSENSE` names. `flagman` alone opens the map `orders`, an example at first.
+
+## 2. Icons (once)
+
+```sh
+flagman import ~/ダウンロード/SVG/lucide-main/icons
+flagman import ~/ダウンロード/SVG/simple-icons-develop/icons
+```
+
+The first set has the name where both have one: 35 of the second are named and left out. Copies are kept in `~/.local/share/flagman/icons/`.
+
+## 3. From a diagram to a map
+
+```sh
+flagman import 道具.mmd          # a flowchart; or a .md: one import for each of its mermaid blocks
+flagman open 道具                # the same, in a window
+```
+
+`import` prints the path of an SVG, to look at. `open` takes the name of the folder it is in; without one, or with a wrong one, it lists what there is.
+Everything is in `~/.local/share/flagman/imports/<name>/`:
+
+| File | What |
+|---|---|
+| `<name>.list.jsonl` | what the diagram said: the objects, then the arrows |
+| `<name>.svg` | the drawing |
+| `<name>.nodes.jsonl` | the map, from the first `open` on; yours |
+| `<name>.plain.jsonl`, `.name.jsonl`, `.icon.jsonl` … | the plain map, and a file for each use |
+
+**A table of planned tools.** What is kept as a table for `gen.py` (`old/chicomecoatl/notes/mermaid/`) becomes mermaid first, the planned rows over those there are:
+
+```sh
+python3 -I gen.py 道具.tsv OUT 予定.tsv && cp OUT/全体.mmd 道具と予定.mmd
+flagman import 道具と予定.mmd && flagman open 道具と予定
+```
+
+## 4. Putting it in order
+
+`:` on the map (or a click) goes to the command line, right, below: type some of a command, `Enter` runs the chosen one, `Esc` goes back. The same
+commands are in the dropdowns above it: `view`, `layout`, `rows`, `versions`.
+
+1. **Places.** `view: map`. Click a node, `m`, move, click; `c` puts it on the nearest point of the guide. `place: all nodes on the guide`
+   lays all of them out anew (`place: undo`). `fit: cells to the labels` shows everything.
+2. **Names.** `view: name`, then type in the column `name` of the table. A click on a node goes to its row. `view: text` frames each name.
+3. **Icons.** `view: icon`. On a cell of the column `icon`, `Shift+→`: a few are at hand. `↑` `↓` or a digit choose, `Enter` puts it in.
+   Typing searches all of them (`data`, `git`). What is picked is first the next time, and the last of the 16 goes. `Shift+←` leaves.
+4. **Colours.** `view: icon + color`, and `Shift+→` on a cell of the column `color`: what is there in one colour, what is planned in another.
+5. **Keep it.** `reflect` writes the map as JSON and SVG to `~/.local/share/flagman/versions/`; the last 8 stay. The dropdown `versions` also lays one under the map.
+
+Before an SVG is given to anyone: one made in `icon` has the pictures in it ([scope.md](scope.md)).
+
+## 5. A demonstration, in five minutes
+
+| Step | To show |
+|---|---|
+| `flagman import 道具.mmd`, open the SVG | the diagram as written: tools in boxes, files between them |
+| `flagman open 道具` | the same in a window, and its rows in the table |
+| click `t_xipe` | the table goes to its row; and `m` moves it, and `at` follows |
+| `view: name`, name three nodes; `view: text` | one kind of thing at a time |
+| `view: icon`, `Shift+→`, pick `database`; then type `ocaml` | few at hand, all within reach |
+| open `道具と予定`, colour the tools of 予定 | what is there and what is planned, in one map |
+| `reflect` | the result as a file |
