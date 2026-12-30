@@ -60,6 +60,9 @@ commands are in the dropdowns above it: `view`, `flow`, `layout`, `rows`, `versi
    `save` first: then `drop` undoes it.
 6. **Keep it.** `reflect` writes the map as JSON and SVG to `~/.local/share/flagman/versions/`; the last 8 stay. The dropdown `versions` also lays one under the map.
 
+**A picture that moves.** tezcatl's `activity_map` moves a reflected SVG by an `activity.json`. `activity` writes a list to make that from, `orders.effects.jsonl` beside the map (its path is said): each
+node and arrow with its name and id. Write in `when` something happens, and which `effects`. Run it again after the map has changed: what you wrote stays.
+
 Before an SVG is given to anyone: one made in `icon` has the pictures in it ([scope.md](scope.md)).
 
 ### Saving, branches, and the tree

@@ -93,3 +93,17 @@ map, table, dictionary, command line ──→ hub ──→ what the map has no
 By a path and a command (`structure.md#d-interop-path-command`): a tezcatlipoca tool is handed
 the map's path and asked to read it or lightly edit it; flagman does not write tezcatlipoca's
 files directly.
+
+## The draft of effects  {#d-activity-draft}
+
+*Decided with Crux (2026-12-30).* SCADA and sequence diagrams move in tezcatl, not here (`ui.md#names`). What moves there is named by the ids of the map, so flagman gives a list to write
+the rules from. `run activity` asks `activity`, a program of haskell_svgs ([docs/activity.md](https://github.com/Crux-xurC/haskell_svgs/blob/main/docs/activity.md)), and the hub writes `orders.effects.jsonl`
+beside the rows:
+
+```json
+{"id":"f1","name":"sent","from":"n1","to":"n2","when":"","effects":[]}
+```
+
+- The arrows have lines too, as in `direct`: effects are for them as well. What contains is no arrow in the picture, and has none.
+- It is no view: nothing is drawn of it, the table does not open it, and it is not in the recipe. It is a person's file; the hub reads it only to keep what is in it.
+- `sort` gives rows other ids. The draft goes along; an `activity.json` and an SVG made before do not.

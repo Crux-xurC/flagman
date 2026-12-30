@@ -974,6 +974,9 @@ defmodule FlagHub.Model do
   @doc "The movement log, beside the node rows (`orders.moves.json`)."
   def moves_path, do: beside(nodes_path(), "moves")
 
+  @doc "The draft for tezcatl's `activity.json`, a person's (`orders.effects.jsonl`, `FlagHub.Activity`)."
+  def effects_path, do: String.replace_suffix(beside(nodes_path(), "effects"), ".json", ".jsonl")
+
   @doc "The tree of what was made of the map, for the table (`orders.tree.jsonl`)."
   def tree_path, do: tree_of(nodes_path())
   defp tree_of(nodes), do: String.replace_suffix(beside(nodes, "tree"), ".json", ".jsonl")

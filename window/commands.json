@@ -22,6 +22,7 @@
   { "group": "rows", "verb": "undelete", "label": "delete: undo" },
   { "group": "versions", "verb": "reflect", "label": "reflect", "local": true },
   { "group": "versions", "verb": "moves",   "label": "moves: show / hide", "local": true },
+  { "group": "versions", "verb": "activity", "label": "activity: a draft of effects, by the ids of the SVG" },
   { "group": "tree", "verb": "tree",  "label": "tree: show / hide" },
   { "group": "tree", "verb": "save",  "label": "save: over what was saved here" },
   { "group": "tree", "verb": "drop",  "label": "drop: back to what was saved here" },

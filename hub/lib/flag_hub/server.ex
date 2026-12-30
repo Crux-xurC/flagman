@@ -257,6 +257,10 @@ defmodule FlagHub.Server do
         # (what was deleted before has the former names)
         st = if same, do: st, else: commit(%{st | deleted: []}, model)
         say(st, if(same, do: "sorted already", else: "sorted, #{map_size(names)} renamed"), [])
+
+        with false <- same, {:error, why} <- FlagHub.Activity.renamed(st.model, names),
+          do: say(st, "sorted, but #{FlagHub.Model.effects_path()} has the former ids: #{why}", [])
+
         {:noreply, st}
 
       {:error, alone, open} ->
@@ -264,6 +268,14 @@ defmodule FlagHub.Server do
         say(st, "not sorted, #{Enum.join(why, "; ")}", alone)
         tell(st, %{"pane" => "table", "on" => "select", "id" => hd(alone ++ open)})
         {:noreply, st}
+    end
+  end
+
+  # a draft for tezcatl's activity.json: a file to write in, nothing that is drawn
+  defp event(%{"on" => "run", "verb" => "activity"}, st) do
+    case FlagHub.Activity.draft(st.model) do
+      {:ok, text} -> {:noreply, told(st, :ok, text)}
+      no -> {:noreply, told(st, no, "")}
     end
   end
 

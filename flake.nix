@@ -6,7 +6,7 @@
   # download). Bump both together when updating.
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/6201e203d09599479a3b3450ed24fa81537ebc4e";
 
-  # abstract-nonsense, which `import` calls; recipe and undirect, which the hub runs
+  # abstract-nonsense, which `import` calls; the others, which the hub runs
   inputs.haskell-svgs = {
     url = "github:Crux-xurC/haskell_svgs";
     inputs.nixpkgs.follows = "nixpkgs";
@@ -26,7 +26,7 @@
 
       svgs = haskell-svgs.packages.${system}.default;
 
-      # The hub as one file, run by Erlang; recipe and undirect on its PATH. The example
+      # The hub as one file, run by Erlang; the programs of haskell_svgs on its PATH. The example
       # map is compiled in, so its source comes along.
       hub = pkgs.stdenv.mkDerivation {
         pname = "flagman-hub";
@@ -131,7 +131,7 @@
         default = window;
 
         # nix develop .#hub -c mix run --no-halt — the flagman hub (hub/).
-        # recipe and undirect on PATH: the hub runs them.
+        # the programs of haskell_svgs on PATH: the hub runs them.
         hub = pkgs.mkShell {
           packages = [ pkgs.elixir svgs ];
         };

@@ -28,6 +28,7 @@ It is **a person's reading of a diagram, not a source of truth** about the progr
 | **Whether the diagram is true** of the program, up to date, or free of mistakes | A mistake in the source is drawn as it stands (an arrow to itself is a loop) | Read it; correct the source |
 | **A layout without crossings** | `place` and `import` give a start; in a large map long arrows cross and pass over texts | Move nodes (`m`, `c`), or cut the map into smaller ones |
 | **Moving pictures.** flagman's SVG stands still | SCADA and sequence diagrams are for tezcatl's `activity_map`, with an SVG of flagman | Write its `activity.json` by the ids |
+| **`activity.json` itself.** `activity` writes a draft of it, a list by id | The rules are written by a person, and tezcatl alone checks them | Take from the draft what has a `when` |
 | **The letters of an SVG.** They are text, not outlines | Without the named font another is taken, and a line may be wider or narrower | Set `FLAGMAN_FONT` to one that is there |
 | **A tidy `flow`.** Nodes stand by rank and lane, as listed | Arrows may cross and pass over nodes; a loop is one row; boxes may overlap; nodes given one lane lie on each other | Move them across; or go `back` and arrange the map |
 | **Taking `back` back** | The places it wrote are an edit like others: no command undoes it alone | `save` before it; then `drop` |
@@ -57,6 +58,7 @@ It is **a person's reading of a diagram, not a source of truth** about the progr
 | What is saved is brought back whole: every row and column, the cells, the lattice. What is not saved is never given up but by `drop`. Without the program `recipe` there is no saving and no tree, and all else works | the hub's tests; by hand |
 | `Tab` in the command line types and runs nothing; the desktop's clipboard is not touched | by hand; no code of the command line uses that clipboard |
 | `flow` changes no place of the map. `back` changes `at` alone, and only where an answer says so; left half way, nothing. Without the program `flow` that view is not opened, and all else works | the hub's tests; by hand |
+| What was written in the draft of `activity` stays when it is made again, and goes along when `sort` gives other ids; is a line not understood, the file is left as it is | the hub's tests; haskell_svgs' |
 | Each object of a written SVG has the id it has in the map, once, and its words are text ([ui.md](ui.md#names)) | the window's tests; by hand, with tezcatl's effects in a browser |
 | An icon is kept only if it can be drawn; what is refused is named, and the others are kept | the window's tests; by hand, 5,657 icons |
 

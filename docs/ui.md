@@ -216,6 +216,7 @@ pipeline stays in the hub.
 | `f1.line` | the arrow's line, a path with its points as they are on the page, to travel along |
 | `n1.head` | the head of a node's own arrow, in the ring's colour |
 
+The command `activity` lists these ids with the names, as a draft for the rules (`bus.md#d-activity-draft`).
 The words are text, so the program that opens the file chooses the font where it has not the one named. An arrow of an old map without an id has no names. The places are found by marks that are
 drawn while cairo writes, and are gone from the file (`window/src/marks.rs`).
 

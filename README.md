@@ -69,7 +69,7 @@ The map is kept in `~/.local/share/flagman/`, whichever way flagman is started.
 
 - **Haskell** — pure transforms of data, as programs of their own in another repository,
   [haskell_svgs](https://github.com/Crux-xurC/haskell_svgs). Called from here are `abstract-nonsense` (a diagram's file → the list of its objects),
-  `recipe` (what is saved of a map, and the tree of it), `undirect` (a store from before the views → its source) and `flow` (the places its arrows give, and the way back).
+  `recipe` (what is saved of a map, and the tree of it), `undirect` (a store from before the views → its source), `flow` (the places its arrows give, and the way back) and `activity` (a draft of what happens in the picture).
 - **Elixir** — the hub: it holds the map, settles between what the table saved and what is done on the
   map, and is the seam between the window's panes. (`hub/`)
 - **Rust** — the window (GTK4): the interactive map, the table and the panes, drawn fresh and

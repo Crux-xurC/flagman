@@ -23,7 +23,7 @@ defmodule FlagHub.FlowTest do
   end
 
   defp hub(dir) do
-    for m <- [FlagHub.Recipe, FlagHub.Flow, FlagHub.Server], do: start_supervised!(m)
+    for m <- [FlagHub.Recipe, FlagHub.Flow, FlagHub.Activity, FlagHub.Server], do: start_supervised!(m)
     {:ok, s} = :gen_tcp.connect({:local, Path.join(dir, "s")}, 0, [:binary, packet: :line, active: false, buffer: 1_000_000], 1000)
     s
   end
@@ -188,7 +188,7 @@ defmodule FlagHub.FlowTest do
     view(s, "color+flow")
     shown(s, "color+flow")
     done(s)
-    for id <- [FlagHub.Server, FlagHub.Flow, FlagHub.Recipe], do: stop_supervised!(id)
+    for id <- [FlagHub.Server, FlagHub.Activity, FlagHub.Flow, FlagHub.Recipe], do: stop_supervised!(id)
     System.put_env("FLAGMAN_FLOW", Path.join(dir, "nothing"))
     s = hub(dir)
     assert of_map(places(shown(s, "color+flow"))) == @map
