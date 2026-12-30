@@ -519,6 +519,11 @@ defmodule FlagHub.ModelTest do
     save(model)
     Model.write_activity(model)
     assert Model.load().activity == model.activity
+    # a log under its former name is taken over
+    former = String.replace_suffix(Model.moves_path(), ".moves.json", ".activity.json")
+    File.rename!(Model.moves_path(), former)
+    assert Model.load().activity == model.activity
+    assert File.exists?(Model.moves_path()) and not File.exists?(former)
   end
 
   test "a place retyped in the table is read as a place" do

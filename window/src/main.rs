@@ -44,6 +44,7 @@ mod guide;
 mod hub;
 mod icon;
 mod import;
+mod marks;
 mod outline;
 mod place;
 mod rings;
@@ -324,9 +325,9 @@ struct Move {
     time: u64,
 }
 
-/// The movement log's file (`orders.activity.json`), which the hub writes.
+/// The movement log's file (`orders.moves.json`), which the hub writes.
 #[derive(serde::Deserialize)]
-struct Activity {
+struct Moves {
     moves: Vec<Move>,
 }
 
@@ -967,8 +968,8 @@ impl Ui {
     /// The arcs' texts, in lines, and where they go: each by its arc, near the
     /// middle, where it covers no node and no other text. Also how many found no
     /// such place.
-    fn arc_texts(&self, routes: &[Option<route::Route>]) -> (Vec<(Rect, Vec<&str>)>, usize) {
-        let mut out: Vec<(Rect, Vec<&str>)> = Vec::new();
+    fn arc_texts(&self, routes: &[Option<route::Route>]) -> (Vec<(&str, Rect, Vec<&str>)>, usize) {
+        let mut out: Vec<(&str, Rect, Vec<&str>)> = Vec::new();
         let mut crowded = 0;
         if self.cfg.arcs.iter().all(|a| a.label.is_none()) {
             return (out, crowded);
@@ -991,7 +992,7 @@ impl Ui {
             let (n, b) = spots.map(|s| (on(&s), s)).min_by_key(|(n, _)| *n).expect("there are spots");
             crowded += (n > 0) as usize;
             taken.push(b);
-            out.push((b, lines));
+            out.push((&a.id, b, lines));
         }
         (out, crowded)
     }
@@ -1735,13 +1736,25 @@ fn draw_rings(ui: &Ui, cr: &Context, ids: &[String], (r, g, b): (f64, f64, f64))
     }
 }
 
+/// The background, which a node's circle is filled with; a container's, and its edge; an arrow.
+const GROUND: (f64, f64, f64) = (0.039, 0.059, 0.051);
+const WITHIN: (f64, f64, f64) = (0.067, 0.137, 0.102);
+const EDGE: (f64, f64, f64) = (0.141, 0.290, 0.216);
+const LINE_GREY: (f64, f64, f64) = (0.541, 0.659, 0.604);
+
+/// What a line of an object's label is called in an SVG: `n1.label`, then `n1.label.2` …
+fn label_id(id: &str, line: usize) -> String {
+    if line == 0 { format!("{id}.label") } else { format!("{id}.label.{}", line + 1) }
+}
+
 /// Containment regions: a parent shown as a shaded box around its children.
 fn draw_regions(ui: &Ui, cr: &Context) {
     for (p, Rect { x0, y0, x1, y1 }) in ui.regions() {
+        marks::open(cr, &p, WITHIN, EDGE);
         cr.rectangle(x0, y0, x1 - x0, y1 - y0);
-        cr.set_source_rgba(0.067, 0.137, 0.102, 1.0);
+        cr.set_source_rgb(WITHIN.0, WITHIN.1, WITHIN.2);
         let _ = cr.fill_preserve();
-        cr.set_source_rgb(0.141, 0.290, 0.216);
+        cr.set_source_rgb(EDGE.0, EDGE.1, EDGE.2);
         cr.set_line_width(1.0);
         cr.set_dash(&[2.0, 4.0], 0.0);
         let _ = cr.stroke();
@@ -1751,7 +1764,8 @@ fn draw_regions(ui: &Ui, cr: &Context) {
         cr.set_source_rgb(0.34, 0.85, 0.55);
         cr.move_to(x0 + 6.0, y0 + 14.0);
         let title = ui.nodes.iter().find(|n| n.id == p).map_or(p.as_str(), |n| ui.title(n));
-        let _ = cr.show_text(title);
+        marks::words(cr, &format!("{p}.label"), title, (&ui.font, false), None);
+        marks::close(cr);
     }
 }
 
@@ -1773,7 +1787,9 @@ fn draw_graph(ui: &Ui, cr: &Context) {
                 cr.set_line_width(6.0);
                 draw_line(cr, route, ends, false, false);
             }
+            marks::open(cr, &a.id, LINE_GREY, LINE_GREY);
             draw_arc(cr, route, ends, a, ui.cell()[0].max(16.0));
+            marks::close(cr);
         }
     }
 
@@ -1783,35 +1799,40 @@ fn draw_graph(ui: &Ui, cr: &Context) {
             continue;
         }
         let Some(c) = ui.center(&n.id) else { continue };
-        let sel = ui.selected.as_deref() == Some(n.id.as_str());
-        if let Outline::Box(half) = ui.outline(&n.id) {
-            draw_frame(cr, ruler.as_ref().unwrap_or(cr), c, half, n, &ui.font, sel);
-            continue;
-        }
-        if ui.has_uids() {
-            draw_uid(cr, c, NODE_R * ui.grown, n, ui.icon_of(n), &ui.font, sel);
-            continue;
-        }
-        // in the tree what is said begins with the id; the picture says of what kind it is
-        if let Some(picture) = n.icon.as_deref().filter(|_| ui.cfg.is_tree()).and_then(icon::picture) {
-            draw_ring(cr, c, NODE_R, &n.color, sel);
-            let (red, green, blue) = rgb(&n.color);
-            cr.set_source_rgb(red, green, blue);
-            let _ = picture.draw(cr, c, icon::SIZE);
-            draw_under(cr, c, &[(n.label.as_deref().unwrap_or(&n.id), false)], &ui.font);
-            continue;
-        }
-        draw_node(cr, ruler.as_ref().unwrap_or(cr), c, &n.color, &n.id, n.label.as_deref(), &ui.font, sel);
+        marks::open(cr, &n.id, GROUND, rgb(&n.color));
+        draw_one(ui, cr, ruler.as_ref().unwrap_or(cr), n, c);
+        marks::close(cr);
     }
     draw_arc_texts(ui, cr, &routes);
 }
 
+/// A node about its centre, as the view has it.
+fn draw_one(ui: &Ui, cr: &Context, ruler: &Context, n: &Node, c: (f64, f64)) {
+    let sel = ui.selected.as_deref() == Some(n.id.as_str());
+    if let Outline::Box(half) = ui.outline(&n.id) {
+        return draw_frame(cr, ruler, c, half, n, &ui.font, sel);
+    }
+    if ui.has_uids() {
+        return draw_uid(cr, c, NODE_R * ui.grown, n, ui.icon_of(n), &ui.font, sel);
+    }
+    // in the tree what is said begins with the id; the picture says of what kind it is
+    if let Some(picture) = n.icon.as_deref().filter(|_| ui.cfg.is_tree()).and_then(icon::picture) {
+        draw_ring(cr, c, NODE_R, n, sel);
+        let (red, green, blue) = rgb(&n.color);
+        cr.set_source_rgb(red, green, blue);
+        let _ = picture.draw(cr, c, icon::SIZE);
+        return draw_under(cr, c, &n.id, &[(n.label.as_deref().unwrap_or(&n.id), false)], &ui.font);
+    }
+    draw_node(cr, ruler, c, n, &ui.font, sel);
+}
+
 fn draw_arc(cr: &Context, route: &route::Route, ends: [Outline; 2], arc: &ArcDef, cell: f64) {
-    cr.set_source_rgb(0.541, 0.659, 0.604); // grey line
+    cr.set_source_rgb(LINE_GREY.0, LINE_GREY.1, LINE_GREY.2);
     cr.set_line_width(if arc.thick { 2.8 } else { 1.4 });
     if arc.dash {
         cr.set_dash(&[5.0, 4.0], 0.0);
     }
+    marks::name(cr, &format!("{}.line", arc.id));
     draw_line(cr, route, ends, arc.both, arc.head);
 
     // ticks: one per cell crossed, a short perpendicular mark
@@ -1862,14 +1883,14 @@ fn draw_head(cr: &Context, (x, y): (f64, f64), from: (f64, f64)) {
 /// What the arcs say, over them and the nodes.
 fn draw_arc_texts(ui: &Ui, cr: &Context, routes: &[Option<route::Route>]) {
     cr.select_font_face(&ui.font, FontSlant::Normal, FontWeight::Normal);
-    for (b, lines) in ui.arc_texts(routes).0 {
+    for (id, b, lines) in ui.arc_texts(routes).0 {
         cr.set_source_rgba(0.039, 0.059, 0.051, 0.85);
         cr.rectangle(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0);
         let _ = cr.fill();
         cr.set_source_rgb(0.890, 0.698, 0.290);
         for (i, line) in lines.iter().enumerate() {
             cr.move_to(b.x0 + 3.0, b.y0 + LINE * (i + 1) as f64 - 2.0);
-            let _ = cr.show_text(line);
+            marks::words(cr, &label_id(id, i), line, (&ui.font, false), None);
         }
     }
 }
@@ -1894,6 +1915,7 @@ fn draw_frame(cr: &Context, ruler: &Context, c: (f64, f64), half: [f64; 2], n: &
         cr.line_to(x, y);
     }
     let _ = cr.stroke();
+    marks::name(cr, &format!("{}.head", n.id));
     draw_head(cr, tip, from);
 
     let lines = wrap(ruler, font, n.words(), true);
@@ -1901,32 +1923,33 @@ fn draw_frame(cr: &Context, ruler: &Context, c: (f64, f64), half: [f64; 2], n: &
     cr.set_source_rgb(0.812, 0.914, 0.859);
     for (i, line) in lines.into_iter().enumerate() {
         cr.move_to(c.0 - text_width(cr, font, line, true) / 2.0, top + LINE * (i + 1) as f64 - 3.0);
-        let _ = cr.show_text(line);
+        marks::words(cr, &label_id(&n.id, i), line, (font, true), None);
     }
 }
 
 /// A node in `uid`: its id over the first of its name, and in `icon` its picture
 /// between them, in the node's colour.
 fn draw_uid(cr: &Context, (cx, cy): (f64, f64), r: f64, n: &Node, icon: Option<&str>, font: &str, selected: bool) {
-    draw_ring(cr, (cx, cy), r, &n.color, selected);
+    draw_ring(cr, (cx, cy), r, n, selected);
     let (id, name) = outline::uid(&n.id, n.name.as_deref());
     let (red, green, blue) = rgb(&n.color);
     cr.set_source_rgb(red, green, blue);
     let drawn = icon.and_then(icon::picture).is_some_and(|p| p.draw(cr, (cx, cy), icon::SIZE).is_ok());
+    let (at_id, at_name) = (format!("{}.id", n.id), label_id(&n.id, 0));
     let rows = match (drawn, name.is_empty()) {
-        (true, _) => vec![(id, -icon::SIZE / 2.0 - 3.0), (name, icon::SIZE / 2.0 + LINE - 3.0)],
-        (false, true) => vec![(id, 4.0)],
-        (false, false) => vec![(id, -3.0), (name, LINE - 3.0)],
+        (true, _) => vec![(at_id, id, -icon::SIZE / 2.0 - 3.0), (at_name, name, icon::SIZE / 2.0 + LINE - 3.0)],
+        (false, true) => vec![(at_id, id, 4.0)],
+        (false, false) => vec![(at_id, id, -3.0), (at_name, name, LINE - 3.0)],
     };
     cr.set_source_rgb(0.812, 0.914, 0.859);
-    for (text, down) in rows {
+    for (at, text, down) in rows {
         cr.move_to(cx - text_width(cr, font, &text, true) / 2.0, cy + down);
-        let _ = cr.show_text(&text);
+        marks::words(cr, &at, &text, (font, true), None);
     }
 }
 
 /// A node's circle: its identity arrow.
-fn draw_ring(cr: &Context, (cx, cy): (f64, f64), radius: f64, color: &str, selected: bool) {
+fn draw_ring(cr: &Context, (cx, cy): (f64, f64), radius: f64, n: &Node, selected: bool) {
     if selected {
         cr.new_path(); // text drawn before leaves a point, which the arc would start from
         cr.arc(cx, cy, radius + 3.5, 0.0, 2.0 * PI);
@@ -1937,7 +1960,7 @@ fn draw_ring(cr: &Context, (cx, cy): (f64, f64), radius: f64, color: &str, selec
 
     // once round, and back to where it starts. The gap is at
     // the top, between the two feet of an arrow that is a loop over the node.
-    let (r, g, b) = rgb(color);
+    let (r, g, b) = rgb(&n.color);
     cr.new_path();
     cr.arc(cx, cy, radius, 0.0, 2.0 * PI);
     cr.set_source_rgb(0.039, 0.059, 0.051);
@@ -1949,39 +1972,36 @@ fn draw_ring(cr: &Context, (cx, cy): (f64, f64), radius: f64, color: &str, selec
     cr.arc(cx, cy, radius, start, end);
     let _ = cr.stroke();
     let on = |px: f64| px / radius; // the head is one size, whatever the circle's
+    marks::name(cr, &format!("{}.head", n.id));
     draw_head(cr, rim(end + on(6.08)), rim(end - on(0.8)));
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_node(cr: &Context, ruler: &Context, (cx, cy): (f64, f64), color: &str, id: &str, label: Option<&str>, font: &str, selected: bool) {
-    draw_ring(cr, (cx, cy), NODE_R, color, selected);
+fn draw_node(cr: &Context, ruler: &Context, (cx, cy): (f64, f64), n: &Node, font: &str, selected: bool) {
+    let id = n.id.as_str();
+    draw_ring(cr, (cx, cy), NODE_R, n, selected);
 
     // measured as `fit` does, whatever this draws on, so a borderline id is in
     // the same place in the window and in a reflected SVG
-    let (inside, under) = node_text(ruler, font, id, label);
+    let (inside, under) = node_text(ruler, font, id, n.label.as_deref());
     if inside {
         let w = text_width(cr, font, id, true);
         cr.set_source_rgb(0.812, 0.914, 0.859);
         cr.move_to(cx - w / 2.0, cy + 4.0);
-        let _ = cr.show_text(id);
+        marks::words(cr, &format!("{id}.id"), id, (font, true), None);
     }
-    draw_under(cr, (cx, cy), &under, font);
+    draw_under(cr, (cx, cy), id, &under, font);
 }
 
 /// Lines of text below a circle, bold or not.
-fn draw_under(cr: &Context, (cx, cy): (f64, f64), under: &[(&str, bool)], font: &str) {
+fn draw_under(cr: &Context, (cx, cy): (f64, f64), id: &str, under: &[(&str, bool)], font: &str) {
+    let ids = under.iter().filter(|(_, bold)| *bold).count(); // an id too long for the circle
     for (i, &(text, bold)) in under.iter().enumerate() {
         let (x, y) = (cx - text_width(cr, font, text, bold) / 2.0, cy + NODE_R + LINE * (i + 1) as f64);
-        // a rim of the background, so an arc behind does not cross the letters
-        cr.move_to(x, y);
-        cr.set_line_join(gtk::cairo::LineJoin::Round); // else the outline has spikes
-        cr.text_path(text);
-        cr.set_source_rgb(0.039, 0.059, 0.051);
-        cr.set_line_width(4.0);
-        let _ = cr.stroke();
+        let name = if bold { format!("{id}.id") } else { label_id(id, i - ids) };
         cr.move_to(x, y);
         cr.set_source_rgb(0.812, 0.914, 0.859);
-        let _ = cr.show_text(text);
+        // a rim of the background, so an arc behind does not cross the letters
+        marks::words(cr, &name, text, (font, bold), Some(GROUND));
     }
 }
 
@@ -3166,12 +3186,13 @@ enum Page {
 }
 
 /// Render the current map to an SVG file (cairo's SVG surface), at its own size
-/// (not the current pan / zoom), without a compared version or moves.
+/// (not the current pan / zoom), without a compared version or moves. Its objects have
+/// their ids, and its words are text (marks.rs).
 fn render_svg(ui: &mut Ui, path: &Path, page: Page) -> Result<(), String> {
     let routes = ui.routes();
     let lines = routes.iter().flatten().map(route::Route::extent).map(|((x0, y0), (x1, y1))| Rect { x0, y0, x1, y1 });
     let around = ui.regions().into_iter().map(|(_, r)| r).chain(lines);
-    let around = around.chain(ui.arc_texts(&routes).0.into_iter().map(|(r, _)| r));
+    let around = around.chain(ui.arc_texts(&routes).0.into_iter().map(|(_, r, _)| r));
     let b = around.fold(ui.bounds(), |b, r| {
         b.join(&Rect { x0: r.x0 - 8.0, y0: r.y0 - 8.0, x1: r.x1 + 8.0, y1: r.y1 + 8.0 })
     });
@@ -3187,11 +3208,12 @@ fn render_svg(ui: &mut Ui, path: &Path, page: Page) -> Result<(), String> {
     let (pan, zoom) = (ui.pan, ui.zoom);
     ui.pan = shift;
     ui.zoom = 1.0;
-    draw(ui, &cr, w as i32, h as i32, &REFLECTED);
+    let marked = marks::during(|| draw(ui, &cr, w as i32, h as i32, &REFLECTED));
     ui.pan = pan;
     ui.zoom = zoom;
     surface.finish();
-    Ok(())
+    let svg = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    std::fs::write(path, marked.name(&svg)?).map_err(|e| e.to_string())
 }
 
 fn versions_dir() -> PathBuf {
@@ -3394,7 +3416,7 @@ fn resolve_nodes_path() -> PathBuf {
             .unwrap_or_else(|| EMBEDDED_NODES.to_string());
         // fresh rows start from the example's arcs, not a former map's, unmoved
         let _ = std::fs::remove_file(beside(&store, "map"));
-        let _ = std::fs::remove_file(beside(&store, "activity"));
+        let _ = std::fs::remove_file(beside(&store, "moves"));
         for file in ["plain", "name", "text", "uid", "icon", "color", "direct", "flow"] {
             let _ = std::fs::remove_file(beside(&store, file).with_extension("jsonl"));
         }
@@ -3497,9 +3519,9 @@ fn load_ui(nodes_path: &Path) -> (Ui, Option<BufReader<UnixStream>>) {
     cfg.view = USUAL.into(); // the others are the hub's to make
 
     let mut ui = Ui::new(cfg, nodes, font, None);
-    ui.activity = std::fs::read_to_string(beside(nodes_path, "activity"))
+    ui.activity = std::fs::read_to_string(beside(nodes_path, "moves"))
         .ok()
-        .and_then(|s| serde_json::from_str::<Activity>(&s).ok())
+        .and_then(|s| serde_json::from_str::<Moves>(&s).ok())
         .map_or_else(Vec::new, |a| a.moves);
     ui.alone = true;
     (ui, None)
@@ -3618,6 +3640,13 @@ mod tests {
         let svg = std::fs::read_to_string(&path).unwrap();
         assert!(svg.contains("<svg"), "an svg element is written");
         assert!(svg.len() > 200, "the svg has content");
+        // what another program changes it by (tezcatl's activity.json)
+        for id in ["a", "a.id", "a.head", "b", "b.id"] {
+            assert_eq!(svg.matches(&format!(" id=\"{id}\"")).count(), 1, "{id}");
+        }
+        assert!(svg.contains(">a</text>") && !svg.contains("glyph"), "words are text");
+        assert_eq!(svg.matches("<g").count(), svg.matches("</g>").count());
+        assert!(!svg.contains("100%, 0%, 100%"), "no mark is left");
         let _ = std::fs::remove_file(&path);
     }
 

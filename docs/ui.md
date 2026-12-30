@@ -202,9 +202,22 @@ the geometry (coordinates, arc routes, a frame) is one *realization* and may dif
 versions. So the check is topological (same ids + arcs), not pixel-identical; adding a column with
 no visual binding is the special case that also leaves the picture unchanged. Versions are
 compared by overlay — the button pane's `versions` dropdown lays one faintly under the live map,
-with added nodes ringed green, removed ones red, and the changes counted — and by the `activity.json` that records what moved, drawn as arrows
+with added nodes ringed green, removed ones red, and the changes counted — and by the log of what moved (`orders.moves.json`), drawn as arrows
 over the map since that version (`moves: show / hide`). Neither goes into a reflected SVG. Reflect is done in the window (the SVG is cairo's, as with `place` / `fit`); the data
 pipeline stays in the hub.
+
+**Names in the SVG**  {#names}. *Decided with Crux (2026-12-30).* What `reflect` and `import` write can be changed by another program, by the ids of the map; tezcatl's
+`activity_map` does, by the rules of an `activity.json`. So SCADA and sequence diagrams are shown there, and flagman gives the picture.
+
+| id | what |
+|---|---|
+| `n1`, `f1` | a node (or a container, with its edge), an arrow: a group. Its `fill` and `stroke` are the group's: a node's circle and ring, an arrow's head and line |
+| `n1.id`, `n1.label` (then `n1.label.2` …), `f1.label` | its words, each line a `<text>`, set about its middle |
+| `f1.line` | the arrow's line, a path with its points as they are on the page, to travel along |
+| `n1.head` | the head of a node's own arrow, in the ring's colour |
+
+The words are text, so the program that opens the file chooses the font where it has not the one named. An arrow of an old map without an id has no names. The places are found by marks that are
+drawn while cairo writes, and are gone from the file (`window/src/marks.rs`).
 
 > Tip (for the mathematically inclined): the diagram is the invariant and each reflected SVG is a
 > non-canonical realization of it — many realizations over one diagram, identified by the shared

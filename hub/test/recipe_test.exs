@@ -56,7 +56,7 @@ defmodule FlagHub.RecipeTest do
     tree
   end
 
-  test "a map never saved has a tree in which nothing is done, those not made yet too", %{dir: dir} do
+  test "a map never saved has a tree in which nothing is done", %{dir: dir} do
     s = hub(dir)
     shown(s, "color")
     run(s, "tree")
@@ -64,10 +64,7 @@ defmodule FlagHub.RecipeTest do
     ids = for n <- msg["def"]["nodes"], do: n["id"]
     assert ids == ["plain" | for(u <- FlagHub.Uses.all(), do: u["name"])]
     assert Enum.uniq(for(n <- msg["def"]["nodes"], do: n["color"])) == ["grey"]
-    assert label(msg["def"], "panel") == "panel: not made yet"
     assert msg["def"]["here"] == "color" and msg["can"] == ["select"] and msg["files"]["tree"] == Model.tree_path()
-    run_text(s, "go", "panel")
-    assert told(s) == "panel: not made yet"
   end
 
   test "what is decided is seen in the tree; saved, a branch, and each as it was", %{dir: dir} do

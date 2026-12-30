@@ -186,10 +186,10 @@ The button pane is **dropdowns** (`MenuButton`s), one for each group, built from
 A second dropdown, **versions**, compares: it lays a reflected version faintly under the live map
 (`Overlay` / `diff_from`), rings added nodes green and removed ones red, and counts the changes.
 **Moves**: the hub logs each change of place, from the map or the table, to
-`orders.activity.json` beside the rows (`{"moves": [{id, from, to, time}]}`, the last 200), and
+`orders.moves.json` beside the rows (`{"moves": [{id, from, to, time}]}`, the last 200), and
 sends it in the `def`; `moves: show / hide` draws them as amber arrows over the map, since the
-compared version, else since the last reflect. A record, not the rules file that
-tezcatlipoca calls `activity.json`. The window alone (no hub) saves no moves, so it logs none.
+compared version, else since the last reflect. A record; it was `orders.activity.json`
+until 2026-12-30, the name of tezcatl's rules file, and one of that name is taken over. The window alone (no hub) saves no moves, so it logs none.
 The **palette** pane is a command line over every catalog command and version (`:` from the map; a list only while typing; Up / Down,
 Enter or a click; Esc goes back), running them through the same `dispatch` as the dropdowns.
 The **dictionary** pane works on the table's cell (`ui.md`, `bus.md`): `Shift+→` in VisiData sends

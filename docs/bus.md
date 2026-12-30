@@ -83,7 +83,7 @@ map, table, dictionary, command line ──→ hub ──→ what the map has no
 
 - The hub alone writes the recipe, from what is decided in use; the tree's table is not read, and what is typed there is put back.
 - A use is begun when it is opened or something is decided in it, and done when every point is settled: its column (`counts` in `uses.json`) is there, or it was left empty on purpose (the empty one picked in the dictionary, or `done`).
-- `"ready": false` in `uses.json` is a use not made yet, `"needs"` the programs it runs: the tree says so, and `go` refuses.
+- `"needs"` in `uses.json` are the programs a use runs: is one not there, the tree says so, and `go` refuses.
 - `reflected` {`path`}, from the window: the hub puts the map's state in that JSON, and the path and the command `take ID` in the recipe. Is the file changed or gone since, the tree says so (`file_`).
 - The look of the tree is `window/tree.look.json`; rules in `tree.look.json` in the data folder go before these. The icons are the imported ones, by name.
 - Without the program `recipe` the map is edited as ever, and these say why they cannot.

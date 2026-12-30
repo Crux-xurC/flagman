@@ -918,9 +918,9 @@ defmodule FlagHub.Model do
   @doc "Write the map config (all but the rows) beside them, replacing it whole."
   def write_map(model), do: replace(map_path(), JSON.encode!(Map.delete(model.cfg, "arcs")) <> "\n")
 
-  @doc "Write the activity (`{\"moves\": [...]}`), beside the rows too."
+  @doc "Write the movement log (`{\"moves\": [...]}`), beside the rows too."
   def write_activity(model),
-    do: replace(activity_path(), JSON.encode!(%{"moves" => model.activity}) <> "\n")
+    do: replace(moves_path(), JSON.encode!(%{"moves" => model.activity}) <> "\n")
 
   @doc "Write a file whole, in the place of the former."
   def replace(path, text) do
@@ -931,7 +931,11 @@ defmodule FlagHub.Model do
 
   # a log: a missing or unreadable one is an empty one
   defp read_activity do
-    with {:ok, s} <- File.read(activity_path()),
+    # (its name until 2026-12-30, which is another thing's in tezcatl)
+    former = beside(nodes_path(), "activity")
+    if not File.exists?(moves_path()) and File.exists?(former), do: File.rename(former, moves_path())
+
+    with {:ok, s} <- File.read(moves_path()),
          {:ok, %{"moves" => moves}} when is_list(moves) <- JSON.decode(s) do
       moves
     else
@@ -967,8 +971,8 @@ defmodule FlagHub.Model do
   """
   def map_path, do: System.get_env("FLAGMAN_MAP") || beside(nodes_path(), "map")
 
-  @doc "The movement log, beside the node rows (`orders.activity.json`)."
-  def activity_path, do: beside(nodes_path(), "activity")
+  @doc "The movement log, beside the node rows (`orders.moves.json`)."
+  def moves_path, do: beside(nodes_path(), "moves")
 
   @doc "The tree of what was made of the map, for the table (`orders.tree.jsonl`)."
   def tree_path, do: tree_of(nodes_path())
@@ -995,7 +999,7 @@ defmodule FlagHub.Model do
 
       # fresh rows start from the example's arcs, not a former map's, unmoved
       File.rm(beside(store, "map"))
-      File.rm(beside(store, "activity"))
+      for(what <- ["moves", "activity"], do: File.rm(beside(store, what)))
       File.rm(tree_of(store))
       for what <- ["plain" | tl(Uses.names())], do: File.rm(Path.rootname(beside(store, what)) <> ".jsonl")
       File.write!(store, @example_nodes)

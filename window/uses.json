@@ -62,8 +62,5 @@
     "back": {
       "lane": { "when": "move",   "fn": "across", "of": ["at_"] },
       "at":   { "when": "settle", "fn": "same",   "of": ["at_"] }
-    } },
-  { "name": "panel", "on": "map", "ready": false,
-    "columns": {},
-    "shown": {} }
+    } }
 ]
