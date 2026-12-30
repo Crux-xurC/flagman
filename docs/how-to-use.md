@@ -47,7 +47,7 @@ flagman import 道具と予定.mmd && flagman open 道具と予定
 ## 4. Putting it in order
 
 `:` on the map (or a click) goes to the command line, right, below: type some of a command, `Enter` runs the chosen one, `Esc` goes back. The same
-commands are in the dropdowns above it: `view`, `layout`, `rows`, `versions`.
+commands are in the dropdowns above it: `view`, `flow`, `layout`, `rows`, `versions`, `tree`.
 
 1. **Places.** `view: map`. Click a node, `m`, move, click; `c` puts it on the nearest point of the guide. `place: all nodes on the guide`
    lays all of them out anew (`place: undo`). `fit: cells to the labels` shows everything.
@@ -55,7 +55,10 @@ commands are in the dropdowns above it: `view`, `layout`, `rows`, `versions`.
 3. **Icons.** `view: icon`. On a cell of the column `icon`, `Shift+→`: a few are at hand. `↑` `↓` or a digit choose, `Enter` puts it in.
    Typing searches all of them (`data`, `git`). What is picked is first the next time, and the last of the 16 goes. `Shift+←` leaves.
 4. **Colours.** `view: icon + color`, and `Shift+→` on a cell of the column `color`: what is there in one colour, what is planned in another.
-5. **Keep it.** `reflect` writes the map as JSON and SVG to `~/.local/share/flagman/versions/`; the last 8 stay. The dropdown `versions` also lays one under the map.
+5. **The order the arrows give.** `view: color + flow`: each node below what leads to it. `m` moves one across (its `lane`; how far down it is, the arrows say). The map's own places are kept.
+   `back` returns, and asks for each group that stands elsewhere: `0` or `Enter` leaves it as the map had it, `1` takes it from the flow; `Esc` leaves everything. `back 1` takes all, `back 0` none.
+   `save` first: then `drop` undoes it.
+6. **Keep it.** `reflect` writes the map as JSON and SVG to `~/.local/share/flagman/versions/`; the last 8 stay. The dropdown `versions` also lays one under the map.
 
 Before an SVG is given to anyone: one made in `icon` has the pictures in it ([scope.md](scope.md)).
 

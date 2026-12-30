@@ -216,7 +216,7 @@ simplified form of it.
 
 The button pane is built of **dropdowns** (a `MenuButton` holding a list), one for each `group` of the **command
 catalog** (`commands.json`: `group`, `verb`, `label`, optional `args`, and `local` for a verb the window
-runs itself, like `reflect`): `view`, which says the one shown, `layout`, `rows` and `versions`, where the versions follow the commands.
+runs itself, like `reflect`): `view`, which says the one shown, `flow`, `layout`, `rows`, `tree` and `versions`, where the versions follow the commands.
 A new command or group is a line there. The catalog provider and the dropdown widget are kept apart, so each
 is reused — the palette has the same catalog (and the versions), and a dropdown can hold any list.
 
@@ -243,6 +243,14 @@ In the tree (`bus.md#d-recipe`) each row has such a text, `go_`, and one that wa
 table does, and goes to the line too (from `open_` or `path` it is that one). So: a point → its row → `Shift+→` → `Tab` → `Enter`, or straight from the picture `:` → `Tab` → `Enter`; and one is there on the map.
 
 A command that takes a word (`go icon`, `branch NAME`; `"typed": true` in `commands.json`) is only typed: it is in no dropdown.
+
+**A question** is answered on the same line (`back`, `ptopmap.md#d-back`). While it is open its text stands under the line, and the list has the answers, by number; `Enter` with nothing typed is the first, `Esc` leaves:
+
+```json
+{ "pane": "palette", "ask": { "id": "n1", "text": "n1 n2: off by 1 across, 2 down, together (3 left)",
+                              "choices": { "0": "leave the map's place", "1": "take the flow's" } }, "focus": true }   // hub → pane; "ask": null closes it
+{ "pane": "palette", "on": "answer", "id": "n1", "number": "1" }                                                       // pane → hub; null: left
+```
 
 ## The pane contract
 

@@ -288,11 +288,11 @@ defmodule FlagHub.ModelTest do
     one = Model.load()
     refute "color+direct" in Model.views(one)
     model = save(shift(Model.set_view(one, "color+direct"), "f1", {"f1", "node"}, [0, 1]))
-    assert Model.views(model) == ["map", "name", "text", "uid", "icon", "color", "direct", "color+direct"]
+    assert Model.views(model) == ["map", "name", "text", "uid", "icon", "color", "direct", "flow", "color+direct"]
     assert %{"color+direct" => path} = Model.map_message(model, 1)["files"]
     assert String.ends_with?(path, "orders.color+direct.jsonl") and "row.delete" not in Model.map_message(model, 1)["can"]
     # what each has alone, joined by id
-    [map, _name, _text, _uid, _icon, color, direct, both] = for v <- Model.views(model), do: Model.view_rows(model, v)
+    [map, _name, _text, _uid, _icon, color, direct, _flow, both] = for v <- Model.views(model), do: Model.view_rows(model, v)
     assert both == for({c, d} <- Enum.zip(color, direct), do: Map.merge(c, d))
     assert map == for(r <- both, do: Map.drop(r, ["color", "node", "merge"]))
     shown = Model.shown(model)

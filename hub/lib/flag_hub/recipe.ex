@@ -11,7 +11,7 @@ defmodule FlagHub.Recipe do
   """
   use GenServer
   require Logger
-  alias FlagHub.{Model, Uses}
+  alias FlagHub.{Model, Program, Uses}
 
   @wait_ms 5000
   @look Path.expand("../../../window/tree.look.json", __DIR__)
@@ -52,7 +52,7 @@ defmodule FlagHub.Recipe do
   # --- the process ---------------------------------------------------------------
 
   @impl true
-  def init(_), do: {:ok, %{port: nil}}
+  def init(_), do: {:ok, Program.new("recipe")}
 
   # (one that ends is started again when it is asked)
   @impl true
@@ -97,14 +97,14 @@ defmodule FlagHub.Recipe do
   defp answer({:tree, model}, recipe, st) do
     asked = %{"state" => Model.state(model), "here" => model.cfg["branch"], "view" => Model.view(model), "lacks" => Uses.lacks(), "files" => files(recipe), "look" => look()}
 
-    case run(st, "recipe.tree", Map.merge(asked, given(recipe))) do
+    case Program.run(st, "recipe.tree", Map.merge(asked, given(recipe))) do
       {:ok, %{"tree" => rows, "unsaved" => unsaved}, st} -> {{:ok, rows, unsaved}, st}
       {:error, why, st} -> {{:error, why}, st}
     end
   end
 
   defp answer({:over, _, id}, recipe, st) do
-    case run(st, "recipe.over", Map.put(given(recipe), "id", id)) do
+    case Program.run(st, "recipe.over", Map.put(given(recipe), "id", id)) do
       {:ok, %{"state" => nil}, st} -> {{:error, "never saved: there is nothing to go back to"}, st}
       {:ok, %{"state" => state}, st} -> {{:ok, state}, st}
       {:error, why, st} -> {{:error, why}, st}
@@ -122,7 +122,7 @@ defmodule FlagHub.Recipe do
         _ -> {%{}, st}
       end
 
-    case run(st, "recipe.keep", recipe |> given() |> Map.merge(new) |> Map.merge(%{"id" => id, "state" => state, "names" => names})) do
+    case Program.run(st, "recipe.keep", recipe |> given() |> Map.merge(new) |> Map.merge(%{"id" => id, "state" => state, "names" => names})) do
       {:ok, %{"recipe" => rows}, st} -> {{:write, rows, :ok}, st}
       {:error, why, st} -> {{:error, why}, st}
     end
@@ -210,49 +210,5 @@ defmodule FlagHub.Recipe do
   defp usual(file) do
     Logger.warning("flag-hub: #{file} is no list of {match, set}: the usual look")
     @usual_look
-  end
-
-  # --- the program ---------------------------------------------------------------
-
-  # one request, one answer: a line each
-  defp run(%{port: nil} = st, verb, params) do
-    case System.find_executable(System.get_env("FLAGMAN_RECIPE") || "recipe") do
-      nil -> {:error, "no program `recipe` (haskell_svgs)", st}
-      path -> run(%{st | port: Port.open({:spawn_executable, path}, [:binary, :exit_status, line: 65536])}, verb, params)
-    end
-  end
-
-  defp run(%{port: port} = st, verb, params) do
-    Port.command(port, JSON.encode!(%{"id" => 1, "verb" => verb, "params" => params}) <> "\n")
-
-    case heard(port, []) do
-      {:ok, line} ->
-        case JSON.decode(line) do
-          {:ok, %{"ok" => true, "value" => value}} -> {:ok, value, st}
-          {:ok, %{"error" => why}} -> {:error, why, st}
-          _ -> {:error, "`recipe` said something else", closed(st)}
-        end
-
-      :error ->
-        {:error, "`recipe` did not answer", closed(st)}
-    end
-  rescue
-    _ in ArgumentError -> {:error, "`recipe` ended", %{st | port: nil}}
-  end
-
-  defp heard(port, parts) do
-    receive do
-      {^port, {:data, {:noeol, part}}} -> heard(port, [parts, part])
-      {^port, {:data, {:eol, part}}} -> {:ok, IO.iodata_to_binary([parts, part])}
-      {^port, {:exit_status, _}} -> :error
-    after
-      @wait_ms -> :error
-    end
-  end
-
-  # (a late answer would be taken for the next one's)
-  defp closed(st) do
-    if Port.info(st.port), do: Port.close(st.port)
-    %{st | port: nil}
   end
 end

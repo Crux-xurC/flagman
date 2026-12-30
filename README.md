@@ -34,6 +34,7 @@ The map is kept in `~/.local/share/flagman/`, whichever way flagman is started.
 - **import** — a mermaid flowchart → a list of its objects and arrows, by `abstract-nonsense` of [haskell_svgs](https://github.com/Crux-xurC/haskell_svgs); `flagman open` makes a map of it.
 - **direct** — a view: every relation is drawn as a point, `A → f → B`, and where several arrive at one node, a
   point where they meet. No row is made: the window draws them, and two columns keep how far each was moved by hand.
+- **flow** — a view: each node as far down as the arrows lead to it. The map's places stay; `back` asks which are to be taken over.
 - **place** — lay the nodes on a lattice (a grid, or a concentric guide sized to the map);
   coordinates are computed, not stored.
 - **the window** — a mouse-operable map (click to select, `m` to move, `c` to snap to the
@@ -68,7 +69,7 @@ The map is kept in `~/.local/share/flagman/`, whichever way flagman is started.
 
 - **Haskell** — pure transforms of data, as programs of their own in another repository,
   [haskell_svgs](https://github.com/Crux-xurC/haskell_svgs). Called from here are `abstract-nonsense` (a diagram's file → the list of its objects),
-  `recipe` (what is saved of a map, and the tree of it) and `undirect` (a store from before the views → its source); `flow` is to be.
+  `recipe` (what is saved of a map, and the tree of it), `undirect` (a store from before the views → its source) and `flow` (the places its arrows give, and the way back).
 - **Elixir** — the hub: it holds the map, settles between what the table saved and what is done on the
   map, and is the seam between the window's panes. (`hub/`)
 - **Rust** — the window (GTK4): the interactive map, the table and the panes, drawn fresh and

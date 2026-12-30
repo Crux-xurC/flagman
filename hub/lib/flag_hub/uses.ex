@@ -26,7 +26,16 @@ defmodule FlagHub.Uses do
   end
 
   defp lack(%{"ready" => false}), do: "not made yet"
-  defp lack(use), do: Enum.find_value(use["needs"] || [], &(!System.find_executable(&1) && "no program #{&1}"))
+  defp lack(use), do: Enum.find_value(use["needs"] || [], &(!FlagHub.Program.find(&1) && "no program `#{&1}` (haskell_svgs)"))
+
+  @doc "Why a view cannot be opened here, if it cannot."
+  def lack_of(view), do: Enum.find_value(String.split(view, "+"), &lacks()[&1])
+
+  @doc "Do the arrows give the places there, and not the map (`flow`)?"
+  def flow?(view), do: "flow" in String.split(view, "+")
+
+  @doc "A view without the use `flow`: what is under it."
+  def below_flow(view), do: view(Enum.join(["map" | List.delete(String.split(view, "+"), "flow")], "+"))
 
   @doc "The use that has the column; one of none is a person's own, and in `map`."
   def owner(column), do: Enum.find_value(@list, "map", &(is_map_key(&1["columns"], column) && &1["name"]))
@@ -36,7 +45,8 @@ defmodule FlagHub.Uses do
 
   @doc """
   A view as it is written here: its uses in their order, none that another stands on.
-  Nil if it names something else, or two that would both say one column (`text+uid`).
+  Nil if it names something else, or two that would both say one column (`text+uid`); but
+  a use may say one anew of what it stands on (`flow`, where a node is).
   """
   def view(text) when is_binary(text) do
     asked = text |> String.split("+") |> Enum.map(&String.trim/1)
@@ -44,8 +54,10 @@ defmodule FlagHub.Uses do
     if Enum.all?(asked, &(&1 in @names)) do
       below = for a <- asked, use <- tl(Enum.reverse(under(a))), do: use["name"]
       view = Enum.join(for(n <- @names, n in asked and n not in below, do: n), "+")
-      said = for use <- chain(view), c <- Map.keys(use["columns"]) ++ Map.keys(use["shown"]), do: c
-      if said == Enum.uniq(said), do: view
+      uses = chain(view)
+      said = &(Map.keys(&1["columns"]) ++ Map.keys(&1["shown"]))
+      apart? = fn a, b -> a not in under(b["name"]) and b not in under(a["name"]) end
+      if Enum.all?(for(a <- uses, b <- uses, apart?.(a, b), c <- said.(a), do: c not in said.(b))), do: view
     end
   end
 

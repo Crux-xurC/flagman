@@ -50,9 +50,19 @@
       "node_at_":  { "for": "relation", "fn": "midway", "of": ["at_", "node"] },
       "merge_at_": { "for": "merged",   "fn": "midway", "of": ["at_", "merge"] }
     } },
-  { "name": "flow", "on": "map", "ready": false,
-    "columns": {},
-    "shown": {} },
+  { "name": "flow", "on": "map", "needs": ["flow"],
+    "columns": {
+      "lane": { "for": "node" }
+    },
+    "shown": {
+      "rank_": { "for": "node", "fn": "rank",    "of": ["from", "to", "in"] },
+      "lane_": { "for": "node", "fn": "lane",    "of": ["rank_", "lane"] },
+      "at_":   { "for": "node", "fn": "by_rank", "of": ["rank_", "lane_"] }
+    },
+    "back": {
+      "lane": { "when": "move",   "fn": "across", "of": ["at_"] },
+      "at":   { "when": "settle", "fn": "same",   "of": ["at_"] }
+    } },
   { "name": "panel", "on": "map", "ready": false,
     "columns": {},
     "shown": {} }

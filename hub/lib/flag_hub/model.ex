@@ -44,7 +44,7 @@ defmodule FlagHub.Model do
     # (a map with no id was never saved: nothing of it is begun)
     cfg = Map.merge(%{"map_id" => new_id(), "branch" => "", "seen" => %{}}, Map.put(stored, "view", view))
     rows = based(parse_nodes(raw), view)
-    model = %{cfg: Map.put(cfg, "arcs", []), nodes: [], activity: read_activity(), given: %{}, drawn: %{}}
+    model = %{cfg: Map.put(cfg, "arcs", []), nodes: [], activity: read_activity(), given: %{}, drawn: %{}, placed: nil}
 
     # a store from before the arcs were rows has them in the config
     if former != [] and Enum.all?(rows, &(&1["to"] == nil)) do
@@ -535,7 +535,8 @@ defmodule FlagHub.Model do
   def map_message(model, rev) do
     shown = shown(model)
     # a view has the moves of `map`, and those of its uses
-    uses = for u <- Uses.chain(shown.view), do: u["name"]
+    # (where `flow` places the nodes, those of `map` lead nowhere)
+    uses = for u <- Uses.chain(shown.view), not (u["name"] == "map" and Uses.flow?(shown.view)), do: u["name"]
     moves = Enum.filter(model.activity, &((&1["view"] || "map") in uses))
     arcs = for a <- shown.arcs, do: Map.new(a, &look/1)
     def_ = Map.merge(model.cfg, %{"view" => shown.view, "arcs" => arcs, "nodes" => shown.nodes, "activity" => moves})
@@ -687,7 +688,33 @@ defmodule FlagHub.Model do
   def view(model), do: Uses.view(model.cfg["view"]) || "map"
 
   @doc "Show another."
-  def set_view(model, view), do: if(v = Uses.view(view), do: put_in(model.cfg["view"], v), else: model)
+  def set_view(model, view) do
+    case Uses.view(view) do
+      nil -> model
+      # (what was drawn is of other places)
+      v -> put_in((if Uses.flow?(v) == Uses.flow?(view(model)), do: model, else: %{model | drawn: %{}}).cfg["view"], v)
+    end
+  end
+
+  @doc """
+  Ask `flow` for the places, if the view has it: they are in `placed`, by id, or
+  `{:error, why}`, and then the map's own are shown.
+  """
+  def flowed(model) do
+    placed =
+      if Uses.flow?(view(model)) do
+        with {:ok, by_id} <- FlagHub.Flow.shown(model), do: by_id
+      end
+
+    %{model | placed: placed}
+  end
+
+  # each drawn where `flow` has it; a container has no place there
+  defp put_placed(nodes, placed) when is_map(placed) do
+    for n <- nodes, do: if(p = placed[n["id"]], do: Map.put(n, "at", p["at_"]), else: Map.delete(n, "at"))
+  end
+
+  defp put_placed(nodes, _), do: nodes
 
   @doc """
   What the map shows, `%{view, nodes, arcs}`: the same rows in any view, with the
@@ -702,7 +729,7 @@ defmodule FlagHub.Model do
     more = extra(model, view)
     # (an empty shift says that there is something to move; an empty colour nothing)
     full = fn rows -> for r <- rows, do: Map.merge(r, Map.reject(more.(r["id"]), fn {c, v} -> v == nil and not Uses.shift?(c) end)) end
-    %{view: view, nodes: full.(nodes), arcs: full.(arcs)}
+    %{view: view, nodes: put_placed(full.(nodes), model.placed), arcs: full.(arcs)}
   end
 
   # by a row's id, the columns that the uses of a view have there, empty ones too
@@ -736,15 +763,18 @@ defmodule FlagHub.Model do
 
   @doc """
   The rows as the table has them in a view: with the shown columns, whose values the
-  window computes and says (`drawn`, by id).
+  window computes and says (`drawn`, by id), or `flow` (`placed`). Other views may have
+  the nodes elsewhere: what is drawn now is not said of them.
   """
   def table_rows(model, view) do
     on = on(model)
     shown = Uses.shown(view)
+    drawn = if Uses.flow?(view) == Uses.flow?(view(model)), do: model.drawn, else: %{}
+    placed = if Uses.flow?(view) and is_map(model.placed), do: model.placed, else: %{}
 
     for r <- view_rows(model, view) do
       # an arrow may still bear a node's name for an instant: a node's row is a node's
-      for {c, for_} <- shown, r["id"] in on[for_], into: r, do: {c, model.drawn[r["id"]][c]}
+      for {c, for_} <- shown, r["id"] in on[for_], into: r, do: {c, placed[r["id"]][c] || drawn[r["id"]][c]}
     end
   end
 
@@ -838,7 +868,7 @@ defmodule FlagHub.Model do
 
   # Keys in one order, whatever the row: the table takes its columns from the
   # rows, and they must not shift under the cursor when the hub writes.
-  @columns ["id", "from", "to", "name", "what_", "go_", "open_", "path", "file_", "state_", "left_", "can_", "why_", "here", "icon", "label", "color", "at", "at_", "size_", "uid_", "in", "node", "node_at_", "merge", "merge_at_", "derived", "use", "also", "branch"]
+  @columns ["id", "from", "to", "name", "what_", "go_", "open_", "path", "file_", "state_", "left_", "can_", "why_", "here", "icon", "label", "color", "at", "at_", "lane", "rank_", "lane_", "size_", "uid_", "in", "node", "node_at_", "merge", "merge_at_", "derived", "use", "also", "branch"]
   defp row_to_raw(row) do
     rest = Enum.sort(Map.keys(row) -- @columns)
     keys = Enum.filter(@columns, &is_map_key(row, &1)) ++ rest

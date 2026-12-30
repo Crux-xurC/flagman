@@ -69,6 +69,7 @@ const BETWEEN: f64 = 28.0;
 const FONT: &str = "Senobi Gothic Mono";
 
 const CSS: &str = "
+.question { color: #e3b24a; }
 window            { font-family: \"Senobi Gothic Mono\"; background-color: #0a100d; }
 .pane             { background-color: #0e1512; border: 1px solid #1f362b;
                     border-radius: 10px; margin: 3px; }
@@ -291,6 +292,11 @@ impl MapConfig {
     /// Is `direct` one of the uses shown? Then more is drawn than there are rows.
     fn directed(&self) -> bool {
         self.view.split('+').any(|u| u == "direct")
+    }
+
+    /// Do the arrows give the places (`flow`)? The hub says them; the map's stay as they are.
+    fn flows(&self) -> bool {
+        self.view.split('+').any(|u| u == "flow")
     }
 
     /// Is it no view of the map, but the tree of what was done to it? That is only looked at.
@@ -2104,6 +2110,11 @@ fn dispatch(ui: &Rc<RefCell<Ui>>, area: &DrawingArea, cmd: &Cmd) {
         area.queue_draw();
         return;
     }
+    if ["place", "unplace"].contains(&cmd.verb.as_str()) && ui.borrow().cfg.flows() {
+        ui.borrow_mut().notice = Some("in `flow` the arrows give the places: move a point across them, or go `back`".into());
+        area.queue_draw();
+        return;
+    }
     if cmd.local {
         match cmd.verb.as_str() {
             "reflect" => match reflect(&mut ui.borrow_mut()) {
@@ -2152,8 +2163,8 @@ fn dispatch(ui: &Rc<RefCell<Ui>>, area: &DrawingArea, cmd: &Cmd) {
         msg.insert("args".into(), args.clone());
     }
     ui.borrow().emit(serde_json::Value::Object(msg));
-    // one goes there to edit
-    if cmd.verb == "go" {
+    // one goes there to edit (`back` may ask: then the hub calls to the command line)
+    if ["go", "back"].contains(&cmd.verb.as_str()) {
         area.grab_focus();
     }
 }
@@ -2275,8 +2286,9 @@ fn command_items(catalog: &[Cmd], ui: &Rc<RefCell<Ui>>, area: &DrawingArea) -> V
 /// while something is typed (or after Down: everything), and the chosen row is what
 /// Enter runs. Esc empties the line and goes back to the map. The rest of the pane is
 /// free, for the dialogue. Returns the pane and the line.
-/// What the hub last put there is typed by Tab (docs/ui.md#clip).
-fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> (GtkBox, gtk::SearchEntry, Rc<dyn Fn(ClipMsg)>) {
+/// What the hub last put there is typed by Tab (docs/ui.md#clip). A question of the hub's is
+/// answered there too: while it is open the list has the answers, and Esc leaves it.
+fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> (GtkBox, gtk::SearchEntry, Rc<dyn Fn(LineMsg)>) {
     let b = GtkBox::new(Orientation::Vertical, 0);
     b.add_css_class("pane");
     b.set_hexpand(true);
@@ -2300,18 +2312,42 @@ fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> (GtkBox, gtk::Search
     scroll.set_visible(false);
     b.append(&scroll);
 
+    let question = Label::new(None);
+    question.set_xalign(0.0);
+    question.add_css_class("question");
+    question.set_wrap(true);
+    question.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    question.set_margin_start(8);
+    question.set_margin_end(8);
+    question.set_visible(false);
+    b.insert_child_after(&question, Some(&entry));
+    let asked: Rc<RefCell<Option<Ask>>> = Rc::default();
+    let reply: Reply = {
+        let (asked, question, ui) = (asked.clone(), question.clone(), ui.clone());
+        Rc::new(move |number| {
+            let Some(ask) = asked.borrow_mut().take() else { return };
+            question.set_visible(false);
+            ui.borrow().emit(json!({"pane": "palette", "on": "answer", "id": ask.id, "number": number}));
+        })
+    };
+
     // the items shown, in the list's order
     let shown: Rc<RefCell<Vec<Item>>> = Rc::default();
 
     let refresh: Rc<dyn Fn(bool)> = {
         let (list, entry, shown, area) =
             (list.clone(), entry.downgrade(), shown.clone(), area.clone());
-        let catalog = commands();
+        let (catalog, asked, reply) = (commands(), asked.clone(), reply.clone());
         Rc::new(move |all| {
             let Some(entry) = entry.upgrade() else { return };
             let query = entry.text();
-            let mut items = Vec::new();
-            if all || !query.trim().is_empty() {
+            let mut items: Vec<Item> = Vec::new();
+            if let Some(ask) = &*asked.borrow() {
+                for (number, says) in ask.fitting(&query) {
+                    let (reply, number) = (reply.clone(), number.clone());
+                    items.push((format!("{number}: {says}"), Box::new(move || reply(Some(&number)))));
+                }
+            } else if all || !query.trim().is_empty() {
                 items = command_items(&catalog, &ui, &area);
                 items.extend(version_items(&ui, &area));
                 items.retain(|(label, _)| matches(&query, label) || named(&query, label));
@@ -2368,7 +2404,9 @@ fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> (GtkBox, gtk::Search
     }
     {
         let (refresh, area) = (refresh.clone(), area.clone());
+        let reply = reply.clone();
         entry.connect_stop_search(move |e| {
+            reply(None);
             e.set_text("");
             refresh(false);
             area.grab_focus();
@@ -2376,13 +2414,29 @@ fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> (GtkBox, gtk::Search
     }
     list.connect_row_activated(move |_, row| run(row.index()));
     let clip: Rc<RefCell<Option<String>>> = Rc::default();
-    let take: Rc<dyn Fn(ClipMsg)> = {
-        let (clip, entry) = (clip.clone(), entry.downgrade());
-        Rc::new(move |msg: ClipMsg| {
+    let take: Rc<dyn Fn(LineMsg)> = {
+        let (clip, entry, refresh) = (clip.clone(), entry.downgrade(), refresh.clone());
+        Rc::new(move |msg: LineMsg| {
             let Some(entry) = entry.upgrade() else { return };
-            entry.set_placeholder_text(Some(&hint(msg.clip.as_deref())));
-            *clip.borrow_mut() = msg.clip;
-            if msg.focus {
+            let focus = match msg {
+                LineMsg::Ask { ask, focus } => {
+                    question.set_text(ask.as_ref().map_or("", |a| &a.text));
+                    question.set_visible(ask.is_some());
+                    *asked.borrow_mut() = ask;
+                    // (what was half typed is no answer)
+                    entry.set_text("");
+                    refresh(false);
+                    focus
+                }
+                LineMsg::Clip { clip: text, focus } => {
+                    *clip.borrow_mut() = text;
+                    focus
+                }
+            };
+            let asks = asked.borrow().is_some();
+            let says = if asks { "a number, Enter: 0   ( Esc leaves all as it was )".into() } else { hint(clip.borrow().as_deref()) };
+            entry.set_placeholder_text(Some(&says));
+            if focus {
                 entry.grab_focus();
             }
         })
@@ -2408,12 +2462,40 @@ fn palette_pane(ui: Rc<RefCell<Ui>>, area: &DrawingArea) -> (GtkBox, gtk::Search
     (b, entry, take)
 }
 
-/// The hub's word to the command line: what Tab types there, and whether to go there now.
+/// The hub's word to the command line, and whether to go there now: a question, or none
+/// any more; or what Tab types there.
 #[derive(serde::Deserialize)]
-struct ClipMsg {
-    clip: Option<String>,
-    #[serde(default)]
-    focus: bool,
+#[serde(untagged)]
+enum LineMsg {
+    Ask {
+        #[serde(deserialize_with = "Option::deserialize")]
+        ask: Option<Ask>,
+        #[serde(default)]
+        focus: bool,
+    },
+    Clip {
+        clip: Option<String>,
+        #[serde(default)]
+        focus: bool,
+    },
+}
+
+/// Answers the open question: a number, or none to leave it.
+type Reply = Rc<dyn Fn(Option<&str>)>;
+
+/// A question answered by a number: whose it is, and what each number means.
+#[derive(serde::Deserialize)]
+struct Ask {
+    id: String,
+    text: String,
+    choices: std::collections::BTreeMap<String, String>,
+}
+
+impl Ask {
+    /// The answers that begin as typed; the first, 0, is what Enter gives when nothing is.
+    fn fitting(&self, typed: &str) -> Vec<(&String, &String)> {
+        self.choices.iter().filter(|(number, _)| number.starts_with(typed.trim())).collect()
+    }
 }
 
 /// What the empty command line says.
@@ -2950,7 +3032,7 @@ fn listen_hub(
     ui: Rc<RefCell<Ui>>,
     dictionary: Rc<dyn Fn(DictMsg)>,
     say_view: Rc<dyn Fn()>,
-    clip: Rc<dyn Fn(ClipMsg)>,
+    clip: Rc<dyn Fn(LineMsg)>,
     mut reader: BufReader<UnixStream>,
 ) {
     let (tx, rx) = async_channel::unbounded::<String>();
@@ -3017,6 +3099,8 @@ fn listen_hub(
                     let (w, h) = (area.width() as f64, area.height() as f64);
                     let (cell, sizes, seen) = (u.cell(), u.sizes.clone(), u.in_sight(w, h));
                     let other = u.cfg.view != env.def.cfg.view;
+                    // (all of it is elsewhere then)
+                    let elsewhere = u.cfg.flows() != env.def.cfg.flows() && !u.cfg.is_tree() && !env.def.cfg.is_tree();
                     let former = u.cfg.sorted.len();
                     let def = env.def.drawn();
                     (u.cfg, u.nodes, u.activity) = (def.cfg, def.nodes, def.activity);
@@ -3043,7 +3127,7 @@ fn listen_hub(
                     if u.cfg.is_tree() || u.map_view.is_some() {
                         u.turn(other, w, h);
                     // drawn in another size: keep the nodes in sight
-                    } else if u.cell() != cell || (seen && u.sizes != sizes && !u.in_sight(w, h)) {
+                    } else if elsewhere || u.cell() != cell || (seen && u.sizes != sizes && !u.in_sight(w, h)) {
                         u.show_all(w, h);
                     }
                 }
@@ -3200,16 +3284,17 @@ fn reflect(ui: &mut Ui) -> Result<PathBuf, String> {
     Ok(svg)
 }
 
-/// The stem of this map's version files: `flagman+<name>`, and `direct` if that is
-/// shown: a version is compared by places, and the other views have the same.
 /// The picture with the map's id on it.
 fn of_map(svg: &str, id: &str) -> String {
     svg.replacen("<svg ", &format!("<svg data-flagman-map=\"{id}\" "), 1)
 }
 
+/// The stem of this map's version files: `flagman+<name>`, and `flow` and `direct` if these are
+/// shown: a version is compared by places, and the other views have the same.
 fn version_base(ui: &Ui) -> String {
     let safe = |c: char| if c.is_alphanumeric() { c } else { '_' };
     let base = format!("flagman+{}", ui.cfg.name.chars().map(safe).collect::<String>());
+    let base = if ui.cfg.flows() { format!("{base}.flow") } else { base };
     if ui.cfg.directed() { format!("{base}.direct") } else { base }
 }
 
@@ -3310,7 +3395,7 @@ fn resolve_nodes_path() -> PathBuf {
         // fresh rows start from the example's arcs, not a former map's, unmoved
         let _ = std::fs::remove_file(beside(&store, "map"));
         let _ = std::fs::remove_file(beside(&store, "activity"));
-        for file in ["plain", "name", "text", "uid", "icon", "color", "direct"] {
+        for file in ["plain", "name", "text", "uid", "icon", "color", "direct", "flow"] {
             let _ = std::fs::remove_file(beside(&store, file).with_extension("jsonl"));
         }
         let _ = std::fs::write(&store, seed);
@@ -3858,7 +3943,7 @@ mod tests {
     fn commands_are_in_groups_and_the_one_typed_whole_is_first() {
         let catalog = commands();
         let groups = groups(&catalog);
-        assert_eq!(groups.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["view", "layout", "rows", "versions", "tree"]);
+        assert_eq!(groups.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["view", "flow", "layout", "rows", "versions", "tree"]);
         assert_eq!(groups.iter().map(|(_, of)| of.len()).sum::<usize>(), catalog.len());
         assert!(groups.iter().all(|(_, of)| of.len() <= 9));
         let first = |q: &str| {
@@ -3903,6 +3988,36 @@ mod tests {
         ui.cfg.view = "map".into();
         ui.turn(true, 600.0, 400.0);
         assert_eq!((ui.pan, ui.zoom, ui.map_view), ((7.0, 9.0), 0.5, None));
+    }
+
+    #[test]
+    fn a_question_is_told_from_the_clip_and_answered_by_its_numbers() {
+        let read = |v| serde_json::from_value::<LineMsg>(v).unwrap();
+        let LineMsg::Ask { ask: Some(ask), focus: true } =
+            read(json!({"pane": "palette", "ask": {"id": "a", "text": "a: off", "choices": {"0": "leave", "1": "take", "3": "far"}}, "focus": true}))
+        else {
+            panic!("it is a question")
+        };
+        let numbers = |typed: &str| ask.fitting(typed).iter().map(|(n, _)| n.to_string()).collect::<Vec<_>>();
+        assert_eq!((numbers(""), numbers(" 3 "), numbers("7")), (vec!["0".into(), "1".into(), "3".into()], vec!["3".into()], vec![]));
+        assert!(matches!(read(json!({"pane": "palette", "ask": null, "focus": false})), LineMsg::Ask { ask: None, .. }));
+        assert!(matches!(read(json!({"pane": "palette", "clip": "go icon", "focus": true})), LineMsg::Clip { clip: Some(_), focus: true }));
+        assert!(matches!(read(json!({"pane": "palette", "clip": null, "focus": false})), LineMsg::Clip { clip: None, .. }));
+    }
+
+    #[test]
+    fn a_flow_is_drawn_as_the_hub_places_it_and_has_versions_of_its_own() {
+        let mut ui = row_map(&[("a", 1.0), ("b", 2.0)], &[("a", "b")]);
+        let base = version_base(&ui);
+        ui.cfg.view = "color+flow".into();
+        assert!(ui.cfg.flows() && !ui.cfg.directed());
+        assert_eq!(version_base(&ui), format!("{base}.flow"));
+        // the shown place is where it is drawn; the rank and the lane are the hub's to say
+        let rows = ui.shown_rows();
+        assert_eq!(rows["b"].get("at_"), Some(&json!([2.0, 1.0])));
+        assert!(!rows["b"].contains_key("rank_"));
+        ui.cfg.view = "direct+flow".into();
+        assert_eq!(version_base(&ui), format!("{base}.flow.direct"));
     }
 
     #[test]

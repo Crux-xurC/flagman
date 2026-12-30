@@ -28,6 +28,9 @@ defmodule FlagHub.Server do
   @poll_ms 400
   # how many deletions can be taken back, while the hub runs
   @keep_deleted 50
+  @by_arrows "in `flow` the arrows give the places: move a point across them, or go `back`"
+  # what may be done while a question of `back` is open
+  @beside_question ["answer", "cell.open", "reflected"]
 
   def start_link(_), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
 
@@ -60,10 +63,10 @@ defmodule FlagHub.Server do
       {:ok, lsock} ->
         Logger.info("flag-hub listening on #{path}")
         spawn_link(fn -> accept_loop(lsock) end)
-        model = in_recipe(FlagHub.Model.load())
+        model = FlagHub.Model.flowed(in_recipe(FlagHub.Model.load()))
         raws = Map.new(FlagHub.Model.views(model), &{&1, FlagHub.Model.read_view(&1)})
         :timer.send_interval(@poll_ms, :poll)
-        {:ok, %{lsock: lsock, path: path, model: model, raws: raws, plain: FlagHub.Model.read_plain_raw(), panes: [], rev: 1, cell: nil, deleted: [], tree: nil, clip: nil}}
+        {:ok, %{lsock: lsock, path: path, model: model, raws: raws, plain: FlagHub.Model.read_plain_raw(), panes: [], rev: 1, cell: nil, deleted: [], tree: nil, clip: nil, back: nil}}
 
       {:error, reason} ->
         {:stop, {:listen_failed, path, reason}}
@@ -89,6 +92,7 @@ defmodule FlagHub.Server do
   def handle_cast({:connect, sock}, st) do
     :gen_tcp.send(sock, line(st))
     :gen_tcp.send(sock, JSON.encode!(clip_message(st.clip, false)) <> "\n")
+    not_placed(%{st | panes: [sock]})
     {:noreply, %{st | panes: [sock | st.panes]}}
   end
 
@@ -104,7 +108,7 @@ defmodule FlagHub.Server do
   def handle_cast({:event, %{"on" => on} = event}, st) when on in ["shown", "select"], do: event(event, st)
 
   @impl true
-  def handle_cast({:event, event}, st), do: event(event, poll(st))
+  def handle_cast({:event, event}, st), do: event(event, asked_no_more(poll(st), event))
 
   # the tree shown in the map's place, or the map again
   defp event(%{"on" => "run", "verb" => "tree"}, st) do
@@ -143,7 +147,7 @@ defmodule FlagHub.Server do
     asked = String.trim(asked)
     # (`plain` has no picture of its own: `map` draws it)
     view = FlagHub.Uses.view(if(asked == "plain", do: "map", else: asked))
-    lack = FlagHub.Uses.lacks()[asked]
+    lack = FlagHub.Uses.lack_of(asked)
 
     case {lack || view, FlagHub.Recipe.row(st.model, asked)} do
       {nil, {:ok, %{"branch" => _, "use" => use}}} -> {:noreply, to(st, asked, use)}
@@ -193,7 +197,9 @@ defmodule FlagHub.Server do
         {:noreply, st}
 
       view ->
-        {:noreply, open(%{st | tree: nil}, view)}
+        if lack = FlagHub.Uses.lack_of(view),
+          do: {:noreply, told(st, {:error, "#{view}: #{lack}"}, "")},
+          else: {:noreply, open(%{st | tree: nil}, view)}
     end
   end
 
@@ -208,13 +214,39 @@ defmodule FlagHub.Server do
     {:noreply, configure(st, "cell", [w, h])}
   end
 
+  # The way back from `flow` (docs/ptopmap.md#d-back): the map's places are left, or those
+  # of `flow` taken, by one number for all (`back 1`), or asked piece by piece.
+  defp event(%{"on" => "run", "verb" => "back"} = event, st) do
+    number = String.trim(get_in(event, ["args", "text"]) || "")
+
+    cond do
+      not flow?(st) -> {:noreply, told(st, {:error, "back: this is the map; it goes back from `flow`"}, "")}
+      number == "" -> {:noreply, ask(%{st | back: %{}})}
+      number =~ ~r/^[0-9]$/ -> {:noreply, settle(st, %{}, number)}
+      true -> {:noreply, told(st, {:error, "back: a number from 0 to 9, or nothing, to be asked"}, "")}
+    end
+  end
+
+  # a number for the piece asked about; none: no more questions, and nothing is changed
+  defp event(%{"on" => "answer"}, %{back: nil} = st), do: {:noreply, st}
+
+  defp event(%{"on" => "answer", "id" => id, "number" => number}, st) when is_binary(number) do
+    case FlagHub.Flow.answer(st.model, st.back, id, number) do
+      {:ok, %{"ok" => true, "value" => %{"back" => answer}}} -> {:noreply, ask(put_in(st.back[id], answer))}
+      # (the map was changed meanwhile, or there is no such number)
+      {:ok, %{"say" => why}} -> {:noreply, ask(st, why)}
+      {:error, why} -> {:noreply, told(st, {:error, why}, "")}
+    end
+  end
+
+  defp event(%{"on" => "answer"}, st) do
+    {:noreply, st |> no_question() |> told(:ok, "back: left; nothing was changed")}
+  end
+
   # new places for many nodes at once, computed in the window
   defp event(%{"on" => "run", "verb" => "place", "args" => %{"at" => at} = args}, st)
       when is_map(at) do
-    Logger.info("flag-hub: place #{map_size(at)} nodes")
-    from = args["from"] || %{}
-    model = st.model |> FlagHub.Model.place(at, from) |> FlagHub.Model.shift(args["by"] || %{}, from)
-    {:noreply, commit(st, model)}
+    if flow?(st), do: {:noreply, st |> show() |> told({:error, @by_arrows}, "")}, else: {:noreply, put(st, at, args)}
   end
 
   # done, or refused with the rows to look at: either way the map says so
@@ -243,6 +275,8 @@ defmodule FlagHub.Server do
         {:noreply, st}
 
       {model, id} ->
+        # (a place in `flow` is none in the map)
+        model = if flow?(st), do: across(FlagHub.Model.place(model, %{id => nil}, %{}), id, at), else: model
         st = commit(st, model)
         for pane <- ["map", "table"], do: tell(st, %{"pane" => pane, "on" => "select", "id" => id})
         {:noreply, st}
@@ -353,7 +387,15 @@ defmodule FlagHub.Server do
     end
   end
 
-  defp event(event, st) do
+  # let go of in `flow`: only how far across is a person's to say
+  defp event(%{"on" => "node.move", "id" => id, "at" => at} = event, st) when is_binary(id) do
+    # (`by`: a part of `direct`, which has its own way)
+    if flow?(st) and event["by"] == nil, do: {:noreply, commit(st, across(st.model, id, at))}, else: apply_event(event, st)
+  end
+
+  defp event(event, st), do: apply_event(event, st)
+
+  defp apply_event(event, st) do
     case FlagHub.Model.apply(st.model, event) do
       {model, true} ->
         Logger.info("flag-hub: #{event["on"]} #{event["id"]}")
@@ -401,6 +443,7 @@ defmodule FlagHub.Server do
 
   # the model taken, and the file of each view written, but for those that say it already
   defp write_views(st, model, said \\ %{}) do
+    model = FlagHub.Model.flowed(model)
     raws = Map.new(FlagHub.Model.views(model), &{&1, said[&1] || FlagHub.Model.write_view(model, &1)})
     %{st | model: model, raws: raws}
   end
@@ -439,6 +482,12 @@ defmodule FlagHub.Server do
     st = broadcast(st)
     Logger.info("flag-hub: #{key} -> #{inspect(value)} (rev #{rev})")
     st
+  end
+
+  defp put(st, at, args) do
+    Logger.info("flag-hub: place #{map_size(at)} nodes")
+    from = args["from"] || %{}
+    commit(st, st.model |> FlagHub.Model.place(at, from) |> FlagHub.Model.shift(args["by"] || %{}, from))
   end
 
   # take an edited model: write what changed, and show it to every pane
@@ -520,6 +569,69 @@ defmodule FlagHub.Server do
 
   defp clip_message(text, focus), do: %{"pane" => "palette", "clip" => text, "focus" => focus}
 
+  # --- `flow`, and the way back from it (docs/ptopmap.md#d-back) -------------------
+
+  defp flow?(st), do: FlagHub.Uses.flow?(FlagHub.Model.view(st.model))
+
+  defp across(model, id, at) do
+    case FlagHub.Flow.moved(model, id, at) do
+      {:ok, columns} -> Enum.reduce(columns, model, fn {c, v}, model -> FlagHub.Model.set_cell(model, id, c, v) end)
+      {:error, why} -> Logger.info("flag-hub: #{why}") && model
+    end
+  end
+
+  # the next question, its points marked; with none left, what was answered is done
+  defp ask(st, why \\ nil) do
+    case FlagHub.Flow.questions(st.model, st.back) do
+      {:ok, []} ->
+        settle(st, st.back, "answers")
+
+      {:ok, [%{"id" => id, "say" => text, "choices" => choices, "with" => with} | rest]} ->
+        text = "#{text} (#{length(rest) + 1} left)"
+        say(st, "back: " <> if(why, do: "#{why}: ", else: "") <> short(text), with)
+        tell(st, %{"pane" => "palette", "ask" => %{"id" => id, "text" => text, "choices" => choices}, "focus" => true})
+        st
+
+      {:error, why} ->
+        st |> no_question() |> told({:error, why}, "")
+    end
+  end
+
+  defp settle(st, answers, take) do
+    case FlagHub.Flow.back(st.model, answers, take) do
+      {:ok, places} ->
+        view = FlagHub.Uses.below_flow(FlagHub.Model.view(st.model))
+        st = no_question(st)
+        # (what its places mean is decided now, for every point)
+        st = put_in(st.model, FlagHub.Model.look_at(st.model, "flow", :all))
+        st = if places == %{}, do: st, else: put(st, places, %{})
+        text = if places == %{}, do: "the map's places are as they were", else: "places taken from `flow`: #{map_size(places)}"
+        told(open(%{st | tree: nil}, view), :ok, "back at #{view}: #{text}")
+
+      {:error, why} ->
+        st |> no_question() |> told({:error, why}, "")
+    end
+  end
+
+  defp no_question(%{back: nil} = st), do: st
+
+  defp no_question(st) do
+    tell(st, %{"pane" => "palette", "ask" => nil, "focus" => false})
+    %{st | back: nil}
+  end
+
+  # another thing is done: the question is not open any more
+  defp asked_no_more(st, %{"on" => on}) when on in @beside_question, do: st
+  defp asked_no_more(st, %{"on" => "run", "verb" => verb}) when verb in ["cell", "guide"], do: st
+  defp asked_no_more(st, _), do: no_question(st)
+
+  # a long piece does not go on the map in one line
+  defp short(text), do: if(String.length(text) > 90, do: String.slice(text, 0, 60) <> " … " <> String.slice(text, -28, 28), else: text)
+
+  # `flow` cannot say the places: the map's are shown, and why
+  defp not_placed(%{tree: nil, model: %{placed: {:error, why}}} = st), do: say(st, "flow: #{why}; these are the map's places", [])
+  defp not_placed(_), do: :ok
+
   defp save_beside(old, model) do
     if old.activity != model.activity, do: FlagHub.Model.write_activity(model)
     if old.cfg != model.cfg, do: FlagHub.Model.write_map(model)
@@ -544,6 +656,7 @@ defmodule FlagHub.Server do
     st = tree(st)
     msg = line(st)
     Enum.each(st.panes, fn sock -> :gen_tcp.send(sock, msg) end)
+    not_placed(st)
     st
   end
 

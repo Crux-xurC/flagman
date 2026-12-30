@@ -292,7 +292,7 @@ open they stay as they were. A new use needs its entry in `window/uses.json`, an
 
 ## Going back: chosen, not given  {#d-back}
 
-*Decided with Crux (2026-12-30). The functions for `flow` are in [haskell_svgs](https://github.com/Crux-xurC/haskell_svgs/blob/main/docs/back.md), to be tried in a terminal; nothing of it is in the window or in `uses.json` yet.*
+*Decided with Crux (2026-12-30). `flow` is built so: its functions are in [haskell_svgs](https://github.com/Crux-xurC/haskell_svgs/blob/main/docs/back.md), and the hub runs them beside it.*
 
 `U` forgets columns, and does not say what a use's picture means for the map below: its `at_` is dropped, and `map` is drawn by its own `at`. Where
 it should mean something, the use says so, by a named function for each column that is written: `back`, beside `columns` and `shown`.
@@ -301,7 +301,8 @@ it should mean something, the use says so, by a named function for each column t
 {"name": "flow", "on": "map",
  "columns": {"lane": {"for": "node"}},
  "shown":   {"rank_": {"for": "node", "fn": "rank",    "of": ["from", "to", "in"]},
-             "at_":   {"for": "node", "fn": "by_rank", "of": ["rank_", "lane"]}},
+             "lane_": {"for": "node", "fn": "lane",    "of": ["rank_", "lane"]},
+             "at_":   {"for": "node", "fn": "by_rank", "of": ["rank_", "lane_"]}},
  "back":    {"lane":  {"when": "move",   "fn": "across", "of": ["at_"]},
              "at":    {"when": "settle", "fn": "same",   "of": ["at_"]}}}
 ```
@@ -323,12 +324,20 @@ arrows that kept their direction and length are one piece, with one question. Th
 function; `2` to `9` are a person's to define, as other parameters of it. The nodes of a loop have one rank, and no column says where it might be cut: the
 rank is an order to go on editing from in `map`.
 
+**In the window.** `view: flow`, or with others (`color + flow`, `text + flow`). The hub gives `flow` the rows and draws each node where it says; that `at_` is said
+anew over `map`'s, as a use may of what it stands on (two beside each other may not: `text + uid`). A container has no place of its own there. A node let go of, or
+added, gets a `lane`, and its row's `at` is not touched; `place` does nothing. The moves of `map` are not shown, and reflected versions are apart, for both are places of `map`.
+
+The command `back` goes from there to the view without `flow`. Alone it asks on the command line, piece by piece, the nodes of the piece ringed on the map: a number, `Enter` alone for `0`, `Esc` to leave with
+nothing changed. All is written at once, after the last answer. `back 0` and `back 1` say one number for all. Any other command, or an edit, closes the question. A person's own numbers are in
+`flow.choices.json` in the data folder (`{"2": {"say": "to the right", "towards": "right"}}`). Gone back, `flow` is done in the tree.
+
 What a pair of ways keeps to: `map` changes in no column that `back` does not name; settled and shown again, the picture is the same; settled twice is once;
 renamed and then shown is shown and then renamed. These are a lens's laws. It is no adjunction, and no pullback: that is two uses together (`#d-views`).
 
 ## Candidates, and what each needs  {#d-candidates}
 
-*`name`, `text`, `uid`, `shape`, `icon` and `color` are decided with Crux; the others are candidates. Built are `name`, `text`, `uid`, `icon`, `color` and `direct`.*
+*`name`, `text`, `uid`, `shape`, `icon` and `color` are decided with Crux; the others are candidates. Built are `name`, `text`, `uid`, `icon`, `color`, `direct` and `flow`.*
 
 A use that needs much is cut into uses that need little, each on the one before: gathering by colour is a use of a map that
 has colours, not one that gives them. **Given**: columns a person fills. **Taken**: columns of what it stands on. **For the whole**:
@@ -342,7 +351,7 @@ one value for the map. **Reach**: what a value is computed from (`#d-adjoint`).
 | `name` (built) | `map` | `name` (row) | — | — | — | row |
 | `color` (built) | `map` | `color` (row) | — | — | — | row |
 | `paint` | `map` + `rank` | — | `rank_` | `palette` | `color_` | row |
-| `flow` (`#d-back`) | `map` + `rank` | `lane` (node) | `rank_` | `towards`, `step` | `lane_` `at_` | all |
+| `flow` (`#d-back`, built) | `map` | `lane` (node) | `from` `to` `in` | — (`towards`, `step` only in going back) | `rank_` `lane_` `at_` | all |
 | `gather` | `color` | — | `at_` `color` | `gap` | `at_` | all |
 | `lanes` | `flow` + `color` | — | `at_` `color` | `gap` | `at_` | all |
 | `polar` | `map` | — | `at_` | `center`: a node | `r_` `theta_` | row, and the centre |

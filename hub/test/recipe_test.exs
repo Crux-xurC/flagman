@@ -64,10 +64,10 @@ defmodule FlagHub.RecipeTest do
     ids = for n <- msg["def"]["nodes"], do: n["id"]
     assert ids == ["plain" | for(u <- FlagHub.Uses.all(), do: u["name"])]
     assert Enum.uniq(for(n <- msg["def"]["nodes"], do: n["color"])) == ["grey"]
-    assert label(msg["def"], "flow") == "flow: not made yet"
+    assert label(msg["def"], "panel") == "panel: not made yet"
     assert msg["def"]["here"] == "color" and msg["can"] == ["select"] and msg["files"]["tree"] == Model.tree_path()
-    run_text(s, "go", "flow")
-    assert told(s) == "flow: not made yet"
+    run_text(s, "go", "panel")
+    assert told(s) == "panel: not made yet"
   end
 
   test "what is decided is seen in the tree; saved, a branch, and each as it was", %{dir: dir} do

@@ -27,6 +27,8 @@ It is **a person's reading of a diagram, not a source of truth** about the progr
 | **Writing mermaid back** | Not done | — |
 | **Whether the diagram is true** of the program, up to date, or free of mistakes | A mistake in the source is drawn as it stands (an arrow to itself is a loop) | Read it; correct the source |
 | **A layout without crossings** | `place` and `import` give a start; in a large map long arrows cross and pass over texts | Move nodes (`m`, `c`), or cut the map into smaller ones |
+| **A tidy `flow`.** Nodes stand by rank and lane, as listed | Arrows may cross and pass over nodes; a loop is one row; boxes may overlap; nodes given one lane lie on each other | Move them across; or go `back` and arrange the map |
+| **Taking `back` back** | The places it wrote are an edit like others: no command undoes it alone | `save` before it; then `drop` |
 | **Very large maps** | The largest imported so far have some hundred nodes. Nothing is promised for thousands | Import a part |
 | **Icons.** None come with flagman, and it gives no rights in any | Imported ones are the person's copies in `~/.local/share/flagman/icons/`, outside the repository; `.gitignore` names `/icons/` and `/SVG/` besides | Keep to their licences; brands' pictures are trademarks too |
 | **Giving away what `reflect` and `import` write** | **An SVG made in `icon` has the pictures in it.** An import's folder has a copy of the source and its path (`source`, and in the list) | Look before publishing one |
@@ -52,8 +54,9 @@ It is **a person's reading of a diagram, not a source of truth** about the progr
 | 16 icons at most are offered before anything is typed; one that is picked comes first and pushes the last out. Typing searches all, 40 shown at once, names that begin so first | the hub's and the window's tests |
 | What is saved is brought back whole: every row and column, the cells, the lattice. What is not saved is never given up but by `drop`. Without the program `recipe` there is no saving and no tree, and all else works | the hub's tests; by hand |
 | `Tab` in the command line types and runs nothing; the desktop's clipboard is not touched | by hand; no code of the command line uses that clipboard |
+| `flow` changes no place of the map. `back` changes `at` alone, and only where an answer says so; left half way, nothing. Without the program `flow` that view is not opened, and all else works | the hub's tests; by hand |
 | An icon is kept only if it can be drawn; what is refused is named, and the others are kept | the window's tests; by hand, 5,657 icons |
 
 ## Planned
 
-`flow` and the way back from it (`ptopmap.md#d-back`); `shape` over `text`; the honeycomb lattice.
+`panel`; `shape` over `text`; the honeycomb lattice.
