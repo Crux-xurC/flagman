@@ -1,8 +1,8 @@
 """flagman: the table pane's VisiData config (vd --config this FILE nodes.jsonl).
 
 Six things, so the table and the map stay in step through the shared file (the
-hub is its one map-writer; docs/structure.md D-pane-view, docs/ui.md
-D-table-visidata):
+table and the hub both write it, and the hub settles between them;
+docs/structure.md D-pane-view, docs/ui.md D-table-visidata):
 
   * flagman_watch   — reload a sheet when its source file changes on disk, so a
                       map edit (the hub rewriting the rows) shows up here;
@@ -91,8 +91,11 @@ def flagman_watch(vd):
 @VisiData.api
 def flagman_autosave(vd):
     """Save a .jsonl sheet to its source whenever a cell is set (edit, paste).
-    Uses the jsonl saver directly, so there is no overwrite prompt."""
-    from visidata import Column
+    Uses the jsonl saver directly, so there is no overwrite prompt. The file is put
+    in place whole: the hub may read it at any moment."""
+    import os
+
+    from visidata import Column, Path
 
     original = Column.setValue
 
@@ -102,7 +105,9 @@ def flagman_autosave(vd):
         source = getattr(sheet, "source", None)
         if sheet is not None and source is not None and str(source).endswith(".jsonl"):
             try:
-                vd.save_jsonl(source, sheet)
+                whole = f"{source}.saving"
+                vd.save_jsonl(Path(whole), sheet)
+                os.replace(whole, str(source))
             except Exception:
                 pass
 

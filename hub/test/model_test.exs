@@ -1,10 +1,10 @@
 defmodule FlagHub.ModelTest do
-  # Needs `flag-direct` on PATH: nix develop .#hub -c mix test --no-start
+  # Needs `undirect` (haskell_svgs) on PATH: nix develop .#hub -c mix test --no-start
   use ExUnit.Case
   alias FlagHub.Model
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "flagman-test-#{System.unique_integer([:positive])}")
+    dir = Path.join(System.tmp_dir!(), "flagman-test-#{System.pid()}-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     old = Map.new(["XDG_DATA_HOME", "FLAGMAN_NODES", "FLAGMAN_MAP"], &{&1, System.get_env(&1)})
     System.put_env(%{"XDG_DATA_HOME" => dir, "FLAGMAN_NODES" => nil, "FLAGMAN_MAP" => nil})

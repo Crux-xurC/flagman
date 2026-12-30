@@ -1,9 +1,9 @@
 defmodule FlagHub.Model do
   @moduledoc """
   The map model and the operations on it. The hub holds one model and writes the
-  rows JSONL back — the file both the map and VisiData read (the hub is the
-  writer for map-origin edits; a VisiData save is picked up by the server's file
-  watch). Every row is an arrow, with `id`, `from` and `to`; one from itself to
+  rows JSONL back — the file both the map and VisiData read (the hub writes
+  what is done on the map, VisiData what is typed in the table; the server settles
+  between them, docs/bus.md#two-writers). Every row is an arrow, with `id`, `from` and `to`; one from itself to
   itself, all three the same, is a node (docs/ptopmap.md#d-identity). In the model
   the two are apart, as the panes take them: `nodes`, and the arcs in `cfg`.
   The base is the **plain** map, `id`, `from` and `to`, in a file of its own
@@ -148,7 +148,7 @@ defmodule FlagHub.Model do
 
     {held, others} = held(model)
 
-    with [_ | _] <- made, {:ok, %{"arcs" => arcs}} <- engine("undirect", held, others) do
+    with [_ | _] <- made, {:ok, %{"arcs" => arcs}} <- undirect(held, others) do
       keep_former()
       kept = MapSet.new(nodes, & &1["id"])
       inclusions = Enum.filter(model.cfg["arcs"] -- others, &(&1["from"] in kept and &1["to"] in kept))
@@ -772,8 +772,8 @@ defmodule FlagHub.Model do
 
   defp looks(arc), do: Map.drop(arc, ["id", "from", "to", "label"])
 
-  # run `flag-direct VERB` over nodes and arcs
-  defp engine(verb, nodes, arcs) do
+  # `undirect` (haskell_svgs) over nodes and arcs
+  defp undirect(nodes, arcs) do
     ids = MapSet.new(nodes, & &1["id"])
 
     nodes =
@@ -787,7 +787,7 @@ defmodule FlagHub.Model do
     File.write!(tmp, JSON.encode!(l0))
 
     try do
-      case System.cmd("flag-direct", [verb, tmp], stderr_to_stdout: true) do
+      case System.cmd("undirect", ["--once", "undirect.map", JSON.encode!(%{"path" => tmp})], stderr_to_stdout: true) do
         {out, 0} -> {:ok, JSON.decode!(out)}
         {out, _} -> {:error, out}
       end

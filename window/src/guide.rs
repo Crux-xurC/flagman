@@ -21,7 +21,7 @@ pub enum Guide {
 
 impl Guide {
     /// The rings are sized to the map: its objects could line up straight, with a
-    /// cell of margin each end (decided with taro).
+    /// cell of margin each end (decided with Crux).
     pub fn new(lattice: &str, objects: usize) -> Guide {
         if lattice == "concentric" { Guide::Rings(objects + 2) } else { Guide::Grid }
     }

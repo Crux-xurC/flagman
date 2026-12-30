@@ -8,7 +8,7 @@ SVG) is derived from it.
 
 A map is written as a list of **arrows**, one a line, each with `id`, `from` and `to`. A **node** is its
 identity: the arrow from itself to itself, `id`, `from` and `to` all three the same. There is no other
-kind of row (decided with taro).
+kind of row (decided with Crux).
 
 ```json
 {"id":"A","from":"A","to":"A","label":"Account"}
@@ -16,9 +16,10 @@ kind of row (decided with taro).
 {"id":"f2","from":"B","to":"B"}
 ```
 
-`f2` leaves `B` and comes back to it, and is no identity: its `id` is its own. Read as category theory,
-a row is an object of the comma category of the identity functor with itself (an object `A → B` *with*
-its arrow), and the map a quiver with its identities. So:
+`f2` leaves `B` and comes back to it, and is no identity: its `id` is its own. Read as category theory:
+let `C` be the category the diagram presents (by default, the free category on it). A row is an object of the comma category
+`(Id ↓ Id)`, Id being `C`'s identity functor: an arrow of `C` with its two ends. The plain map lists the identities and the
+generating arrows; composites are not listed. So:
 
 - an arrow is told from another between the same two nodes by its `id`, and keeps it when that is removed;
 - what a node says (`label`, `color`, `at`) is said on its identity, what an arrow says
@@ -40,12 +41,12 @@ start and keeps both former files beside, as `*.old`.
 
 Every element is a node, drawn at the same size. There is no edge type and no group type:
 
-- a **relation** `f : A → B` is a node, wired `A → (f) → B`;
-- a **junction / merge** where several arcs meet is a node;
-- **containment** of a child in a parent is the parent's *inclusion morphism* onto the
-  child — itself a connection (see the invariant).
+- a **relation** `f : A → B` is an arrow's row; the view `direct` draws it as a point, `A → (f) → B` (`#d-views`);
+- a **junction / merge** where several arrows meet is a point of `direct`, and no row;
+- **containment** of a child in a parent is an arrow from the parent to the child
+  — itself a connection (see the invariant).
 
-Why: when relations are nodes, every arc is a plain, attribute-free adjacency, and the
+Why: the
 picture is regular — one glyph, laid again and again. (The glyph is deliberately plain: a
 ring, the id, and a colour; `ui.md`.)
 
@@ -59,31 +60,30 @@ its containment of a child **is** a connection (`#d-containment-morphism`).
 
 ## Containment is a morphism  {#d-containment-morphism}
 
-It is a row like any arrow's, **parent → child**, marked `in`: the inclusion of the child in
-the parent. A node has one container and is in none that it holds; another arrow that says so is drawn as
+It is a row like any arrow's, **parent → child**, marked `in`: an arrow that stands for containment. (An inclusion map, as
+usually written, goes the other way, from the child into the parent; this is the way a tree is read.) A node has one container and is in none that it holds; another arrow that says so is drawn as
 an arrow. It counts as a connection, so a node that only contains others still satisfies
 the invariant, and multi-scale falls out of it: a parent drawn at a higher altitude is one
 node of the usual size; open it and its children are the map one level down.
 
 In the source mermaid, containment may be written as a `subgraph`, or with set notation
 (`⊂`, `∈`) on a link; either makes such an arrow (`#d-import`). A `within` column, as maps had it before, becomes the arrow when it
-is read. (What the hub hands the window's drawing and `flag-direct` still says `within`, on the child.)
+is read. (What the hub hands the window's drawing and `undirect` still says `within`, on the child.)
 
 ## Provenance, not type  {#d-provenance}
 
 The one non-visual thing a node carries is where it came from:
 
-- **source** — it was in the mermaid/JSON the map was made from (the default);
-- **derived** — a transform created it (a merge inserted by `direct`, a relation reified
-  from an edge). Marked `"derived": true`.
+- **source** — it was in the mermaid/JSON the map was made from, or a person added it (the default);
+- **derived** — a transform created it. Marked `"derived": true`.
 
-Provenance is what lets the map be written back to mermaid, and tells layout which nodes it
-is free to move or reshape.
+No transform makes rows any more (`#d-complexify`), so only stores from before the views have the mark; by it their made nodes are
+taken out again (`#d-views`). The map is not written back to mermaid (`scope.md`).
 
 ## L0 — the map as written
 
 No coordinates; logic only. A node may carry an optional seed position `at` that an importer
-fills from mermaid, or that `direct` assigns at random — it is a hint for the first draw, not
+fills — it is a hint for the first draw, not
 the final cell.
 
 ```json
@@ -93,8 +93,7 @@ the final cell.
     { "id": "acc",   "label": "Account", "color": "blue"  },
     { "id": "place",                     "color": "green" },
     { "id": "ord",   "label": "Order",   "color": "blue" },
-    { "id": "svc",   "label": "OrderService", "color": "grey" },
-    { "id": "m1",                        "color": "green", "derived": true, "at": [120, 40] }
+    { "id": "svc",   "label": "OrderService", "color": "grey", "at": [3, 4] }
   ],
   "arcs": [ {"id":"f1","from":"acc","to":"place"}, {"id":"f2","from":"place","to":"ord"},
             {"id":"f3","from":"svc","to":"ord","in":true} ]
@@ -105,7 +104,7 @@ the final cell.
 - `label` — the full name (optional; for the table and a tooltip).
 - `color` — the node's colour, which carries its kind (the per-file / per-type colouring; cf.
   the image in `ui.md`).
-- `derived` — present and true only for nodes a transform made.
+- `derived` — only in stores from before the views (`#d-provenance`).
 - `at` — optional seed `[x, y]`.
 - `arcs` — directed, with their ids and no looks; `in` marks containment. `[from, to]` will do in a map written by hand.
 
@@ -114,7 +113,7 @@ too heavy for a primordial type; it returns as a use of its own (`#uid`).
 
 ## Import: the object list  {#d-import}
 
-A diagram file is first turned into a **list**, by `abstract-nonsense` of haskell_svgs, a repository of its own that any program may call (taro, 2026-12-30:
+A diagram file is first turned into a **list**, by `abstract-nonsense` of haskell_svgs, a repository of its own that any program may call (Crux, 2026-12-30:
 it takes a file and prints the path of the JSON it made): the map's name and the source's path, and then a row for
 each object and arrow, as `#d-identity` has them. Whatever the source format, the list is what flagman opens.
 
@@ -140,7 +139,7 @@ A line that is not understood is an error with its number, and there is no resul
 silence. An id that is only named in an arrow is noted, as a mistyped one would be. Colours and
 styles (`classDef`, `style`) are passed over.
 
-**To an SVG.** `flagman import FILE...` (decided with taro: a command, not a window) copies the file,
+**To an SVG.** `flagman import FILE...` (decided with Crux: a command, not a window) copies the file,
 has the list made, lays it out and draws it, all kept in
 `$XDG_DATA_HOME/flagman/imports/<name>/` (`<name>.mmd`, `.list.jsonl`, `.svg`, and `source`, the path it
 came from; another file of the same name gets `<name>-2`). It needs no display and no hub. A file with a
@@ -161,22 +160,17 @@ Each step is a transform from one form to the next; the picture is the last.
 
 1. **import** — mermaid (a flowchart; a `subgraph` contains) or JSON → the object list
    (`#d-import`) → **L0**.
-2. **`direct`** — a directed graph decides the flow direction, reifies edges into relation
-   nodes, and inserts merge nodes where arcs converge (all `derived`). First rough
-   coordinates come from `at` or at random. It also gives each arc its **route parameters,
-   not only its direction**: which way to bulge, what to avoid, dashed or solid, arrowhead or
-   none, the ticks. These are the arc's *answers* (as in `self_tools`' `fire`); the arc's
-   path is recomputed from them, never stored.
-3. **`place`** — put each node on the map's **lattice** (`#d-lattices`); split each node's ring
+2. **`place`** — put each node on the map's **lattice** (`#d-lattices`); split each node's ring
    into N for its N arcs (computed here, lazily, never stored) → **L1**. The ring split is a Rust
    primitive — a counter and a point-on-circle calculation (`structure.md#d-circle-primitive`).
    By default a node's `within` arcs (its children) seat **inside** the circle and every other arc
-   **outside**, so containment radiates inward and relation outward. `place` runs in stages: the
-   mermaid-known nodes (`derived: false`) are seated first, the reified relation and merge nodes
-   after, from where those landed (`issues.md`).
-4. **`fit`** — choose the cell size so the labels fit (an id too long for the circle goes under
+   **outside**, so containment radiates inward and relation outward. The nodes are seated first; the points of
+   `direct` come after, from where those landed.
+3. **`fit`** — choose the cell size so the labels fit (an id too long for the circle goes under
    it), and turn each arc into an arrow along
    the grid → **L2**, a placed map ready to draw.
+
+`direct` was a step of this once, and wrote nodes into the map. It is a view now (`#d-views`): it changes no row, and import does not run it.
 
 Interop with tezcatlipoca's `FILE.objects.jsonl` is a goal for L2, but by a **path and a
 command** (the bus's tool protocol), not by flagman writing tezcatlipoca's files; whether L2
@@ -184,7 +178,7 @@ command** (the bus's tool protocol), not by flagman writing tezcatlipoca's files
 
 ## Complexification: columns, never rows  {#d-complexify}
 
-*Decided with taro. The plain map and `map` are built; what is not yet so is listed at the end.*
+*Decided with Crux. The plain map and `map` are built; what is not yet so is listed at the end.*
 
 1. **The plain map is three columns**: `id`, `from`, `to`. It says what is joined to what, and nothing else.
    Containment is an arrow's row like any other; that it is one is said in an added column.
@@ -244,7 +238,7 @@ The first composition is `color + direct` (`#d-views`).
 
 ## A use as an adjunction: what is given, what is shown  {#d-adjoint}
 
-*Decided with taro. `map`, `name`, `text`, `uid`, `icon`, `color` and `direct` are so, by `window/uses.json`; the next uses are not built yet.*
+*Decided with Crux. `map`, `name`, `text`, `uid`, `icon`, `color` and `direct` are so, by `window/uses.json`; the next uses are not built yet.*
 
 ```
         F: add the columns, all empty
@@ -298,7 +292,7 @@ open they stay as they were. A new use needs its entry in `window/uses.json`, an
 
 ## Going back: chosen, not given  {#d-back}
 
-*Decided with taro (2026-12-30). The functions for `flow` are in [haskell_svgs](https://github.com/Crux-xurC/haskell_svgs/blob/main/docs/back.md), to be tried in a terminal; nothing of it is in the window or in `uses.json` yet.*
+*Decided with Crux (2026-12-30). The functions for `flow` are in [haskell_svgs](https://github.com/Crux-xurC/haskell_svgs/blob/main/docs/back.md), to be tried in a terminal; nothing of it is in the window or in `uses.json` yet.*
 
 `U` forgets columns, and does not say what a use's picture means for the map below: its `at_` is dropped, and `map` is drawn by its own `at`. Where
 it should mean something, the use says so, by a named function for each column that is written: `back`, beside `columns` and `shown`.
@@ -334,7 +328,7 @@ renamed and then shown is shown and then renamed. These are a lens's laws. It is
 
 ## Candidates, and what each needs  {#d-candidates}
 
-*`name`, `text`, `uid`, `shape`, `icon` and `color` are decided with taro; the others are candidates. Built are `name`, `text`, `uid`, `icon`, `color` and `direct`.*
+*`name`, `text`, `uid`, `shape`, `icon` and `color` are decided with Crux; the others are candidates. Built are `name`, `text`, `uid`, `icon`, `color` and `direct`.*
 
 A use that needs much is cut into uses that need little, each on the one before: gathering by colour is a use of a map that
 has colours, not one that gives them. **Given**: columns a person fills. **Taken**: columns of what it stands on. **For the whole**:
@@ -445,12 +439,12 @@ it saves: that is read as unchanged, not as emptied. The reflected versions are
 kept apart for `direct`, as they are compared by places, which the others share; the logged moves of `map` are shown in all. The lattice and the cell size are shared.
 
 A store from before the views, with `direct` written over it, is taken back to what it was when the hub
-starts (`flag-direct undirect`); the former files stay beside it as `*.old`.
+starts (`undirect` of haskell_svgs); the former files stay beside it as `*.old`.
 
 ## Sorting  {#d-sort}
 
 Editing never changes a number or the order: a new row takes the next number. `sort`, a command, closes
-them up when it is asked for (decided with taro): the nodes `n1`, `n2` … in the order they stand in, then the
+them up when it is asked for (decided with Crux): the nodes `n1`, `n2` … in the order they stand in, then the
 arrows by the nodes they join, `f1`, `f2` …. Only such numbers change; a name of another form is somebody's.
 
 It is refused, and nothing changes, while a node is joined to nothing (it has only its identity, holds

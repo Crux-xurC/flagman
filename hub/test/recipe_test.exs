@@ -5,7 +5,7 @@ defmodule FlagHub.RecipeTest do
   alias FlagHub.{Model, Recipe}
 
   setup do
-    dir = Path.join(System.tmp_dir!(), "flagman-recipe-#{System.unique_integer([:positive])}")
+    dir = Path.join(System.tmp_dir!(), "flagman-recipe-#{System.pid()}-#{System.unique_integer([:positive])}")
     File.mkdir_p!(dir)
     keys = ["XDG_DATA_HOME", "FLAGMAN_NODES", "FLAGMAN_MAP", "FLAGMAN_HUB", "FLAGMAN_RECIPE"]
     old = Map.new(keys, &{&1, System.get_env(&1)})
@@ -118,6 +118,54 @@ defmodule FlagHub.RecipeTest do
     assert adds == %{a => %{"at" => [8, 8]}, b => %{"at" => [1, 9]}}
   end
 
+  # The table saves its file itself, and the hub looks at it every 400 ms: an event that
+  # comes sooner must not write over what was saved.
+  test "a cell saved in the table is there after whatever comes next from a pane", %{dir: dir} do
+    s = hub(dir)
+    [a, b, c, d | _] = placed(shown(s, "color"))
+
+    typed = fn id, text ->
+      path = Model.view_path("color")
+      rows = for r <- Model.read_rows(File.read!(path)), do: if(r["id"] == id, do: Map.put(r, "label", text), else: r)
+      File.write!(path, Model.nodes_to_raw(rows))
+    end
+
+    kept = fn id, text ->
+      assert hear(s, &(&1["def"] && &1["def"]["view"] == "color" && label(&1["def"], id) == text))
+      # (the event itself is over, too, when the hub answers the next one)
+      say(s, %{"pane" => "map", "on" => "select", "id" => id})
+      hear(s, &(&1["on"] == "select" and &1["id"] == id))
+      row = Enum.find(Model.read_rows(File.read!(Model.view_path("color"))), &(&1["id"] == id))
+      assert row["label"] == text
+    end
+
+    pick = fn ->
+      say(s, %{"pane" => "table", "on" => "cell.open", "id" => a, "column" => "color"})
+      hear(s, &(&1["pane"] == "dictionary" and &1["focus"] == "dictionary"))
+      typed.(a, "pick")
+      say(s, %{"pane" => "dictionary", "on" => "pick", "value" => "red"})
+    end
+
+    for {name, event} <- [
+          {"move", fn -> move(s, b, [7, 7]) end},
+          {"place", fn -> run(s, "place", %{"at" => %{b => [8, 8]}}) end},
+          {"add", fn -> say(s, %{"pane" => "map", "on" => "node.add", "at" => [30, 30]}) end},
+          {"arrow", fn -> say(s, %{"pane" => "map", "on" => "arc.add", "from" => a, "to" => c}) end},
+          {"delete", fn -> say(s, %{"pane" => "table", "on" => "row.delete", "ids" => [d]}) end},
+          {"undelete", fn -> run(s, "undelete") end}
+        ] do
+      typed.(a, name)
+      event.()
+      kept.(a, name)
+    end
+
+    pick.()
+    kept.(a, "pick")
+    stop()
+    row = Enum.find(Model.rows(Model.load()), &(&1["id"] == a))
+    assert row["label"] == "pick"
+  end
+
   test "nothing is edited in the tree; its points and rows are on the clip", %{dir: dir} do
     s = hub(dir)
     a = hd(placed(shown(s, "color")))
@@ -169,6 +217,8 @@ defmodule FlagHub.RecipeTest do
     s = hub(dir)
     a = hd(placed(shown(s, "color")))
     move(s, a, [7, 7])
+    # (`Model.load` below may write the files: not while the hub does)
+    hear(s, &(&1["def"] && at(&1["def"], a) == [7, 7]))
     file = Path.join([dir, "flagman", "versions", "x.1.json"])
     File.mkdir_p!(Path.dirname(file))
     File.write!(file, JSON.encode!(%{"map_id" => Model.load().cfg["map_id"], "nodes" => []}))

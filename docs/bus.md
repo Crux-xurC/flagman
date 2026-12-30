@@ -7,17 +7,22 @@ flagman's Elixir hub is tezcatlipoca's bus, used as the model behind the panes.
 - The hub holds the one model: the map (L0 and its derived L1 / L2) and the panes.
 - The hub sends each pane a **definition**; Rust renders it.
 - A pane turns a user action into an **event** (a verb) and sends it to the hub.
-- The hub updates the model — often by calling the Haskell engine (a tool) — re-derives, and
+- The hub updates the model — at times by calling a Haskell program (a tool) — re-derives, and
   pushes new definitions to the panes it changed.
 
-So every pane is a pure view, the hub is the single writer, and a change in one pane reaches
+So a pane shows what the hub says, the hub settles what the map is, and a change in one pane reaches
 the others for free: live reflection, and several panes or windows on one model. (As
 `grid.ex` is the one writer of a canvas's objects in tezcatlipoca.)
+
+**Two write the rows' files**: the hub, and the table, which is VisiData and saves its file at each edit. {#two-writers} The
+hub knows its own writes by their text, looks for others every 400 ms, and **before each event** from a pane that may change the map:
+an event writes every file anew, and what the table saved just before would be written over. Both put a file in place
+whole, so neither reads half of one.
 
 ## Two kinds of client
 
 - **tools** — called *by* the hub (`tools.ex`): modes `resident` / `oneshot` / `server`, a
-  `path` parameter expanded whole. The Haskell engine is a resident tool.
+  `path` parameter expanded whole. `recipe` is a resident one, `undirect` a oneshot.
 - **views** — the Rust panes: they subscribe to their definitions and emit events (the bus's
   `provide` and topics, as in tezcatlipoca).
 
@@ -56,7 +61,7 @@ candidates and back (`ui.md`). Both go through the hub, so the picture and the t
 
 ## The recipe: what was made of a map, saved  {#d-recipe}
 
-*Decided with taro (2026-12-30), in place of a history of each step.* A map's own files (`orders.*.jsonl`) hold what it has **now**: provisional, and there when the window opens again. What is
+*Decided with Crux (2026-12-30), in place of a history of each step.* A map's own files (`orders.*.jsonl`) hold what it has **now**: provisional, and there when the window opens again. What is
 saved is a recipe, in one file for all maps, `recipes.jsonl` at the top of the data folder; a row has the map's id (`map_id`, four letters and digits, in `orders.map.json`, in each reflected JSON, and on the SVG as
 `data-flagman-map`). A map whose id has no row there was never saved: nothing in its tree is done.
 

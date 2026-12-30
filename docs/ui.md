@@ -68,9 +68,8 @@ floating candidate over the map can be added later as an overlay.
 Why VisiData for the table, not a flagman widget: the sheet, its editing, its reload-on-topic
 and its cell-edit-to-the-bus already exist in tezcatlipoca (`tzp_sheets.py`: a `Said` cell is
 *said* to the hub, the sheet reloads on the map's topic — the `grid:FILE` pattern). tmux keeps
-the session so the hub can drive it (send-keys) and it survives a redraw. The hub stays the
-single writer: a `Said` edit is an *event*, not a write — the hub writes the JSONL and the
-sheet reloads.
+the session so the hub can drive it (send-keys) and it survives a redraw. Unlike a `Said`
+cell, an edit here is no event: VisiData saves the file, and the hub reads it (`bus.md#two-writers`).
 
 ## The dictionary, bound to the table's cell
 
@@ -171,7 +170,7 @@ space (or the middle button) pans; both are local to the pane and send nothing t
 
 Immediacy: the pane keeps the transient state (the selection, the node being dragged, pan / zoom)
 and draws it at once; only the **result** of a verb (`node.move`, `select`) is an event to the hub,
-the single writer. So the picture is fast locally and the model stays consistent — a move updates
+which holds the model. So the picture is fast locally and the model stays consistent — a move updates
 the table's `at`, and a colour edit in the table reflects back into the picture: the two ways of
 the one link.
 
@@ -221,19 +220,18 @@ runs itself, like `reflect`): `view`, which says the one shown, `layout`, `rows`
 A new command or group is a line there. The catalog provider and the dropdown widget are kept apart, so each
 is reused — the palette has the same catalog (and the versions), and a dropdown can hold any list.
 
-**The palette is a line to type in** (taro, 2026-12-30). What fits is listed under it only while something is typed, or after `↓`, which lists all; what is
+**The palette is a line to type in** (Crux, 2026-12-30). What fits is listed under it only while something is typed, or after `↓`, which lists all; what is
 typed whole (`view color`, or `color`) comes first; `↑` `↓` choose, `Enter` or a click runs the chosen row, and the line is empty for the next. `:` on the map goes to it, `Esc` back.
 The rest of the pane stays free: the slot is kept for the `dialogue`, for programs that talk.
 
-**The pipeline runs through Elixir.** A `run` reaches the hub, which orchestrates: it runs the
-Haskell binary (`flag-direct`) over the model, triggers `place` / `fit` in the
-window, writes the store and broadcasts the new `def`. The window and table only send commands and
+**The pipeline runs through Elixir.** A `run` reaches the hub, which changes the model (`save` and the tree by the program
+`recipe`; places are computed in the window and sent with it), writes the store and broadcasts the new `def`. The window and table only send commands and
 render the result. `view: direct` does not change the map: the hub sends the same rows with two columns more, and the
 window draws the rest from them (`ptopmap.md#d-views`).
 
 ## The clip: from a row to the command line  {#clip}
 
-*Decided with taro (2026-12-30).* The hub holds one text for the command line, apart from the desktop's clipboard, which it never touches:
+*Decided with Crux (2026-12-30).* The hub holds one text for the command line, apart from the desktop's clipboard, which it never touches:
 
 ```json
 { "pane": "palette", "clip": "go icon", "focus": false }     // hub → pane

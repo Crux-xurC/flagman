@@ -6,6 +6,8 @@ defmodule FlagHub.Server do
   - on a pane's connect it sends the current map `def`;
   - on a `node.move` it updates the model, writes the rows, and broadcasts a
     fresh `def` to every pane (the map's own echo is harmless);
+  - the table saves its file itself (VisiData), so there are two writers, and the hub settles
+    between them: each event is done to the map with what the table saved just before it;
   - it watches the plain map's file too: rows edited there are edited in `map`;
   - it watches the file of each view, of which the table has the one shown; an external
     change (a VisiData save) is reloaded and broadcast too. The hub tells its own writes from outside ones by the raw
@@ -95,23 +97,27 @@ defmodule FlagHub.Server do
     {:noreply, %{st | panes: List.delete(st.panes, sock)}}
   end
 
-  # the tree shown in the map's place, or the map again
+  # What the table saved a moment ago is read before anything is done to the map: an event
+  # writes every file anew, and would write over it. `shown` alone looks for that itself,
+  # and a selection changes nothing.
   @impl true
-  def handle_cast({:event, %{"on" => "run", "verb" => "tree"}}, st) do
-    st = poll(st)
+  def handle_cast({:event, %{"on" => on} = event}, st) when on in ["shown", "select"], do: event(event, st)
+
+  @impl true
+  def handle_cast({:event, event}, st), do: event(event, poll(st))
+
+  # the tree shown in the map's place, or the map again
+  defp event(%{"on" => "run", "verb" => "tree"}, st) do
     {:noreply, show(%{st | tree: if(st.tree, do: nil, else: []), cell: nil})}
   end
 
   # What the map has goes over what was saved, or is a branch from now on.
-  @impl true
-  def handle_cast({:event, %{"on" => "run", "verb" => "save"}}, st) do
-    st = poll(st)
+  defp event(%{"on" => "run", "verb" => "save"}, st) do
     {:noreply, told(st, FlagHub.Recipe.save(st.model), "saved: #{place(st.model)}")}
   end
 
-  @impl true
-  def handle_cast({:event, %{"on" => "run", "verb" => "branch", "args" => %{"text" => name}}}, st) do
-    {st, name} = {poll(st), String.trim(name)}
+  defp event(%{"on" => "run", "verb" => "branch", "args" => %{"text" => name}}, st) do
+    name = String.trim(name)
 
     case FlagHub.Recipe.branch(st.model, name) do
       :ok -> {:noreply, st |> configure("branch", name) |> told(:ok, "a branch: #{name}")}
@@ -120,16 +126,12 @@ defmodule FlagHub.Server do
   end
 
   # what is not saved is given up
-  @impl true
-  def handle_cast({:event, %{"on" => "run", "verb" => "drop"}}, st) do
-    st = poll(st)
+  defp event(%{"on" => "run", "verb" => "drop"}, st) do
     {:noreply, taken(st, FlagHub.Recipe.over(st.model, st.model.cfg["branch"]), st.model.cfg["branch"], nil, "as it was saved: #{place(st.model)}")}
   end
 
   # every point is settled in what is shown: what is empty may stay so
-  @impl true
-  def handle_cast({:event, %{"on" => "run", "verb" => "done"}}, st) do
-    st = poll(st)
+  defp event(%{"on" => "run", "verb" => "done"}, st) do
     uses = String.split(FlagHub.Model.view(st.model), "+")
     model = Enum.reduce(uses, st.model, &FlagHub.Model.look_at(&2, &1, :all))
     {:noreply, st |> configure("seen", model.cfg["seen"]) |> told(:ok, "done: #{Enum.join(uses, ", ")}")}
@@ -137,9 +139,8 @@ defmodule FlagHub.Server do
 
   # To a point of the tree: a branch, or a view of the trunk. From one to the other only
   # with nothing unsaved, for that would be gone.
-  @impl true
-  def handle_cast({:event, %{"on" => "run", "verb" => "go", "args" => %{"text" => asked}}}, st) do
-    {st, asked} = {poll(st), String.trim(asked)}
+  defp event(%{"on" => "run", "verb" => "go", "args" => %{"text" => asked}}, st) do
+    asked = String.trim(asked)
     # (`plain` has no picture of its own: `map` draws it)
     view = FlagHub.Uses.view(if(asked == "plain", do: "map", else: asked))
     lack = FlagHub.Uses.lacks()[asked]
@@ -154,9 +155,8 @@ defmodule FlagHub.Server do
   end
 
   # what a reflected file has, to go on from; it is over nothing until it is saved
-  @impl true
-  def handle_cast({:event, %{"on" => "run", "verb" => "take", "args" => %{"text" => id}}}, st) do
-    {st, id} = {poll(st), String.trim(id)}
+  defp event(%{"on" => "run", "verb" => "take", "args" => %{"text" => id}}, st) do
+    id = String.trim(id)
 
     with :ok <- all_saved(st), {:ok, state} <- FlagHub.Recipe.file(st.model, id) do
       {:noreply, taken(st, {:ok, state}, st.model.cfg["branch"], nil, "from the file of #{id}, not saved: `save`, `branch NAME` or `drop`")}
@@ -165,61 +165,51 @@ defmodule FlagHub.Server do
     end
   end
 
-  @impl true
-  def handle_cast({:event, %{"on" => "reflected", "path" => path}}, st) do
+  defp event(%{"on" => "reflected", "path" => path}, st) do
     with {:error, why} <- FlagHub.Recipe.reflected(st.model, path), do: Logger.warning("flag-hub: #{why}")
     {:noreply, st}
   end
 
   # The tree is only looked at: a point selected, or its row in the table (Shift+Right),
   # is put on the clip; the second goes to the command line, too.
-  @impl true
-  def handle_cast({:event, %{"pane" => "map", "on" => "select", "id" => id}}, %{tree: [_ | _]} = st) do
+  defp event(%{"pane" => "map", "on" => "select", "id" => id}, %{tree: [_ | _]} = st) do
     tell(st, %{"pane" => "table", "on" => "select", "id" => id})
     {:noreply, clip(st, id, false)}
   end
 
-  @impl true
-  def handle_cast({:event, %{"on" => "cell.open", "id" => id} = event}, %{tree: [_ | _]} = st), do: {:noreply, clip(st, id, true, event["column"])}
+  defp event(%{"on" => "cell.open", "id" => id} = event, %{tree: [_ | _]} = st), do: {:noreply, clip(st, id, true, event["column"])}
 
-  @impl true
-  def handle_cast({:event, %{"on" => "shown"}}, %{tree: [_ | _]} = st), do: {:noreply, st}
+  defp event(%{"on" => "shown"}, %{tree: [_ | _]} = st), do: {:noreply, st}
 
-  @impl true
-  def handle_cast({:event, %{"on" => on} = event}, %{tree: [_ | _]} = st) when on != "run" or :erlang.map_get("verb", event) != "view" do
+  defp event(%{"on" => on} = event, %{tree: [_ | _]} = st) when on != "run" or :erlang.map_get("verb", event) != "view" do
     say(st, "this is the tree, only looked at: `tree` shows the map again", [])
     {:noreply, st}
   end
 
-  @impl true
-  def handle_cast({:event, %{"on" => "run", "verb" => "view", "args" => %{"view" => asked}}}, st) do
+  defp event(%{"on" => "run", "verb" => "view", "args" => %{"view" => asked}}, st) do
     case FlagHub.Uses.view(asked) do
       nil ->
         Logger.info("flag-hub: no view #{inspect(asked)}")
         {:noreply, st}
 
       view ->
-        # what the table saved a moment ago is read first; then its next file is made
-        {:noreply, open(%{poll(st) | tree: nil}, view)}
+        {:noreply, open(%{st | tree: nil}, view)}
     end
   end
 
-  @impl true
-  def handle_cast({:event, %{"on" => "run", "verb" => "guide", "args" => %{"lattice" => l}}}, st)
+  defp event(%{"on" => "run", "verb" => "guide", "args" => %{"lattice" => l}}, st)
       when is_binary(l) do
     {:noreply, configure(st, "lattice", l)}
   end
 
   # the cell size `fit` found, in the window where the labels are measured
-  @impl true
-  def handle_cast({:event, %{"on" => "run", "verb" => "cell", "args" => %{"cell" => [w, h]}}}, st)
+  defp event(%{"on" => "run", "verb" => "cell", "args" => %{"cell" => [w, h]}}, st)
       when is_number(w) and is_number(h) and w >= 8 and h >= 8 do
     {:noreply, configure(st, "cell", [w, h])}
   end
 
   # new places for many nodes at once, computed in the window
-  @impl true
-  def handle_cast({:event, %{"on" => "run", "verb" => "place", "args" => %{"at" => at} = args}}, st)
+  defp event(%{"on" => "run", "verb" => "place", "args" => %{"at" => at} = args}, st)
       when is_map(at) do
     Logger.info("flag-hub: place #{map_size(at)} nodes")
     from = args["from"] || %{}
@@ -228,8 +218,7 @@ defmodule FlagHub.Server do
   end
 
   # done, or refused with the rows to look at: either way the map says so
-  @impl true
-  def handle_cast({:event, %{"on" => "run", "verb" => "sort"}}, st) do
+  defp event(%{"on" => "run", "verb" => "sort"}, st) do
     case FlagHub.Model.sort(st.model) do
       {:ok, model, names} ->
         same = model == st.model
@@ -247,8 +236,7 @@ defmodule FlagHub.Server do
   end
 
   # a new node: the hub names it, and tells both panes which it is
-  @impl true
-  def handle_cast({:event, %{"on" => "node.add", "at" => at}}, st) do
+  defp event(%{"on" => "node.add", "at" => at}, st) do
     case FlagHub.Model.add_node(st.model, at) do
       nil ->
         Logger.info("flag-hub: no node added")
@@ -262,8 +250,7 @@ defmodule FlagHub.Server do
   end
 
   # a new arrow: the table goes to its row; the map stays with its node
-  @impl true
-  def handle_cast({:event, %{"on" => "arc.add", "from" => from, "to" => to}}, st) do
+  defp event(%{"on" => "arc.add", "from" => from, "to" => to}, st) do
     case FlagHub.Model.add_arc(st.model, from, to) do
       nil ->
         Logger.info("flag-hub: no arrow added")
@@ -277,8 +264,7 @@ defmodule FlagHub.Server do
   end
 
   # rows deleted, on the map or in the table: arrows, and nodes with their arrows
-  @impl true
-  def handle_cast({:event, %{"on" => "row.delete", "ids" => ids}}, st) when is_list(ids) do
+  defp event(%{"on" => "row.delete", "ids" => ids}, st) when is_list(ids) do
     case FlagHub.Model.delete(st.model, ids) do
       nil ->
         Logger.info("flag-hub: nothing deleted")
@@ -293,8 +279,7 @@ defmodule FlagHub.Server do
   end
 
   # the last deletion taken back, and the one before it the next time
-  @impl true
-  def handle_cast({:event, %{"on" => "run", "verb" => "undelete"}}, st) do
+  defp event(%{"on" => "run", "verb" => "undelete"}, st) do
     case {FlagHub.Uses.rows?(FlagHub.Model.view(st.model)), st.deleted} do
       {true, [{former, gone} | before]} ->
         st = commit(%{st | deleted: before}, FlagHub.Model.restore(st.model, former, gone))
@@ -313,8 +298,7 @@ defmodule FlagHub.Server do
 
   # what the window computed of the map it was sent: it goes to the table's files. One
   # that was saved since, and not yet read, is left: another word follows it.
-  @impl true
-  def handle_cast({:event, %{"on" => "shown", "view" => view, "rows" => rows}}, st) when is_map(rows) do
+  defp event(%{"on" => "shown", "view" => view, "rows" => rows}, st) when is_map(rows) do
     if view == FlagHub.Model.view(st.model) do
       model = FlagHub.Model.draw(st.model, rows)
 
@@ -332,14 +316,12 @@ defmodule FlagHub.Server do
   end
 
   # a node picked on the map: the table puts its cursor on the row
-  @impl true
-  def handle_cast({:event, %{"pane" => "map", "on" => "select", "id" => id}}, st) do
+  defp event(%{"pane" => "map", "on" => "select", "id" => id}, st) do
     tell(st, %{"pane" => "table", "on" => "select", "id" => id})
     {:noreply, st}
   end
 
-  @impl true
-  def handle_cast({:event, %{"on" => "cell.open", "id" => id, "column" => column}}, st) do
+  defp event(%{"on" => "cell.open", "id" => id, "column" => column}, st) do
     case FlagHub.Dictionary.definition(st.model, id, column) do
       nil ->
         {:noreply, st}
@@ -354,8 +336,7 @@ defmodule FlagHub.Server do
     end
   end
 
-  @impl true
-  def handle_cast({:event, %{"pane" => "dictionary", "on" => on} = event}, st) do
+  defp event(%{"pane" => "dictionary", "on" => on} = event, st) do
     tell_dictionary(st, nil, "table")
 
     case {on, event["value"], st.cell} do
@@ -372,8 +353,7 @@ defmodule FlagHub.Server do
     end
   end
 
-  @impl true
-  def handle_cast({:event, event}, st) do
+  defp event(event, st) do
     case FlagHub.Model.apply(st.model, event) do
       {model, true} ->
         Logger.info("flag-hub: #{event["on"]} #{event["id"]}")

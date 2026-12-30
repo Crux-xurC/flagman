@@ -54,7 +54,7 @@ and the original plan (`The plan`), kept as the record of how we got here.
   provisional seed and a final snap; settle how the circle seed meets the grid snap when `place`
   is built.
 
-## The plan (order agreed with taro)
+## The plan (order agreed with Crux)
 
 JSON throughout. Reuse tezcatl's netlist / matrix *pattern* (`tezcatl …#d-netlist`,
 `#d-matrix-edit`): a graph is a table, edits are pure, another command saves (sha256 `base`
@@ -67,14 +67,14 @@ guard) and renders to SVG.
    grey for now (colour by kind later). Written here rather than taking mermaid's own parser, which
    needs Node and 120 MB; that one served to check it, on real files and generated ones.
 2. **The procedure — add the intermediate objects** (`direct`) — **done**: `haskell/`
-   (`flag-direct`, `Flagman.Direct`; since then the window's, `window/src/direct.rs`), test green. L0 JSON → directed L0 JSON. It **reifies**
+   (`flag-direct`, `Flagman.Direct`; since then the window's, `window/src/direct.rs`), test green. What follows is how it was then: now it is a view, and makes no rows (`ptopmap.md#d-views`). L0 JSON → directed L0 JSON. It **reifies**
    each arc `(A,B)` into a derived relation node `r` (`A→r→B`), **merges** relations that
    converge on a node behind a derived merge node, and marks every node it makes `derived`. Ids
    are minted from the endpoints (`A_B`, `B_merge`, with a numeric suffix on a clash), so it is a
    pure function of its input. `Node` gained a `derived` field and L0 gained `FromJSON`/`decodeL0`
    so `flag-import | flag-direct` is a JSON pipeline.
-   - **Containment is a connection** (decided with taro): a source node's `within: P` is emitted
-     as a bare arc `P → child` (the parent's inclusion morphism, `d-containment-morphism`), kept
+   - **Containment is a connection** (decided with Crux): a source node's `within: P` is emitted
+     as a bare arc `P → child` (`d-containment-morphism`), kept
      unreified and unmerged. As one of `P`'s arcs it takes a ring slot, so `place` can seat the
      children around `P` by the same ring-split-into-N. (The source is now an arrow's row marked `in`.) References are **validated** (a dangling `within` errors); a derived
      node **inherits** a parent only when its two neighbours agree, as a drawing hint (no arc).
@@ -84,7 +84,7 @@ guard) and renders to SVG.
 3. `place` (grid lattice first) + `fit` → the placed map — **done** (the window; the arcs' routes, `fit`'s other half, are still
    straight lines). The output SVG is produced by `reflect`
    (a versioned snapshot), not a Haskell renderer.
-   - **`place` is staged** (agreed with taro). First seat only the **mermaid-known** nodes
+   - **`place` is staged** (agreed with Crux). First seat only the **mermaid-known** nodes
      (`derived = false`): a parent's children go **equidistant on its circle** (the
      ring-split-into-N, `ptopmap.md#d-uniform-node`) — a provisional seed, so equidistant is
      enough. **Then**, in a following stage, seat the **derived connection objects** (the relation
@@ -101,8 +101,8 @@ below — the authoritative snapshot.**
 
 State: flagman is its own git repo with
 
-- the **Haskell engine** (`haskell/`): `flag-direct undirect` (a former directed store → L0). The importer is
-  `abstract-nonsense` since 2026-12-30, in [haskell_svgs](https://github.com/Crux-xurC/haskell_svgs), an input of the flake;
+- the **Haskell programs**, in [haskell_svgs](https://github.com/Crux-xurC/haskell_svgs), an input of the flake: `abstract-nonsense` (the importer), `recipe`,
+  and `undirect` (a former directed store → its source). There is no Haskell in this repository any more;
 - the **Rust window** (`window/`, `flagman-window`, gtk4-rs): one GTK4 window with the five panes
   laid out by the skin's split tree (nested `gtk::Paned`). The **map** pane draws the scene with
   cairo (grid, containment regions, directed arcs with ticks, node glyphs); the **table** pane is
@@ -129,7 +129,7 @@ State: flagman is its own git repo with
   the repo. Override with `$FLAGMAN_NODES` / `$FLAGMAN_MAP`; the font with `$FLAGMAN_FONT`. The
   map config is saved beside the rows as `orders.map.json`, by the hub, on a guide or cell change. Delete the rows' working copy to reset both,
   and the movement log;
-- the **hub** (`hub/`, `flag_hub`, Elixir/OTP, no deps): a small flagman hub — chosen with taro
+- the **hub** (`hub/`, `flag_hub`, Elixir/OTP, no deps): a small flagman hub — chosen with Crux
   over reusing tezcatlipoca's bus now. It listens on a Unix socket (`$FLAGMAN_HUB`, else
   `$TMPDIR/flagman.sock`), speaks newline-delimited JSON (the pane contract of `ui.md`), reads the
   same canonical store, and on connect sends the map pane its `def`. It keeps the connected panes
@@ -141,7 +141,7 @@ State: flagman is its own git repo with
 - a `flake.nix` pinned to `~/my_app`'s nixpkgs rev (shared GHC toolchain, no fresh download) with
   three dev shells: `default` (Haskell: cabal, HLS), `window` (Rust + the GTK4 stack mirrored from
   tezcatlipoca, plus visidata and tmux for the table) and `hub` (Elixir). **Packages**
-  (`nix build .#hub`, `.#window`, `.#engine`; the default is the app: launcher, desktop entry, icon):
+  (`nix build .#hub`, `.#window`; the default is the app: launcher, desktop entry, icon):
   the hub is an escript with the example compiled in, the window has VisiData and tmux on its PATH.
   Their tests run in the build.
   The **window starts its hub** (`window/src/hub.rs`)
@@ -167,7 +167,7 @@ The **button** pane (`2.1.1`, was `command`) carries map-level commands (`D-butt
   click, the marked nodes ringed red;
 - `grid` / `concentric` — `run {verb: "guide", args: {lattice}}`; the hub sets `cfg.lattice` and
   broadcasts. On **concentric** the window sizes the guide from the object count — `short = N + 2`
-  rings, `short` dots each (decided with taro) — and draws the rings and dots (`guide.rs`). No node moves, and `m` / `c` work on
+  rings, `short` dots each (decided with Crux) — and draws the rings and dots (`guide.rs`). No node moves, and `m` / `c` work on
   either guide: `at` is in cells on both, `c` goes to the guide's nearest point. The cell is square on
   the rings, so that they are round;
 - `place: all nodes on the guide` — a new `at` for every node, by structure (rings) or by neighbours
@@ -211,5 +211,5 @@ between the same two: then they are bent as little as will do (`window/src/route
 its text, a second head and a thick line are drawn. A region has its container's label for a title and
 holds the text of its nodes. A long id or label is broken into lines.
 Still to come: a sequence of commands in the catalog; honeycomb; adding words from the dictionary
-pane. Rows are deleted in the table, not on the map (taro). The hub carries an arc's `dash` / `head` onto
+pane. Rows are deleted in the table, not on the map (Crux). The hub carries an arc's `dash` / `head` onto
 the two arcs it is reified into (what leaves a merge node is shared, so it takes the defaults); `reflect` is window-local (the hub does not own the versions store yet).

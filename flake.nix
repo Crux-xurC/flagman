@@ -1,12 +1,12 @@
 {
-  description = "flagman — a PtoPmap editor (a Haskell engine, an Elixir hub, a GTK window)";
+  description = "flagman — a PtoPmap editor (an Elixir hub, a GTK window, Haskell programs)";
 
   # Pinned to the same nixpkgs rev as ~/my_app's flake, so flagman reuses the
   # GHC toolchain and Haskell deps already in the nix store (no fresh ~5GB
   # download). Bump both together when updating.
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/6201e203d09599479a3b3450ed24fa81537ebc4e";
 
-  # abstract-nonsense, which `import` calls, and recipe, which the hub runs
+  # abstract-nonsense, which `import` calls; recipe and undirect, which the hub runs
   inputs.haskell-svgs = {
     url = "github:Crux-xurC/haskell_svgs";
     inputs.nixpkgs.follows = "nixpkgs";
@@ -16,14 +16,6 @@
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
-      hp = pkgs.haskellPackages;
-
-      # The engine: `flag-direct undirect` (callCabal2nix, as self_tools).
-      flagmanHs = hp.callCabal2nix "flagman" (pkgs.lib.fileset.toSource {
-        root = ./haskell;
-        fileset = pkgs.lib.fileset.unions
-          (map (f: ./haskell + "/${f}") [ "flagman.cabal" "src" "app" "test" ]);
-      }) { };
 
       # What the Rust window (window/) links to, mirrored from tezcatlipoca's
       # proven set (librsvg and vte are themselves crates of it).
@@ -32,10 +24,9 @@
         pkgs.libxml2 pkgs.freetype pkgs.harfbuzz pkgs.librsvg
       ];
 
-      engine = pkgs.haskell.lib.justStaticExecutables flagmanHs;
       svgs = haskell-svgs.packages.${system}.default;
 
-      # The hub as one file, run by Erlang; flag-direct and recipe on its PATH. The example
+      # The hub as one file, run by Erlang; recipe and undirect on its PATH. The example
       # map is compiled in, so its source comes along.
       hub = pkgs.stdenv.mkDerivation {
         pname = "flagman-hub";
@@ -45,7 +36,7 @@
           fileset = pkgs.lib.fileset.unions
             [ ./hub/mix.exs ./hub/lib ./hub/test ./window/examples ./window/uses.json ./window/tree.look.json ];
         };
-        nativeBuildInputs = [ pkgs.elixir pkgs.makeWrapper engine svgs ];
+        nativeBuildInputs = [ pkgs.elixir pkgs.makeWrapper svgs ];
         buildInputs = [ pkgs.erlang ]; # the escript's interpreter
         LANG = "C.UTF-8";
         configurePhase = ''
@@ -59,7 +50,7 @@
           install -Dm755 flagman-hub $out/bin/flagman-hub
         '';
         postFixup = ''
-          wrapProgram $out/bin/flagman-hub --prefix PATH : ${pkgs.lib.makeBinPath [ engine svgs ]}
+          wrapProgram $out/bin/flagman-hub --prefix PATH : ${pkgs.lib.makeBinPath [ svgs ]}
         '';
       };
 
@@ -120,7 +111,7 @@
 
       app = pkgs.symlinkJoin {
         name = "flagman-0.1.0";
-        paths = [ launcher desktop engine ];
+        paths = [ launcher desktop ];
         postBuild = ''
           install -Dm644 ${./packaging/icon.svg} \
             $out/share/icons/hicolor/scalable/apps/org.flagman.Window.svg
@@ -130,22 +121,19 @@
     in
     {
       packages.${system} = {
-        inherit engine hub window;
+        inherit hub window;
         flagman = app;
         default = app;
       };
 
-      devShells.${system} = {
-        # nix develop: cabal build / cabal test, deps (aeson, text …) from nixpkgs.
-        default = hp.shellFor {
-          packages = _: [ flagmanHs ];
-          nativeBuildInputs = [ pkgs.cabal-install hp.haskell-language-server ];
-        };
+      devShells.${system} = rec {
+        # nix develop: all that the window and the hub need.
+        default = window;
 
         # nix develop .#hub -c mix run --no-halt — the flagman hub (hub/).
-        # flag-direct and recipe on PATH: the hub runs them.
+        # recipe and undirect on PATH: the hub runs them.
         hub = pkgs.mkShell {
-          packages = [ pkgs.elixir engine svgs ];
+          packages = [ pkgs.elixir svgs ];
         };
 
         # nix develop .#window -c cargo run — the GTK4 window (window/).
@@ -155,9 +143,9 @@
           nativeBuildInputs = [ pkgs.pkg-config pkgs.wrapGAppsHook4 ];
           buildInputs = windowLibs;
           # cargo/rustc build it; visidata + tmux are the table pane's program;
-          # elixir + the engine run the hub, which the window starts.
+          # elixir + svgs run the hub, which the window starts.
           packages = [
-            pkgs.elixir engine svgs
+            pkgs.elixir svgs
             pkgs.cargo pkgs.rustc pkgs.clippy pkgs.rust-analyzer
             pkgs.visidata pkgs.tmux
           ];

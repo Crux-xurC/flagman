@@ -2,10 +2,10 @@
 
 flagman turns a **mermaid diagram (or JSON) into a readable point-to-point map** — an SVG you
 can zoom, rearrange and edit — kept beside the **source JSON it is generated from**. Every
-element is a node of one size: data, the relations between them, their junctions and their
-containments are all nodes, wired to one another.
+row is an arrow, and a node is the arrow from itself to itself; nodes are drawn at one size, and in the
+view `direct` the relations between them and their junctions are drawn as points, too.
 
-Early and under construction, but the pipeline (import → direct → place → fit), an interactive
+Early and under construction, but the pipeline (import → place → fit → draw), an interactive
 GTK window, an Elixir hub and a VisiData table already work end to end. See **Status**.
 
 The name is from the *flag manifold*; `flag` keeps a fresh initial.
@@ -25,7 +25,6 @@ Needs [Nix](https://nixos.org) with flakes.
   `view: icon`, `Shift+→` on a cell of the column `icon` offers them. None come with flagman.
 - **Another map**: set `FLAGMAN_NODES` (and `FLAGMAN_MAP`) to its files. Each map has a window, a hub and
   a table of its own.
-- **The engine's tests**: `nix develop .#default -c bash -c 'cd haskell && cabal test'`
 - **The hub's tests**: `nix develop .#hub -c bash -c 'cd hub && mix test --no-start'`
 
 The map is kept in `~/.local/share/flagman/`, whichever way flagman is started.
@@ -33,15 +32,15 @@ The map is kept in `~/.local/share/flagman/`, whichever way flagman is started.
 ## What it does today
 
 - **import** — a mermaid flowchart → a list of its objects and arrows, by `abstract-nonsense` of [haskell_svgs](https://github.com/Crux-xurC/haskell_svgs); `flagman open` makes a map of it.
-- **direct** — reify every edge into a relation node, insert a merge node where relations
-  converge, keep containment as an arc (drawn by the window; the rows stay the map's).
+- **direct** — a view: every relation is drawn as a point, `A → f → B`, and where several arrive at one node, a
+  point where they meet. No row is made: the window draws them, and two columns keep how far each was moved by hand.
 - **place** — lay the nodes on a lattice (a grid, or a concentric guide sized to the map);
   coordinates are computed, not stored.
 - **the window** — a mouse-operable map (click to select, `m` to move, `c` to snap to the
   nearest lattice point, wheel to zoom, middle-drag to pan), a VisiData table over the same
   rows, and map-command buttons (`view: map` / `view: direct`, `grid` / `concentric`, `reflect`).
 - **live, both ways** — a move on the map shows in the table; an edit in the table shows on
-  the map; through the hub, the single writer.
+  the map; the table saves its file, the hub reads it before it writes, and tells every pane.
 - **reflect** — snapshot the current map as a versioned `JSON + SVG` pair.
 - **compare** — lay a reflected version under the live map, with what was added, removed and
   moved (the `versions` dropdown).
@@ -54,13 +53,11 @@ The map is kept in `~/.local/share/flagman/`, whichever way flagman is started.
 
 ## The idea
 
-- **One kind of thing: a node, all the same size.** A relation `f : A → B` is not an edge but
-  a node, drawn `A → (f) → B`. A junction where arcs meet is a node too, and containment of a
-  child in a parent is the parent's *inclusion morphism* — a node's connection. Nothing is a
-  special case; the drawing stays regular. (`docs/ptopmap.md`)
+- **One kind of row: an arrow.** `id`, `from`, `to`; a node is the arrow from itself to itself, and
+  containment is an arrow from the parent to the child, marked `in`. Nodes are drawn at one
+  size; `direct` draws a relation `f : A → B` as a point as well, `A → (f) → B`. (`docs/ptopmap.md`)
 - **Connection is the invariant.** Every node is wired to at least one other — so there is
-  nothing to tell them apart by type. The one non-visual thing a node carries is its
-  *provenance*: was it in the source diagram, or did a transform create it. The diagram (the
+  nothing to tell them apart by type. No transform adds a row: only a person does. The diagram (the
   node ids and the arcs) is what a reflection keeps invariant; the geometry is one realization.
 - **Data is the source; the SVG is a view.** A map is JSON; coordinates, ports and the picture
   are derived from it, and derived again when it changes.
@@ -69,11 +66,11 @@ The map is kept in `~/.local/share/flagman/`, whichever way flagman is started.
 
 ## Three languages, three jobs
 
-- **Haskell** — the engine that takes a former directed map back to its source (the importer is `abstract-nonsense` now). The `Tzp.Tool`
-  pattern of `self_tools`, whose grid-cell maths (`cell`) and staged drawing (`fire`) it builds
-  on. (`haskell/`)
-- **Elixir** — the routing and communication hub: the single writer of the map, the seam
-  between the window's panes, and where the pipeline is orchestrated. (`hub/`)
+- **Haskell** — pure transforms of data, as programs of their own in another repository,
+  [haskell_svgs](https://github.com/Crux-xurC/haskell_svgs). Called from here are `abstract-nonsense` (a diagram's file → the list of its objects),
+  `recipe` (what is saved of a map, and the tree of it) and `undirect` (a store from before the views → its source); `flow` is to be.
+- **Elixir** — the hub: it holds the map, settles between what the table saved and what is done on the
+  map, and is the seam between the window's panes. (`hub/`)
 - **Rust** — the window (GTK4): the interactive map, the table and the panes, drawn fresh and
   reflected live. It also does `place` / `fit` — the geometry, where it is drawn. (`window/`)
 

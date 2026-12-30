@@ -41,7 +41,7 @@
       "color": { "for": "row" }
     },
     "shown": {} },
-  { "name": "direct", "on": "map", "rows": "fixed", "needs": ["flag-direct"],
+  { "name": "direct", "on": "map", "rows": "fixed",
     "columns": {
       "node":  { "for": "relation", "as": "shift" },
       "merge": { "for": "merged",   "as": "shift" }

@@ -35,6 +35,7 @@ It is **a person's reading of a diagram, not a source of truth** about the progr
 | **Many people on one map, or a map over a network** | One window and one hub for a map, on a Unix socket of the user's | — |
 | **Safety against hostile files** | An SVG is read by librsvg, which loads nothing from outside the file; there is no wall beyond that | Import files that you would open anyway |
 | **Backup, and undo for all** | There is no history: `drop` goes back to the last `save` and no further; the last deletions and the last `place` can be undone while the hub runs; the last 8 versions are kept, all beside the map or above it: with the folder they are gone | `save` often; copy the folder |
+| **Two edits at the same instant.** The files are not locked | A save that falls in the few milliseconds in which the hub writes, or the plain map's file changed by a program within 400 ms of a save in the table, may be written over | Look at the cell; type it again |
 | **Joining, renaming or deleting a branch** | Not done. What the trunk gets, a branch has, but for what it changed itself; that the two differ there is not said | Go to one, and do the other's edits again |
 | **Maps copied by hand** | A copy of a map's files has the same id, so the same recipe | Take `map_id` out of the copy's `*.map.json` |
 | **Platforms** | Linux x86_64 with Nix, GTK 4. Nothing else is tried | — |
@@ -44,7 +45,7 @@ It is **a person's reading of a diagram, not a source of truth** about the progr
 | Promise | Watched by |
 |---|---|
 | A map is JSON lines, one row an arrow; a node is the arrow from itself to itself. `id`, `from`, `to` alone are the plain map; every other column belongs to a use | the hub's tests |
-| The hub is the only writer. A change on the map shows in the table, and one in the table on the map | the hub's tests |
+| The table and the hub both write, and the hub settles between them (`bus.md#two-writers`): a change on the map shows in the table, one in the table on the map, and a cell saved in the table is kept by whatever is done next on the map | the hub's tests |
 | A use adds columns and takes nothing away; an empty cell stays empty, and what is computed ends in `_` and is not read back | the hub's tests |
 | `flagman import` only reads the source; a file with a mistake in it leaves its last good import as it was | the window's tests; by hand |
 | `flagman open NAME` opens an import as a map of its own, its nodes where the SVG has them, every column kept. It is made once, and no later import touches it | the window's tests; by hand, 55 nodes |

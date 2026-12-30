@@ -17,12 +17,12 @@
 
 | Language | Job | What already exists |
 |---|---|---|
-| **Haskell** | the transform engine up to the graph: import (mermaid/JSON → L0). `direct`, `place` and `fit` moved to the window, where the geometry meets the drawing (`#d-circle-primitive`) | `self_tools`' `Tzp.Tool` (a resident line protocol). `cell` (grid maths) and `fire` (staged drawing; arcs keep their *answers*, not coordinates). |
+| **Haskell** | pure transforms of data, as programs called by a command: `abstract-nonsense` (a diagram's file → the object list), `recipe` (what is saved, and its tree), `undirect` (a store from before the views → its source), later `flow`. All are in [haskell_svgs](https://github.com/Crux-xurC/haskell_svgs), none here. `direct`, `place` and `fit` are the window's (`#d-circle-primitive`) | `self_tools`' `Tzp.Tool` (a resident line protocol). `cell` (grid maths) and `fire` (staged drawing; arcs keep their *answers*, not coordinates). |
 | **Elixir** | the routing/comms hub: carry changes between the SVG, the table and the dictionary; be the seam to tezcatlipoca | tezcatlipoca's bus. `tools.ex` calls tools by `resident`/`oneshot`/`server`, expanding a `path` parameter whole. |
 | **Rust** | the window (option A: one window, panes as widgets): `map` is flagman's own interactive drawing, `table`/`dictionary`/`command` are widgets, `dialogue` is a VTE on the engine; live reflection. It also does **`place` / `fit`** — the circle/ring geometry primitive (`#d-circle-primitive`) and the lattice — since placement is interactive and SVG-facing, done where it is drawn | GTK4 + librsvg + VTE; the split layout is borrowed from tezcatlipoca, the rendering is new (`ui.md`). **The genuinely new part.** |
 
-The map has a single writer — the hub; views follow it, as `grid.ex` is the one writer of a
-canvas's objects in tezcatlipoca.
+The rows' files have two writers, the table (VisiData saves its file) and the hub, which settles between
+them (`bus.md#two-writers`). All else of a map, and its recipe, the hub alone writes.
 
 ## What already exists — build on it, not from nothing  {#existing}
 
@@ -68,12 +68,12 @@ canvas's objects in tezcatlipoca.
 | `D-recipe` | what is edited is provisional; `save` and `branch` put only what each use adds in one file for all maps, by the map's id; the tree of it is computed and only looked at, and a row's command goes to the command line by the hub's own clip | `bus.md#d-recipe`, `ui.md#clip` |
 | `D-back` | what a use's picture means for the map below is chosen by named functions (`back`), and asked for, not done by itself (`flow`; not in the window yet) | `ptopmap.md#d-back` |
 | `D-candidates` | uses are cut small and stacked, each listed with what it needs; `text` on `name`, then `shape` over it; `uid` on `name`, then `icon` over it (`shape` decided, not built) | `ptopmap.md#d-candidates` |
-| `D-uniform-node` | one node kind, one size; relations and merges are nodes | `ptopmap.md#d-uniform-node` |
+| `D-uniform-node` | one node kind, one size; relations and merges are points in `direct`, not rows | `ptopmap.md#d-uniform-node` |
 | `D-connection-invariant` | every node wired; no type needed | `ptopmap.md#d-connection-invariant` |
-| `D-containment-morphism` | containment is an inclusion morphism = an arrow, marked `in` | `ptopmap.md#d-containment-morphism` |
-| `D-provenance` | a node carries source/derived, not a type | `ptopmap.md#d-provenance` |
-| `D-pipeline` | import → direct → place → fit | `ptopmap.md#d-pipeline` |
-| `D-three-languages` | Haskell engine / Elixir hub / Rust window | this file, above |
+| `D-containment-morphism` | containment is an arrow, parent → child, marked `in` | `ptopmap.md#d-containment-morphism` |
+| `D-provenance` | no transform makes a row, so none is marked `derived`, but in a store from before the views | `ptopmap.md#d-provenance` |
+| `D-pipeline` | import → place → fit → draw; `direct` is a view | `ptopmap.md#d-pipeline` |
+| `D-three-languages` | Haskell transforms (haskell_svgs) / Elixir hub / Rust window | this file, above |
 | `D-reuse-substrate` | the engine and hub reuse self_tools and the tezcatlipoca bus | `#existing` |
 | `D-interop-path-command` | interop is the bus's path + command, not direct file writes | `#existing` |
 | `D-window-one` | one Rust window (option A), the five panes as widgets | `ui.md` |
@@ -107,7 +107,7 @@ Seating a node's arcs around its circle is split into two small pieces:
   circle (equidistant, angle `2π·k/N` with an offset). Provisional, so equidistant is enough.
 
 Both are written in **Rust**, not Haskell: the ring is foundational and maps straight onto what
-the renderer draws (SVG coordinates), so it belongs next to the drawing. With taro, `place` (and
+the renderer draws (SVG coordinates), so it belongs next to the drawing. With Crux, `place` (and
 `fit`) as a whole moved to the window for the same reason — placement is interactive — so there is
 no cross-language call to make. Done in `window/src/place.rs`: nodes that carry an `at` are kept,
 the rest are placed (children on a ring around their parent, others at the average of their placed
