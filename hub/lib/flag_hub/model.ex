@@ -41,7 +41,8 @@ defmodule FlagHub.Model do
     mixed = not File.exists?(view_path("color"))
     was = Uses.view(stored["view"])
     view = if mixed, do: Uses.view("color+" <> (was || "map")), else: was || "color"
-    cfg = Map.put(stored, "view", view)
+    # (a map with no id was never saved: nothing of it is begun)
+    cfg = Map.merge(%{"map_id" => new_id(), "branch" => "", "seen" => %{}}, Map.put(stored, "view", view))
     rows = based(parse_nodes(raw), view)
     model = %{cfg: Map.put(cfg, "arcs", []), nodes: [], activity: read_activity(), given: %{}, drawn: %{}}
 
@@ -98,6 +99,9 @@ defmodule FlagHub.Model do
       _ -> rows
     end
   end
+
+  # four letters and digits, none taken for another
+  defp new_id, do: for(_ <- 1..4, into: "", do: <<Enum.random(~c"abcdefghjkmnpqrstuvwxyz23456789")>>)
 
   defp written_at(path) do
     case File.stat(path, time: :posix) do
@@ -182,27 +186,50 @@ defmodule FlagHub.Model do
     end
   end
 
-  # --- the tree of what was done (docs/bus.md#d-tree) ---------------------------
+  # --- provisional, and saved (docs/bus.md#d-recipe) ----------------------------
 
-  @doc "What the map has now, for a point of the tree: every row with what every use gave."
-  def state(model),
-    do: %{"rows" => for(r <- rows(model), do: Map.merge(r, model.given[r["id"]] || %{})), "sorted" => model.cfg["sorted"] || []}
+  @doc "What the map has now, as it is saved: every row with what every use gave, what was looked at, the cells."
+  def state(model) do
+    rows = for r <- rows(model), do: Map.merge(r, model.given[r["id"]] || %{})
+    %{"rows" => rows, "seen" => model.cfg["seen"], "with" => Map.take(model.cfg, ["cell", "lattice"]), "sorted" => model.cfg["sorted"] || []}
+  end
 
   @doc """
-  The map as it was. A number given since is not used again, and the moves logged stay:
-  going back is none.
+  The map as it was saved. A number given since is not used again, the moves logged stay,
+  and a use that was opened stays opened.
   """
-  def back_to(model, %{"rows" => rows} = state),
-    do: put_in(take_rows(%{model | given: %{}}, rows).cfg["sorted"], state["sorted"] || [])
+  def back_to(model, %{"rows" => rows} = state) do
+    model = take_rows(%{model | given: %{}}, rows)
+    opened = Map.new(model.cfg["seen"], fn {use, _} -> {use, []} end)
+    cfg = Map.merge(model.cfg, Map.take(state["with"] || %{}, ["cell", "lattice"]))
+    %{model | cfg: Map.merge(cfg, %{"sorted" => state["sorted"] || [], "seen" => Map.merge(opened, state["seen"] || %{})})}
+  end
 
-  @colours %{"add" => "green", "delete" => "amber", "move" => "blue", "place" => "blue"}
+  @doc "These uses were opened, or something was decided in them: they are begun."
+  def begin(model, uses), do: update_in(model.cfg["seen"], &Map.merge(Map.new(uses, fn u -> {u, []} end), &1))
+
+  @doc "The uses whose columns differ in two states of the map."
+  def decided(old, new) do
+    by = fn model -> Map.new(state(model)["rows"], &{&1["id"], Map.reject(&1, fn {_, v} -> blank?(v) end)}) end
+    {was, is} = {by.(old), by.(new)}
+
+    if was == is do
+      []
+    else
+      for({id, r} <- is, o = was[id] || %{}, o != r, c <- Map.keys(Map.merge(o, r)), c not in ["id", "from", "to"], o[c] != r[c], do: Uses.owner(c)) |> Enum.uniq()
+    end
+  end
+
+  @doc "These points were looked at in a use, and may be left empty; `:all` of them."
+  def look_at(model, use, :all), do: look_at(model, use, for(n <- model.nodes, do: n["id"]))
+  def look_at(model, use, ids), do: update_in(model.cfg["seen"], &Map.update(&1, use, ids, fn was -> Enum.uniq(was ++ ids) end))
 
   @doc "The message that shows the tree in the map's pane: a map like another, only looked at."
   def tree_message(model, tree, rev) do
     {points, arrows} = Enum.split_with(tree, &(&1["from"] == &1["to"]))
-    nodes = for p <- points, do: %{"id" => p["id"], "at" => p["at_"], "label" => p["what_"], "color" => @colours[p["verb"]] || "grey"}
+    nodes = for p <- points, do: %{"id" => p["id"], "at" => p["at_"], "label" => p["what_"], "color" => p["color"], "icon" => p["icon"]}
     here = Enum.find_value(points, &(&1["here"] == true && &1["id"]))
-    def_ = %{"name" => model.cfg["name"], "lattice" => "grid", "view" => "tree", "cell" => [170, 72], "sorted" => model.cfg["sorted"] || []}
+    def_ = %{"name" => model.cfg["name"], "lattice" => "grid", "view" => "tree", "cell" => [116, 72], "sorted" => model.cfg["sorted"] || []}
     def_ = Map.merge(def_, %{"nodes" => nodes, "arcs" => for(a <- arrows, do: Map.take(a, ["id", "from", "to"])), "here" => here})
     files = model |> views() |> Map.new(&{&1, view_path(&1)}) |> Map.put("tree", tree_path())
     %{"pane" => "map", "rev" => rev, "def" => def_, "can" => ["select"], "files" => files}
@@ -481,6 +508,7 @@ defmodule FlagHub.Model do
     entry = %{"time" => System.os_time(:millisecond), "names" => names}
     cfg = if names == %{}, do: cfg, else: Map.update(cfg, "sorted", [entry], &(&1 ++ [entry]))
 
+    cfg = Map.update!(cfg, "seen", &Map.new(&1, fn {use, ids} -> {use, for(id <- ids, do: names[id] || id)} end))
     model = %{model | nodes: nodes, activity: Enum.map(moves, &call.(&1, ["id"])), cfg: cfg, given: given, drawn: Map.new(model.drawn, fn {id, v} -> {name(names, id), v} end)}
     put_in(model.cfg["last"], last_used(model, for(r <- nodes ++ arcs, do: r["id"])))
   end
@@ -511,7 +539,7 @@ defmodule FlagHub.Model do
     moves = Enum.filter(model.activity, &((&1["view"] || "map") in uses))
     arcs = for a <- shown.arcs, do: Map.new(a, &look/1)
     def_ = Map.merge(model.cfg, %{"view" => shown.view, "arcs" => arcs, "nodes" => shown.nodes, "activity" => moves})
-    def_ = Map.drop(def_, ["last"])
+    def_ = Map.drop(def_, ["last", "seen", "branch"])
     # (`sorted` goes along: the window reads a former version by it)
     can = if Uses.rows?(shown.view), do: ["node.move", "node.add", "arc.add", "row.delete", "select"], else: ["node.move", "select"]
     # the table shows the file of what the map shows
@@ -810,7 +838,7 @@ defmodule FlagHub.Model do
 
   # Keys in one order, whatever the row: the table takes its columns from the
   # rows, and they must not shift under the cursor when the hub writes.
-  @columns ["id", "from", "to", "name", "what_", "go", "go_", "here", "icon", "label", "color", "at", "at_", "size_", "uid_", "in", "node", "node_at_", "merge", "merge_at_", "derived", "verb", "ids", "view", "time", "times"]
+  @columns ["id", "from", "to", "name", "what_", "go_", "open_", "path", "file_", "state_", "left_", "can_", "why_", "here", "icon", "label", "color", "at", "at_", "size_", "uid_", "in", "node", "node_at_", "merge", "merge_at_", "derived", "use", "also", "branch"]
   defp row_to_raw(row) do
     rest = Enum.sort(Map.keys(row) -- @columns)
     keys = Enum.filter(@columns, &is_map_key(row, &1)) ++ rest
@@ -912,7 +940,7 @@ defmodule FlagHub.Model do
   @doc "The movement log, beside the node rows (`orders.activity.json`)."
   def activity_path, do: beside(nodes_path(), "activity")
 
-  @doc "The tree of what was done (`orders.tree.jsonl`)."
+  @doc "The tree of what was made of the map, for the table (`orders.tree.jsonl`)."
   def tree_path, do: tree_of(nodes_path())
   defp tree_of(nodes), do: String.replace_suffix(beside(nodes, "tree"), ".json", ".jsonl")
 
@@ -939,7 +967,6 @@ defmodule FlagHub.Model do
       File.rm(beside(store, "map"))
       File.rm(beside(store, "activity"))
       File.rm(tree_of(store))
-      File.rm_rf(Path.rootname(tree_of(store)))
       for what <- ["plain" | tl(Uses.names())], do: File.rm(Path.rootname(beside(store, what)) <> ".jsonl")
       File.write!(store, @example_nodes)
     end

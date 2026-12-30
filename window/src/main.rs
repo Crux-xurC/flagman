@@ -114,7 +114,10 @@ struct MapConfig {
     /// the names each `sort` changed, oldest first
     #[serde(default)]
     sorted: Vec<Sorted>,
-    /// in the tree of what was done: the point the map is at
+    /// the map's own, by which its recipe is found; written in what is reflected
+    #[serde(default)]
+    map_id: String,
+    /// in the tree of what was made of the map: the point it is at
     #[serde(default)]
     here: Option<String>,
 }
@@ -262,7 +265,7 @@ struct Cmd {
     args: Option<serde_json::Value>,
     #[serde(default)]
     local: bool,
-    /// it takes a word, so it is only typed: `go j3`
+    /// it takes a word, so it is only typed: `go icon`
     #[serde(default)]
     typed: bool,
 }
@@ -1237,6 +1240,11 @@ impl Ui {
         if self.cfg.is_tree() {
             if other {
                 self.map_view = Some((self.pan, self.zoom));
+                self.show_all(w, h);
+                // all of it, if that can still be read
+                if self.zoom >= 0.6 {
+                    return;
+                }
                 self.zoom = 1.0;
             }
             let Some((x, y)) = self.cfg.here.clone().and_then(|id| self.center(&id)) else { return };
@@ -1778,6 +1786,15 @@ fn draw_graph(ui: &Ui, cr: &Context) {
             draw_uid(cr, c, NODE_R * ui.grown, n, ui.icon_of(n), &ui.font, sel);
             continue;
         }
+        // in the tree what is said begins with the id; the picture says of what kind it is
+        if let Some(picture) = n.icon.as_deref().filter(|_| ui.cfg.is_tree()).and_then(icon::picture) {
+            draw_ring(cr, c, NODE_R, &n.color, sel);
+            let (red, green, blue) = rgb(&n.color);
+            cr.set_source_rgb(red, green, blue);
+            let _ = picture.draw(cr, c, icon::SIZE);
+            draw_under(cr, c, &[(n.label.as_deref().unwrap_or(&n.id), false)], &ui.font);
+            continue;
+        }
         draw_node(cr, ruler.as_ref().unwrap_or(cr), c, &n.color, &n.id, n.label.as_deref(), &ui.font, sel);
     }
     draw_arc_texts(ui, cr, &routes);
@@ -1942,7 +1959,12 @@ fn draw_node(cr: &Context, ruler: &Context, (cx, cy): (f64, f64), color: &str, i
         cr.move_to(cx - w / 2.0, cy + 4.0);
         let _ = cr.show_text(id);
     }
-    for (i, (text, bold)) in under.into_iter().enumerate() {
+    draw_under(cr, (cx, cy), &under, font);
+}
+
+/// Lines of text below a circle, bold or not.
+fn draw_under(cr: &Context, (cx, cy): (f64, f64), under: &[(&str, bool)], font: &str) {
+    for (i, &(text, bold)) in under.iter().enumerate() {
         let (x, y) = (cx - text_width(cr, font, text, bold) / 2.0, cy + NODE_R + LINE * (i + 1) as f64);
         // a rim of the background, so an arc behind does not cross the letters
         cr.move_to(x, y);
@@ -2402,7 +2424,7 @@ fn hint(clip: Option<&str>) -> String {
     }
 }
 
-/// A command that takes a word, as it was typed (`go j3`), with that word.
+/// A command that takes a word, as it was typed (`go icon`), with that word.
 fn typed(catalog: &[Cmd], query: &str) -> Option<Cmd> {
     let (verb, word) = query.trim().split_once(char::is_whitespace)?;
     let mut cmd = catalog.iter().find(|c| c.typed && c.verb == verb.to_lowercase())?.clone();
@@ -3133,6 +3155,7 @@ fn snapshot_json(ui: &Ui) -> String {
         .collect();
     let doc = json!({
         "name": ui.cfg.name,
+        "map_id": ui.cfg.map_id,
         "lattice": ui.cfg.lattice,
         "view": ui.cfg.view,
         "cell": ui.cfg.cell,
@@ -3155,7 +3178,13 @@ fn reflect(ui: &mut Ui) -> Result<PathBuf, String> {
     let jsonp = dir.join(format!("{base}.{seq}.json"));
 
     render_svg(ui, &svg, Page::Usual)?;
+    if !ui.cfg.map_id.is_empty() {
+        let text = std::fs::read_to_string(&svg).map_err(|e| e.to_string())?;
+        std::fs::write(&svg, of_map(&text, &ui.cfg.map_id)).map_err(|e| e.to_string())?;
+    }
     std::fs::write(&jsonp, snapshot_json(ui)).map_err(|e| e.to_string())?;
+    // the hub puts the rows in it, and says in the tree where it is
+    ui.emit(json!({"pane": "map", "on": "reflected", "path": jsonp}));
 
     // FIFO: drop the oldest pairs beyond KEEP_VERSIONS
     let mut seqs = version_seqs(&dir, &base);
@@ -3173,6 +3202,11 @@ fn reflect(ui: &mut Ui) -> Result<PathBuf, String> {
 
 /// The stem of this map's version files: `flagman+<name>`, and `direct` if that is
 /// shown: a version is compared by places, and the other views have the same.
+/// The picture with the map's id on it.
+fn of_map(svg: &str, id: &str) -> String {
+    svg.replacen("<svg ", &format!("<svg data-flagman-map=\"{id}\" "), 1)
+}
+
 fn version_base(ui: &Ui) -> String {
     let safe = |c: char| if c.is_alphanumeric() { c } else { '_' };
     let base = format!("flagman+{}", ui.cfg.name.chars().map(safe).collect::<String>());
@@ -3839,8 +3873,8 @@ mod tests {
     #[test]
     fn a_command_that_takes_a_word_is_typed_with_it() {
         let word = |q: &str| typed(&commands(), q).map(|c| (c.verb, c.args.unwrap()["text"].as_str().unwrap().to_string()));
-        assert_eq!(word(" go  j3 "), Some(("go".into(), "j3".into())));
-        assert_eq!(word("point before the change"), Some(("point".into(), "before the change".into())));
+        assert_eq!(word(" go  icon "), Some(("go".into(), "icon".into())));
+        assert_eq!(word("branch before the change"), Some(("branch".into(), "before the change".into())));
         assert_eq!([word("go"), word("go "), word("view map"), word("gone j3")], [None, None, None, None]);
     }
 
@@ -3869,6 +3903,12 @@ mod tests {
         ui.cfg.view = "map".into();
         ui.turn(true, 600.0, 400.0);
         assert_eq!((ui.pan, ui.zoom, ui.map_view), ((7.0, 9.0), 0.5, None));
+    }
+
+    #[test]
+    fn a_reflected_picture_says_of_which_map_it_is() {
+        let svg = "<?xml version=\"1.0\"?>\n<svg width=\"9\"><svg x=\"1\"/></svg>";
+        assert_eq!(of_map(svg, "k3f9"), "<?xml version=\"1.0\"?>\n<svg data-flagman-map=\"k3f9\" width=\"9\"><svg x=\"1\"/></svg>");
     }
 
     #[test]

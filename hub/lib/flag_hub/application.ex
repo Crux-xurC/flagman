@@ -6,7 +6,7 @@ defmodule FlagHub.Application do
 
   @impl true
   def start(_type, _args) do
-    children = [FlagHub.Tree, FlagHub.Server]
+    children = [FlagHub.Recipe, FlagHub.Server]
     Supervisor.start_link(children, strategy: :one_for_one, name: FlagHub.Supervisor)
   end
 end

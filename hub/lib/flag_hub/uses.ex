@@ -9,11 +9,27 @@ defmodule FlagHub.Uses do
   """
   @path Path.expand("../../../window/uses.json", __DIR__)
   @external_resource @path
-  @list @path |> File.read!() |> JSON.decode!()
+  @all @path |> File.read!() |> JSON.decode!()
+  # (one that is not made yet is only in the tree)
+  @list Enum.reject(@all, &(&1["ready"] == false))
   @uses Map.new(@list, &{&1["name"], &1})
   @names Enum.map(@list, & &1["name"])
   # every column over `map`, whose own are in its rows
   @upper for u <- @list, u["name"] != "map", {c, d} <- u["columns"], into: %{}, do: {c, d}
+
+  @doc "Every use, as it is written, those not made yet too."
+  def all, do: @all
+
+  @doc "The uses that cannot be opened here, and why."
+  def lacks do
+    for u <- @all, why = lack(u), into: %{}, do: {u["name"], why}
+  end
+
+  defp lack(%{"ready" => false}), do: "not made yet"
+  defp lack(use), do: Enum.find_value(use["needs"] || [], &(!System.find_executable(&1) && "no program #{&1}"))
+
+  @doc "The use that has the column; one of none is a person's own, and in `map`."
+  def owner(column), do: Enum.find_value(@list, "map", &(is_map_key(&1["columns"], column) && &1["name"]))
 
   @doc "The uses there are, by name, `map` first."
   def names, do: @names

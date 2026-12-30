@@ -6,7 +6,7 @@
   # download). Bump both together when updating.
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/6201e203d09599479a3b3450ed24fa81537ebc4e";
 
-  # abstract-nonsense, which `import` calls, and steps, which the hub runs
+  # abstract-nonsense, which `import` calls, and recipe, which the hub runs
   inputs.haskell-svgs = {
     url = "github:Crux-xurC/haskell_svgs";
     inputs.nixpkgs.follows = "nixpkgs";
@@ -35,7 +35,7 @@
       engine = pkgs.haskell.lib.justStaticExecutables flagmanHs;
       svgs = haskell-svgs.packages.${system}.default;
 
-      # The hub as one file, run by Erlang; flag-direct and steps on its PATH. The example
+      # The hub as one file, run by Erlang; flag-direct and recipe on its PATH. The example
       # map is compiled in, so its source comes along.
       hub = pkgs.stdenv.mkDerivation {
         pname = "flagman-hub";
@@ -43,7 +43,7 @@
         src = pkgs.lib.fileset.toSource {
           root = ./.;
           fileset = pkgs.lib.fileset.unions
-            [ ./hub/mix.exs ./hub/lib ./hub/test ./window/examples ./window/uses.json ];
+            [ ./hub/mix.exs ./hub/lib ./hub/test ./window/examples ./window/uses.json ./window/tree.look.json ];
         };
         nativeBuildInputs = [ pkgs.elixir pkgs.makeWrapper engine svgs ];
         buildInputs = [ pkgs.erlang ]; # the escript's interpreter
@@ -143,7 +143,7 @@
         };
 
         # nix develop .#hub -c mix run --no-halt — the flagman hub (hub/).
-        # flag-direct and steps on PATH: the hub runs them.
+        # flag-direct and recipe on PATH: the hub runs them.
         hub = pkgs.mkShell {
           packages = [ pkgs.elixir engine svgs ];
         };

@@ -236,15 +236,15 @@ window draws the rest from them (`ptopmap.md#d-views`).
 *Decided with taro (2026-12-30).* The hub holds one text for the command line, apart from the desktop's clipboard, which it never touches:
 
 ```json
-{ "pane": "palette", "clip": "go j3", "focus": false }     // hub → pane
+{ "pane": "palette", "clip": "go icon", "focus": false }     // hub → pane
 ```
 
-The empty line says it (`Tab: go j3`), and `Tab` types it. Nothing runs before `Enter`, so what it does is seen first. With no clip `Tab` goes on to the next pane; `Shift+Tab` does always.
+The empty line says it (`Tab: go icon`), and `Tab` types it. Nothing runs before `Enter`, so what it does is seen first. With no clip `Tab` goes on to the next pane; `Shift+Tab` does always.
 
-In the tree (`bus.md#d-tree`) each row has such a text: `go_`, or what a person wrote in `go` (any command of the line; none is a shell's). Selecting a point puts it on the clip; `Shift+→` in the
-table does, and goes to the line too. So: a point → its row → `Shift+→` → `Tab` → `Enter`, or straight from the picture `:` → `Tab` → `Enter`; and one is on the map, at what was edited there.
+In the tree (`bus.md#d-recipe`) each row has such a text, `go_`, and one that was reflected `open_`, too. Selecting a point puts it on the clip; `Shift+→` in the
+table does, and goes to the line too (from `open_` or `path` it is that one). So: a point → its row → `Shift+→` → `Tab` → `Enter`, or straight from the picture `:` → `Tab` → `Enter`; and one is there on the map.
 
-A command that takes a word (`go j3`, `point NAME`; `"typed": true` in `commands.json`) is only typed: it is in no dropdown.
+A command that takes a word (`go icon`, `branch NAME`; `"typed": true` in `commands.json`) is only typed: it is in no dropdown.
 
 ## The pane contract
 

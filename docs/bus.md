@@ -54,24 +54,34 @@ as a pane for this (`window/visidata/flagman_vd.py`); keys sent through tmux wou
 being edited. The dictionary's `Shift+→` goes the other way, from the table's cell to the
 candidates and back (`ui.md`). Both go through the hub, so the picture and the table stay on one selection.
 
-## The tree of what was done  {#d-tree}
+## The recipe: what was made of a map, saved  {#d-recipe}
 
-*Decided with taro (2026-12-30).* Every change of rows or columns goes through the hub, from the map or from the table, and so each is recorded in one place:
+*Decided with taro (2026-12-30), in place of a history of each step.* A map's own files (`orders.*.jsonl`) hold what it has **now**: provisional, and there when the window opens again. What is
+saved is a recipe, in one file for all maps, `recipes.jsonl` at the top of the data folder; a row has the map's id (`map_id`, four letters and digits, in `orders.map.json`, in each reflected JSON, and on the SVG as
+`data-flagman-map`). A map whose id has no row there was never saved: nothing in its tree is done.
 
 ```
-map, table ── edit ──→ hub ── {verb, ids, view, time} ──→ steps (haskell_svgs): the tree so far → the tree with it
-                        └──── the tree, in the map's place ←──┘
+map, table, dictionary, command line ──→ hub ──→ what the map has now (its files)
+                                          │  save, branch NAME ──→ recipes.jsonl
+                                          └── recipe (haskell_svgs) ──→ the tree, anew each time: only looked at
 ```
 
-- What was done is told from the rows before and after: `add`, `delete`, `move` (one node), `place` (many), the column where one was written, `sort`, else `edit`. The same node
-  moved again is one step. Changing the view, the guide or the cell is none.
-- The hub keeps the tree (`orders.tree.jsonl`, its rows as in haskell_svgs' `docs/steps.md`) and, for each point, the rows of the map with every use's columns (`orders.tree/j3.json`), 200 points
-  and those with a name. It is there when the hub starts again; what was edited with no hub becomes a step.
-- `FlagHub.Tree` is a process of its own: a change is said to it, not waited for. Without `steps`, or if that fails, the map is edited as ever and `tree` says why there is none.
+| `run` | |
+|---|---|
+| `save` | over what was saved here, the trunk or a branch; on the trunk each column goes to its use, so every branch over it has the change |
+| `branch` {`text`} | saved as a new branch of here, and the map is in it |
+| `drop` | back to what was saved here |
+| `done` | what is empty in this view may stay so |
+| `go` {`text`} | to a branch, or a view of the trunk. From one to the other it is refused while something is not saved |
+| `take` {`text`} | what the last reflected file of that point has, as what the map has now; saved only by `save` |
+| `tree` | the tree in the map's place, or the map again |
 
-`{"on":"run","verb":"tree"}` sends the tree in the map's place, a `def` like another (`"view": "tree"`, `here`: the point the map is at), with its file for the table. It is only looked at: in the
-table, `name` and `go` are taken, and nothing else. `{"verb":"go","args":{"text":"j3"}}` gives the map the rows of that point, in the view it had, and selects what was
-edited there. It is no step; the next edit is one, of that point, so a branch. `{"verb":"point","args":{"text":NAME}}` names the point that is here.
+- The hub alone writes the recipe, from what is decided in use; the tree's table is not read, and what is typed there is put back.
+- A use is begun when it is opened or something is decided in it, and done when every point is settled: its column (`counts` in `uses.json`) is there, or it was left empty on purpose (the empty one picked in the dictionary, or `done`).
+- `"ready": false` in `uses.json` is a use not made yet, `"needs"` the programs it runs: the tree says so, and `go` refuses.
+- `reflected` {`path`}, from the window: the hub puts the map's state in that JSON, and the path and the command `take ID` in the recipe. Is the file changed or gone since, the tree says so (`file_`).
+- The look of the tree is `window/tree.look.json`; rules in `tree.look.json` in the data folder go before these. The icons are the imported ones, by name.
+- Without the program `recipe` the map is edited as ever, and these say why they cannot.
 
 ## Interop with tezcatlipoca
 

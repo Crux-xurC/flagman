@@ -1,5 +1,5 @@
 [
-  { "name": "map", "on": "plain",
+  { "name": "map", "on": "plain", "counts": "at",
     "columns": {
       "at":    { "for": "node" },
       "label": { "for": "row" },
@@ -14,7 +14,7 @@
     "shown": {
       "at_": { "for": "node", "fn": "place", "of": ["at"] }
     } },
-  { "name": "name", "on": "map",
+  { "name": "name", "on": "map", "counts": "name",
     "columns": {
       "name": { "for": "row" }
     },
@@ -31,17 +31,17 @@
       "uid_":  { "for": "node", "fn": "uid",   "of": ["id", "name"] },
       "cell_": { "for": "map",  "fn": "twice", "of": ["cell"] }
     } },
-  { "name": "icon", "on": "uid",
+  { "name": "icon", "on": "uid", "counts": "icon",
     "columns": {
       "icon": { "for": "node" }
     },
     "shown": {} },
-  { "name": "color", "on": "map",
+  { "name": "color", "on": "map", "counts": "color",
     "columns": {
       "color": { "for": "row" }
     },
     "shown": {} },
-  { "name": "direct", "on": "map", "rows": "fixed",
+  { "name": "direct", "on": "map", "rows": "fixed", "needs": ["flag-direct"],
     "columns": {
       "node":  { "for": "relation", "as": "shift" },
       "merge": { "for": "merged",   "as": "shift" }
@@ -49,5 +49,11 @@
     "shown": {
       "node_at_":  { "for": "relation", "fn": "midway", "of": ["at_", "node"] },
       "merge_at_": { "for": "merged",   "fn": "midway", "of": ["at_", "merge"] }
-    } }
+    } },
+  { "name": "flow", "on": "map", "ready": false,
+    "columns": {},
+    "shown": {} },
+  { "name": "panel", "on": "map", "ready": false,
+    "columns": {},
+    "shown": {} }
 ]

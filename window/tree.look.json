@@ -1,0 +1,17 @@
+[
+  { "match": { "can_": false },       "set": { "color": "grey" } },
+  { "match": { "state_": "done" },    "set": { "color": "green" } },
+  { "match": { "state_": "some" },    "set": { "color": "blue" } },
+  { "match": { "branch": true },      "set": { "icon": "git-branch" } },
+  { "match": { "use": "plain" },      "set": { "icon": "table" } },
+  { "match": { "use": "map" },        "set": { "icon": "map" } },
+  { "match": { "use": "name" },       "set": { "icon": "tag" } },
+  { "match": { "use": "text" },       "set": { "icon": "type" } },
+  { "match": { "use": "uid" },        "set": { "icon": "file-text" } },
+  { "match": { "use": "icon" },       "set": { "icon": "image" } },
+  { "match": { "use": "color" },      "set": { "icon": "palette" } },
+  { "match": { "use": "direct" },     "set": { "icon": "spline" } },
+  { "match": { "use": "flow" },       "set": { "icon": "workflow" } },
+  { "match": { "use": "panel" },      "set": { "icon": "gauge" } },
+  { "match": {},                      "set": { "color": "grey", "icon": "shapes" } }
+]

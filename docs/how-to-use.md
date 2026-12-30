@@ -59,16 +59,19 @@ commands are in the dropdowns above it: `view`, `layout`, `rows`, `versions`.
 
 Before an SVG is given to anyone: one made in `icon` has the pictures in it ([scope.md](scope.md)).
 
-### Going back: the tree
+### Saving, branches, and the tree
 
-`tree` in the command line shows what was done, step by step, in the map's place; `tree` again shows the map. The point with the light is where the map is now.
+What you edit is kept, but provisional, until `save` in the command line. `branch NAME` saves it as a branch instead, and leaves the rest as it was; `drop` goes back to what was saved.
 
-1. Click a point. Its row is chosen in the table, and the command line says `Tab: go j3`.
-2. `:`, then `Tab`, then `Enter`. The map is as it was there, and what was edited is selected: `m` moves it at once.
-3. Edit: that is a branch. The other one stays, and one goes back to it in the same way.
+`tree` shows what was made of the map, and how far: grey is not begun, blue is begun, green is done, `icon 8/11` says how many points are settled, ` *` that it is not saved. The point with the light is where you are.
 
-From the table the way is `Shift+→` (the row's command goes to the command line), `Tab`, `Enter`. `point NAME` names the point that is here; named ones are never pushed out. In
-the table `name` and `go` can be written; `go` is what `Tab` types in place of `go j3`.
+1. Click a point. The command line says `Tab: go icon`.
+2. `:`, then `Tab`, then `Enter`, and you are there. From the table: `Shift+→`, `Tab`, `Enter`.
+3. With something unsaved, going to a branch or back is refused: `save`, `branch NAME` or `drop` first.
+
+A point that needs no icon: pick the empty one in the dictionary, or `done` for all that are left in this view. After `reflect`, `take icon` goes on from that file.
+
+To change the tree's colours and icons, write rules in `~/.local/share/flagman/tree.look.json`, as `[{"match": {"id": "icon"}, "set": {"color": "amber"}}]`.
 
 ## 5. A demonstration, in five minutes
 

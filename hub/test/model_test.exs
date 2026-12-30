@@ -695,6 +695,9 @@ defmodule FlagHub.ModelTest do
     save(model)
     Model.write_activity(model)
     File.rm!(Model.nodes_path())
-    assert Model.load() == fresh
+    # and it is another map, with no recipe
+    again = Model.load()
+    assert again.cfg["map_id"] =~ ~r/^[a-z2-9]{4}$/ and again.cfg["map_id"] != fresh.cfg["map_id"]
+    assert put_in(again.cfg["map_id"], fresh.cfg["map_id"]) == fresh
   end
 end

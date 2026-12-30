@@ -18,6 +18,10 @@
   { "group": "versions", "verb": "reflect", "label": "reflect", "local": true },
   { "group": "versions", "verb": "moves",   "label": "moves: show / hide", "local": true },
   { "group": "tree", "verb": "tree",  "label": "tree: show / hide" },
-  { "group": "tree", "verb": "go",    "label": "go: to a point of the tree (go j3)", "typed": true },
-  { "group": "tree", "verb": "point", "label": "point: name the point that is here (point NAME)", "typed": true }
+  { "group": "tree", "verb": "save",  "label": "save: over what was saved here" },
+  { "group": "tree", "verb": "drop",  "label": "drop: back to what was saved here" },
+  { "group": "tree", "verb": "done",  "label": "done: what is empty in this view may stay so" },
+  { "group": "tree", "verb": "branch", "label": "branch: save as a new branch (branch NAME)", "typed": true },
+  { "group": "tree", "verb": "go",    "label": "go: to a point of the tree (go icon)", "typed": true },
+  { "group": "tree", "verb": "take",  "label": "take: what a reflected file has (take icon)", "typed": true }
 ]
