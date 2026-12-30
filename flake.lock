@@ -7,11 +7,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1798601317,
-        "narHash": "sha256-eKiVWjX+MJCN4Nfn4ha5SqDdjhAw2OwjS/VocRO7hT4=",
+        "lastModified": 1798619264,
+        "narHash": "sha256-dJmyifT1jhB874Dmgzl2+6E9j8tj2aMa+7pqtV/Kr0A=",
         "owner": "Crux-xurC",
         "repo": "haskell_svgs",
-        "rev": "fbcb2397876c68b7ff12bc13999c1323cf7f0a91",
+        "rev": "5019998c92107f08d5e1f46801797a7af3a42eeb",
         "type": "github"
       },
       "original": {
