@@ -55,7 +55,7 @@ The map is kept in `~/.local/share/flagman/`, whichever way flagman is started.
 ## The idea
 
 - **One kind of row: an arrow.** `id`, `from`, `to`; a node is the arrow from itself to itself, and
-  containment is an arrow from the parent to the child, marked `in`. Nodes are drawn at one
+  containment is an arrow from the parent to the child, of kind `contain`. Nodes are drawn at one
   size; `direct` draws a relation `f : A → B` as a point as well, `A → (f) → B`. (`docs/ptopmap.md`)
 - **Connection is the invariant.** Every node is wired to at least one other — so there is
   nothing to tell them apart by type. No transform adds a row: only a person does. The diagram (the

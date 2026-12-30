@@ -27,7 +27,7 @@ flagman import 道具.mmd          # a flowchart; or a .md: one import for each 
 flagman open 道具                # the same, in a window
 ```
 
-`import` prints the path of an SVG, to look at. `open` takes the name of the folder it is in; without one, or with a wrong one, it lists what there is.
+`import` prints the path of an SVG, to look at. `--view icon+contain` draws and opens it in another view. `open` takes the name of the folder it is in; without one, or with a wrong one, it lists what there is.
 Everything is in `~/.local/share/flagman/imports/<name>/`:
 
 | File | What |
@@ -47,7 +47,7 @@ flagman import 道具と予定.mmd && flagman open 道具と予定
 ## 4. Putting it in order
 
 `:` on the map (or a click) goes to the command line, right, below: type some of a command, `Enter` runs the chosen one, `Esc` goes back. The same
-commands are in the dropdowns above it: `view`, `flow`, `layout`, `rows`, `versions`, `tree`.
+commands are in the dropdowns above it: `view`, `flow`, `kind`, `layout`, `rows`, `versions`, `tree`.
 
 1. **Places.** `view: map`. Click a node, `m`, move, click; `c` puts it on the nearest point of the guide. `place: all nodes on the guide`
    lays all of them out anew (`place: undo`). `fit: cells to the labels` shows everything.
@@ -58,7 +58,10 @@ commands are in the dropdowns above it: `view`, `flow`, `layout`, `rows`, `versi
 5. **The order the arrows give.** `view: color + flow`: each node below what leads to it. `m` moves one across (its `lane`; how far down it is, the arrows say). The map's own places are kept.
    `back` returns, and asks for each group that stands elsewhere: `0` or `Enter` leaves it as the map had it, `1` takes it from the flow; `Esc` leaves everything. `back 1` takes all, `back 0` none.
    `save` first: then `drop` undoes it.
-6. **Keep it.** `reflect` writes the map as JSON and SVG to `~/.local/share/flagman/versions/`; the last 8 stay. The dropdown `versions` also lays one under the map.
+6. **What contains, and what is the same.** An import opens with its boxes as regions (`view: color + contain`); in `view: map` they are nodes, with an arrow to each node they hold.
+   `view: kind`, and `Shift+→` on a cell of the column `kind`: `contain`; `iso` for an arrow between two nodes that are one thing (put a node that is in two boxes in each of them, and join the two); `whole` on a node, for what is one whole. The command `whole` marks all that hold several.
+   `hide contain` leaves those arrows out of the picture, and the map says so; `show` brings them back. Nothing moves.
+7. **Keep it.** `reflect` writes the map as JSON and SVG to `~/.local/share/flagman/versions/`; the last 8 stay. The dropdown `versions` also lays one under the map.
 
 **A picture that moves.** tezcatl's `activity_map` moves a reflected SVG by an `activity.json`. `activity` writes a list to make that from, `orders.effects.jsonl` beside the map (its path is said): each
 node and arrow with its name and id. Write in `when` something happens, and which `effects`. Run it again after the map has changed: what you wrote stays.

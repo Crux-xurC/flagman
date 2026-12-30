@@ -22,7 +22,15 @@ defmodule FlagHub.ActivityTest do
 
   defp lines, do: for(l <- String.split(File.read!(Model.effects_path()), "\n", trim: true), do: JSON.decode!(l))
 
-  test "a line for each node and arrow, not for containment; made again, what was written stays", %{model: model} do
+  test "a line for each node and arrow that is drawn; made again, what was written stays", %{model: model} do
+    # as `map` draws it, what contains is an arrow; in a region it is none, nor when hidden
+    assert {:ok, said} = Activity.draft(model)
+    assert said =~ "9 lines, 9 new"
+    File.rm!(Model.effects_path())
+    assert {:ok, said} = Activity.draft(put_in(model.cfg["hidden"], ["contain"]))
+    assert said =~ "7 lines, 7 new"
+    File.rm!(Model.effects_path())
+    model = Model.set_view(model, "contain")
     assert {:ok, said} = Activity.draft(model)
     assert said =~ "8 lines, 8 new, 0 written in: " and said =~ "orders.effects.jsonl"
     assert Enum.sort(for l <- lines(), do: l["id"]) == ~w(acc b f1 f2 f3 ord place svc)
@@ -59,7 +67,7 @@ defmodule FlagHub.ActivityTest do
     say.(%{"pane" => "map", "on" => "arc.add", "from" => "n3", "to" => "n2"})
     say.(%{"pane" => "map", "on" => "row.delete", "ids" => ["n1"]})
     say.(%{"pane" => "button", "on" => "run", "verb" => "activity", "args" => %{}})
-    assert told(s, "activity: ") =~ "11 lines, 11 new"
+    assert told(s, "activity: ") =~ "12 lines, 12 new"
     before = Enum.find(lines(), &(&1["from"] == "n3"))
     write = fn l -> if l["id"] == "n3", do: Map.merge(l, %{"when" => "running:a", "effects" => [%{"type" => "travel", "path" => before["id"] <> ".line"}]}), else: l end
     File.write!(Model.effects_path(), Enum.map_join(lines(), &(JSON.encode!(write.(&1)) <> "\n")))
@@ -68,7 +76,7 @@ defmodule FlagHub.ActivityTest do
     assert told(s, "sorted") =~ ~r/sorted, \d+ renamed/
     # (when it answers this, the file is written)
     say.(%{"pane" => "button", "on" => "run", "verb" => "activity", "args" => %{}})
-    assert told(s, "activity: ") =~ "11 lines, 0 new, 1 written in"
+    assert told(s, "activity: ") =~ "12 lines, 0 new, 1 written in"
     # the arrow between the two nodes, by its new id, and the node it comes from
     [arrow] = for l <- lines(), String.starts_with?(l["from"] || "", "n"), do: l
     [mine] = for l <- lines(), l["when"] == "running:a", do: l

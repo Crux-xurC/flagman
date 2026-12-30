@@ -41,8 +41,8 @@ defmodule FlagHub.Flow do
     :exit, _ -> {:error, "`flow` does not answer"}
   end
 
-  # The rows, with what `flow` reads of them. What contains is said as the map draws it: a
-  # second container of a node is an arrow like the others.
+  # The rows, with what `flow` reads of them. What contains is said as `contain` draws it: a
+  # second container of a node is an arrow like the others. What is hidden counts as ever.
   defp text(model, answers) do
     {nodes, arrows} = Model.held(model)
 
@@ -54,8 +54,9 @@ defmodule FlagHub.Flow do
       end
 
     # (of no use but to say what holds what: a name that no row has)
-    holds = for %{"id" => id, "within" => p} <- nodes, do: %{"id" => " in " <> id, "from" => p, "to" => id, "in" => true}
-    Enum.map_join(points ++ for(a <- arrows, do: Map.take(a, ["id", "from", "to"])) ++ holds, &(JSON.encode!(&1) <> "\n"))
+    holds = for %{"id" => id, "within" => p} <- nodes, do: %{"id" => " in " <> id, "from" => p, "to" => id, "kind" => "contain"}
+    said = for a <- arrows, do: if(Model.kind(model, a["id"]) == "iso", do: Map.put(a, "kind", "iso"), else: a)
+    Enum.map_join(points ++ for(a <- said, do: Map.take(a, ["id", "from", "to", "kind"])) ++ holds, &(JSON.encode!(&1) <> "\n"))
   end
 
   # the table saves what is typed as text

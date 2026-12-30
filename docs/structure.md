@@ -70,7 +70,8 @@ them (`bus.md#two-writers`). All else of a map, and its recipe, the hub alone wr
 | `D-candidates` | uses are cut small and stacked, each listed with what it needs; `text` on `name`, then `shape` over it; `uid` on `name`, then `icon` over it (`shape` decided, not built) | `ptopmap.md#d-candidates` |
 | `D-uniform-node` | one node kind, one size; relations and merges are points in `direct`, not rows | `ptopmap.md#d-uniform-node` |
 | `D-connection-invariant` | every node wired; no type needed | `ptopmap.md#d-connection-invariant` |
-| `D-containment-morphism` | containment is an arrow, parent → child, marked `in` | `ptopmap.md#d-containment-morphism` |
+| `D-containment-morphism` | containment is an arrow, parent → child | `ptopmap.md#d-containment-morphism` |
+| `D-kind` | what a row stands for is said over the map, in `kind`: `contain`, `iso`, `whole`; `contain` draws the regions | `ptopmap.md#d-kind` |
 | `D-provenance` | no transform makes a row, so none is marked `derived`, but in a store from before the views | `ptopmap.md#d-provenance` |
 | `D-pipeline` | import → place → fit → draw; `direct` is a view | `ptopmap.md#d-pipeline` |
 | `D-three-languages` | Haskell transforms (haskell_svgs) / Elixir hub / Rust window | this file, above |

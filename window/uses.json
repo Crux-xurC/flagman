@@ -3,7 +3,6 @@
     "columns": {
       "at":    { "for": "node" },
       "label": { "for": "row" },
-      "in":    { "for": "arrow" },
       "dash":  { "for": "arrow" },
       "thick": { "for": "arrow" },
       "both":  { "for": "arrow" },
@@ -14,6 +13,11 @@
     "shown": {
       "at_": { "for": "node", "fn": "place", "of": ["at"] }
     } },
+  { "name": "kind", "on": "map",
+    "columns": {
+      "kind": { "for": "row" }
+    },
+    "shown": {} },
   { "name": "name", "on": "map", "counts": "name",
     "columns": {
       "name": { "for": "row" }
@@ -41,7 +45,10 @@
       "color": { "for": "row" }
     },
     "shown": {} },
-  { "name": "direct", "on": "map", "rows": "fixed",
+  { "name": "contain", "on": "kind",
+    "columns": {},
+    "shown": {} },
+  { "name": "direct", "on": "kind", "rows": "fixed",
     "columns": {
       "node":  { "for": "relation", "as": "shift" },
       "merge": { "for": "merged",   "as": "shift" }
@@ -50,12 +57,12 @@
       "node_at_":  { "for": "relation", "fn": "midway", "of": ["at_", "node"] },
       "merge_at_": { "for": "merged",   "fn": "midway", "of": ["at_", "merge"] }
     } },
-  { "name": "flow", "on": "map", "needs": ["flow"],
+  { "name": "flow", "on": "kind", "needs": ["flow"],
     "columns": {
       "lane": { "for": "node" }
     },
     "shown": {
-      "rank_": { "for": "node", "fn": "rank",    "of": ["from", "to", "in"] },
+      "rank_": { "for": "node", "fn": "rank",    "of": ["from", "to", "kind"] },
       "lane_": { "for": "node", "fn": "lane",    "of": ["rank_", "lane"] },
       "at_":   { "for": "node", "fn": "by_rank", "of": ["rank_", "lane_"] }
     },

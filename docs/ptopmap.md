@@ -23,8 +23,8 @@ generating arrows; composites are not listed. So:
 
 - an arrow is told from another between the same two nodes by its `id`, and keeps it when that is removed;
 - what a node says (`label`, `color`, `at`) is said on its identity, what an arrow says
-  (`label`, `dash`, `thick`, `both`, `head`, `in`) on the arrow;
-- containment is an arrow too, marked `in` (`#d-containment-morphism`);
+  (`label`, `dash`, `thick`, `both`, `head`) on the arrow;
+- containment is an arrow too, and the use `kind` says so over it (`#d-containment-morphism`);
 - `direct` makes an arrow the node of its own id: `f1` gets its identity, and `A → f1 → B`.
 
 Ids are shared: no arrow has a node's. Of two rows with one id the node keeps it, else the first, and the other
@@ -60,14 +60,13 @@ its containment of a child **is** a connection (`#d-containment-morphism`).
 
 ## Containment is a morphism  {#d-containment-morphism}
 
-It is a row like any arrow's, **parent → child**, marked `in`: an arrow that stands for containment. (An inclusion map, as
-usually written, goes the other way, from the child into the parent; this is the way a tree is read.) A node has one container and is in none that it holds; another arrow that says so is drawn as
-an arrow. It counts as a connection, so a node that only contains others still satisfies
+It is a row like any arrow's, **parent → child**; that it stands for containment is said over the map, by `contain` in the column `kind` (`#d-kind`). (An inclusion map, as
+usually written, goes the other way, from the child into the parent; this is the way a tree is read.) A node has one container and is in none that it holds; another arrow that says so holds nothing, and why is told. It counts as a connection, so a node that only contains others still satisfies
 the invariant, and multi-scale falls out of it: a parent drawn at a higher altitude is one
 node of the usual size; open it and its children are the map one level down.
 
 In the source mermaid, containment may be written as a `subgraph`, or with set notation
-(`⊂`, `∈`) on a link; either makes such an arrow (`#d-import`). A `within` column, as maps had it before, becomes the arrow when it
+(`⊂`, `∈`) on a link; either makes such an arrow (`#d-import`). A `within` column, as maps had it before, becomes the arrow and its kind when it
 is read. (What the hub hands the window's drawing and `undirect` still says `within`, on the child.)
 
 ## Provenance, not type  {#d-provenance}
@@ -96,7 +95,7 @@ the final cell.
     { "id": "svc",   "label": "OrderService", "color": "grey", "at": [3, 4] }
   ],
   "arcs": [ {"id":"f1","from":"acc","to":"place"}, {"id":"f2","from":"place","to":"ord"},
-            {"id":"f3","from":"svc","to":"ord","in":true} ]
+            {"id":"f3","from":"svc","to":"ord"} ]
 }
 ```
 
@@ -106,7 +105,7 @@ the final cell.
   the image in `ui.md`).
 - `derived` — only in stores from before the views (`#d-provenance`).
 - `at` — optional seed `[x, y]`.
-- `arcs` — directed, with their ids and no looks; `in` marks containment. `[from, to]` will do in a map written by hand.
+- `arcs` — directed, with their ids and no looks. `[from, to]` will do in a map written by hand.
 
 An **icon** per node (a simpleicons / lucide glyph) was considered for the base and dropped as
 too heavy for a primordial type; it returns as a use of its own (`#uid`).
@@ -118,11 +117,11 @@ it takes a file and prints the path of the JSON it made): the map's name and the
 each object and arrow, as `#d-identity` has them. Whatever the source format, the list is what flagman opens.
 
 ```json
-{"map":"orders","source":"/…/orders.mmd"}
+{"map":"orders","source":"/…/orders.mmd","format":"mermaid"}
 {"id":"svc","from":"svc","to":"svc","label":"Service","box":true,"line":4}
 {"id":"ord","from":"ord","to":"ord","label":"Order","note":"what it is","shape":"round","line":5}
 {"id":"f1","from":"place","to":"ord","label":"makes","dash":true,"line":7}
-{"id":"f2","from":"svc","to":"ord","in":true,"line":5}
+{"id":"f2","from":"svc","to":"ord","kind":"contain","line":5}
 ```
 
 `box` marks a `subgraph`. An arrow also has `thick`, `both` (a head at each end) or `"head": false` when it is drawn so.
@@ -132,7 +131,8 @@ For mermaid it is made in three stages:
 2. **Arrows** are found in what remains by several **methods**, whose results are composed: the
    links as drawn; containment, completed from what stands in which `subgraph`; and membership
    stated on a link (`a -->|∈| S`, also `⊂ ⊆ ∋ ⊃ ⊇`). An object has one container: the same one
-   from two methods is one arrow, a second one is dropped with a note. 
+   from two methods is one arrow, a second one is dropped with a note, which says whether it follows from the first or
+   the object is to be two (`#d-kind`).
 3. Both are **sorted** as in the source, and keep its line number; containment is numbered after the others.
 
 A line that is not understood is an error with its number, and there is no result: nothing is lost in
@@ -147,8 +147,7 @@ mistake in it leaves its last good import as it was. The nodes are seated box by
 in each, along the flow of the arcs (`place::by_boxes`, also `place` on the grid); the cell grows until
 nodes and arc texts have room. The drawing is that of the diagram as written: `direct` is not run.
 
-**To a map.** `flagman open NAME` makes the hub's rows of the list, once: without its first line, each node with the `at` that the SVG has. The hub writes the
-plain map and the uses from them. From then on it is a person's map, and importing the file again does not touch it.
+**To a map.** `flagman open NAME` makes the hub's files of the list, once: the plain map, the uses over it (`#d-import-uses`), and `map`, each node with the `at` that the SVG has. From then on it is a person's map, and importing the file again does not touch it.
 
 Checked against mermaid's own parser, on real files and generated ones, it differs in two places. In
 `a---order`, with no space, mermaid takes the `o` (or an `x`) for the arrow's head and names the node
@@ -270,7 +269,7 @@ moves nothing that a person chose.
 
 How a use is written:
 
-- **`for`** — the rows a column is on: `node`, `arrow`, `row` (either), `relation` (an arrow that is not containment), `merged` (a node
+- **`for`** — the rows a column is on: `node`, `arrow`, `row` (either), `relation` (an arrow of another kind than `contain` and `iso`), `merged` (a node
   at which two or more relations arrive); or `map`, one value for the whole (`cell`, the lattice).
 - **`fn`** — a function of the program, by name; **`of`** — the columns it takes. Each function reaches its own `row`, the rows at its
   `ends`, or `all`: so it is known what to compute again after an edit. What one shows, another may take, but not in a ring.
@@ -281,7 +280,7 @@ How a use is written:
 The plain map has no shown column, and what is typed in `id`, `from` and `to` is its own, whichever map the table shows.
 
 ```json
-{"name": "direct", "on": "map",
+{"name": "direct", "on": "kind",
  "columns": {"node": {"for": "relation"}, "merge": {"for": "merged"}},
  "shown":   {"node_at_":  {"for": "relation", "fn": "midway", "of": ["at_", "node"]},
              "merge_at_": {"for": "merged",   "fn": "midway", "of": ["at_", "merge"]}}}
@@ -298,9 +297,9 @@ open they stay as they were. A new use needs its entry in `window/uses.json`, an
 it should mean something, the use says so, by a named function for each column that is written: `back`, beside `columns` and `shown`.
 
 ```json
-{"name": "flow", "on": "map",
+{"name": "flow", "on": "kind",
  "columns": {"lane": {"for": "node"}},
- "shown":   {"rank_": {"for": "node", "fn": "rank",    "of": ["from", "to", "in"]},
+ "shown":   {"rank_": {"for": "node", "fn": "rank",    "of": ["from", "to", "kind"]},
              "lane_": {"for": "node", "fn": "lane",    "of": ["rank_", "lane"]},
              "at_":   {"for": "node", "fn": "by_rank", "of": ["rank_", "lane_"]}},
  "back":    {"lane":  {"when": "move",   "fn": "across", "of": ["at_"]},
@@ -335,9 +334,77 @@ nothing changed. All is written at once, after the last answer. `back 0` and `ba
 What a pair of ways keeps to: `map` changes in no column that `back` does not name; settled and shown again, the picture is the same; settled twice is once;
 renamed and then shown is shown and then renamed. These are a lens's laws. It is no adjunction, and no pullback: that is two uses together (`#d-views`).
 
+## Kinds: what an arrow stands for  {#d-kind}
+
+*Decided with Crux, and built (2026-12-30).*
+
+Containment is a result of complexification, not a part of the base. The plain map has the arrow `P → x` like any other; that it contains
+is said over it, in a column. Two uses, as `name` and `text` are two: one is given, the other drawn from it.
+
+| use | given | what it does |
+|---|---|---|
+| `kind` | `kind` (row) | says what a row stands for. It took the place of a column `in` of `map` |
+| `contain` | — | reads `kind`, and draws what is contained in a region |
+
+| `kind` | on | what it says | in `flow` |
+|---|---|---|---|
+| empty | any | an arrow, or a node, and no more | an arrow is a step |
+| `contain` | an arrow | its first end contains its second | not counted |
+| `iso` | an arrow | its two ends are the same thing, written twice | both ends have one rank |
+| `whole` | a node | what it holds is one whole | nothing |
+
+- `map` draws an arrow of kind `contain` as an arrow, and its container as a node with a place. Only `contain` makes a region of it: `view: contain`, or with others (`color + contain`,
+  `contain + flow`). `direct` and `flow` stand on `kind`, and alone draw no region.
+- `iso` is one row. `flow` is given it as an arrow each way, for alone it would be a step. It is drawn with a head at each end, and has no point in `direct`.
+- An import gives no kind but `contain`: dashes and thick lines are looks, and what they mean is not guessed.
+
+**No node is in two containers.** Where it seems to be, it is one of two things:
+
+- **a chain**: `x` is in `P`, and `P` in `Q`. That `x` is in `Q` is the composite, and composites are not listed (`#d-identity`);
+- **two nodes**: `P` and `Q` are independent. Then `x` in `P` and `x'` in `Q` are two rows, with an arrow of kind `iso` between them. It is between the
+  nodes, not the containers: {1, 2} and {1, 3} share the 1, and are not the same.
+
+So containers that overlap in part can be written as well. A map that says neither is told so, with the rows; none is dropped in silence, and no copy is made unasked.
+
+**`whole` marks, and does nothing**: a program's entry point, the name of an organisation, "`C` is a category". An arrow that changes none it is
+composed with is the identity (`e = e∘id = id`). So the mark is on the node's own row, which is its identity (`#d-identity`), and needs no second
+arrow. A person gives it, by the command `whole`, which marks at once all that hold several and have none; an import only says how many these are. One that
+holds a single node, or nothing, may be marked too, in the table. A node so marked has a second line round it; its region, an unbroken edge.
+
+`iso` alone goes beyond the free category, which has no isomorphism but the identities: it adds an inverse and the relations that make it one. `C` is then
+the category presented by the arrows and these.
+
+**`hide KIND`, `show KIND`** (`hide contain`): the arrows of that kind are not drawn. It is only looked at: no row and no place changes, and `flow` counts as
+before. The map says what is hidden and how many (`hidden: contain 30`), so that hidden is not taken for absent. A node marked `whole` stays in sight; another container
+that is left with no arrow in sight is hidden too. A reflected SVG and the draft of `activity` leave out what is hidden. In the view `contain` its arrows are regions, and are not
+hidden. `show` alone shows every kind. What is hidden is kept in the map's file (`"hidden": ["contain"]`), and is no edit in the tree.
+
+### An import is a copy, on the plain map  {#d-import-uses}
+
+*Decided with Crux, and built (2026-12-30).*
+
+- **The plain map comes first**: `id`, `from` and `to` of each row of the list. That a person adds the rows (`#d-complexify`) holds: a person asked for the copy.
+- **Each other column goes to the use that owns it**, by `window/uses.json`. The list says what the source says, and the program that makes it knows of no view.
+  `label` is copied to `name` too: else `uid`, `text` and `icon` find no name and show the `id` alone.
+- What no use owns (`box`, `shape`, `note`, `line`) stays in the list, and is not put in `map`.
+- It is drawn and opens in the view asked for (`flagman import --view icon+contain FILE`), or in the usual one for its format: `color + contain` for mermaid. The SVG has
+  no `direct` or `flow`: these are made when it is opened.
+- Which program reads a format is to be chosen in one place, outside those programs (in `window/src/import.rs`); the first line of the list says the `format`. Only mermaid and icons are read now; for a table, a person would have to
+  say which columns are the ids and the ends.
+
+A sign for display beside the `id` was considered and dropped: what was missing was the name.
+
+### Still open  {#kind-open}
+
+- Built as proposed, to be judged in use: a container without the mark is hidden with its arrows; an `iso` has no point in `direct`; what is hidden is left out of the
+  reflected SVG and the draft.
+- A name or a colour given at one end of an `iso` is not copied to the other. That a difference is told is not built.
+- A container that was a region when imported has no `at`; `map` seats it amid what it holds, until it is moved.
+- Maps from before are not changed over: a column `in` in one is a column of no use.
+
 ## Candidates, and what each needs  {#d-candidates}
 
-*`name`, `text`, `uid`, `shape`, `icon` and `color` are decided with Crux; the others are candidates. Built are `name`, `text`, `uid`, `icon`, `color`, `direct` and `flow`.*
+*`name`, `text`, `uid`, `shape`, `icon` and `color` are decided with Crux; the others are candidates. Built are `kind`, `name`, `text`, `uid`, `icon`, `color`, `contain`, `direct` and `flow`.*
 
 A use that needs much is cut into uses that need little, each on the one before: gathering by colour is a use of a map that
 has colours, not one that gives them. **Given**: columns a person fills. **Taken**: columns of what it stands on. **For the whole**:
@@ -345,13 +412,15 @@ one value for the map. **Reach**: what a value is computed from (`#d-adjoint`).
 
 | use | on | given | taken | for the whole | shown | reach |
 |---|---|---|---|---|---|---|
-| `cycle` | plain | — | `from` `to` `in` | — | `cycle_` | all |
-| `rank` | `cycle` | — | `from` `to` `in` `cycle_` | `count`: longest / shortest | `rank_` | all |
-| `ends` | `cycle` | — | `from` `to` `in` `cycle_` | — | `end_`: start / end | ends |
+| `cycle` | plain | — | `from` `to` `kind` | — | `cycle_` | all |
+| `rank` | `cycle` | — | `from` `to` `kind` `cycle_` | `count`: longest / shortest | `rank_` | all |
+| `ends` | `cycle` | — | `from` `to` `kind` `cycle_` | — | `end_`: start / end | ends |
 | `name` (built) | `map` | `name` (row) | — | — | — | row |
 | `color` (built) | `map` | `color` (row) | — | — | — | row |
 | `paint` | `map` + `rank` | — | `rank_` | `palette` | `color_` | row |
-| `flow` (`#d-back`, built) | `map` | `lane` (node) | `from` `to` `in` | — (`towards`, `step` only in going back) | `rank_` `lane_` `at_` | all |
+| `kind` (`#d-kind`, built) | `map` | `kind` (row) | — | — | — | row |
+| `contain` (`#d-kind`, built) | `kind` | — | `from` `to` `kind` | — | — | all |
+| `flow` (`#d-back`, built) | `kind` | `lane` (node) | `from` `to` `kind` | — (`towards`, `step` only in going back) | `rank_` `lane_` `at_` | all |
 | `gather` | `color` | — | `at_` `color` | `gap` | `at_` | all |
 | `lanes` | `flow` + `color` | — | `at_` `color` | `gap` | `at_` | all |
 | `polar` | `map` | — | `at_` | `center`: a node | `r_` `theta_` | row, and the centre |

@@ -31,6 +31,9 @@ defmodule FlagHub.Uses do
   @doc "Do the arrows give the places there, and not the map (`flow`)?"
   def flow?(view), do: "flow" in String.split(view, "+")
 
+  @doc "Is what holds others drawn as a region there, and not as a node with arrows (`contain`)?"
+  def contain?(view), do: "contain" in String.split(view, "+")
+
   @doc "A view without the use `flow`: what is under it."
   def below_flow(view), do: view(Enum.join(["map" | List.delete(String.split(view, "+"), "flow")], "+"))
 

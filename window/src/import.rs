@@ -8,6 +8,7 @@
 //!
 //! An `.svg`, or a folder of them, is icons (`icon.rs`).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -15,17 +16,51 @@ use serde_json::{json, Value};
 
 use crate::{icon, render_svg, MapConfig, Page, Ui};
 
+/// The view that a diagram of a format is drawn and opened in, when none is asked for.
+fn usual_view(format: &str) -> &'static str {
+    match format {
+        "mermaid" => "color+contain", // its boxes are regions
+        _ => crate::USUAL,
+    }
+}
+
+/// Is there such a view? One use that another may not be beside is the hub's to refuse.
+fn known_view(view: &str) -> Result<(), String> {
+    let names: Vec<String> = crate::given_columns().into_iter().map(|(name, _)| name).collect();
+    match view.split('+').map(str::trim).find(|u| !names.iter().any(|n| n == u)) {
+        Some(u) => Err(format!("no view `{u}`; there are: {}, and several with a + between", names.join(", "))),
+        None => Ok(()),
+    }
+}
+
 /// Import each file, saying where its SVG is. False if one could not be read.
 pub fn run(args: &[String]) -> bool {
-    let (flags, files): (Vec<&String>, Vec<&String>) = args.iter().partition(|a| a.starts_with("--"));
-    if files.is_empty() || flags.iter().any(|f| *f != "--replace") {
-        eprintln!("usage: flagman import FILE...              mermaid flowcharts, or Markdown with some; each is drawn as an SVG");
-        eprintln!("       flagman import [--replace] ICON...   .svg files, or folders of them: icons, by their names");
+    let (mut replace, mut view, mut files, mut wrong) = (false, None, Vec::new(), None);
+    let mut rest = args.iter();
+    while let Some(a) = rest.next() {
+        match a.as_str() {
+            "--replace" => replace = true,
+            "--view" => match rest.next().map(|v| (v.replace(' ', ""), known_view(v))) {
+                Some((v, Ok(()))) => view = Some(v),
+                Some((_, Err(e))) => wrong = Some(e),
+                None => wrong = Some("--view: which?".into()),
+            },
+            a if a.starts_with("--") => wrong = Some(format!("no option {a}")),
+            _ => files.push(a),
+        }
+    }
+    if let Some(why) = &wrong {
+        eprintln!("flagman: {why}");
+    }
+    if files.is_empty() || wrong.is_some() {
+        eprintln!("usage: flagman import [--view VIEW] FILE...   mermaid flowcharts, or Markdown with some; each is drawn as an SVG,");
+        eprintln!("                                           and opened, in that view (contain, icon+contain ...)");
+        eprintln!("       flagman import [--replace] ICON...     .svg files, or folders of them: icons, by their names");
         return false;
     }
     let mut all = true;
     for file in files {
-        match import(Path::new(file), !flags.is_empty()) {
+        match import(Path::new(file), replace, view.as_deref()) {
             Ok((said, whole)) => {
                 said.iter().for_each(|s| println!("{s}"));
                 all &= whole;
@@ -40,7 +75,7 @@ pub fn run(args: &[String]) -> bool {
 }
 
 /// What was made of one file or folder, to be said, and whether that is all of it.
-fn import(path: &Path, replace: bool) -> Result<(Vec<String>, bool), String> {
+fn import(path: &Path, replace: bool, view: Option<&str>) -> Result<(Vec<String>, bool), String> {
     let source = path.canonicalize().map_err(|e| e.to_string())?;
     let store = crate::data_dir().join("imports");
     // made aside and then put in place, so a file with a mistake in it leaves the
@@ -63,7 +98,7 @@ fn import(path: &Path, replace: bool) -> Result<(Vec<String>, bool), String> {
             let name = list.file_stem().unwrap_or_default().to_string_lossy().into_owned();
             let home = home_of(&source, &name, &store);
             let aside = new.join("made");
-            make(&source, &list, &name, &aside)?;
+            make(&source, &list, &name, &aside, view.map(String::from).or_else(|| asked_view(&home)))?;
             put(&aside, &home).map_err(|e| e.to_string())?;
             said.push(home.join(format!("{name}.svg")).display().to_string());
         }
@@ -74,7 +109,8 @@ fn import(path: &Path, replace: bool) -> Result<(Vec<String>, bool), String> {
 }
 
 /// The JSON that `abstract-nonsense` (`$ABSTRACT_NONSENSE`) makes of a source, in the
-/// folder `out`, and whether it took all of it.
+/// folder `out`, and whether it took all of it. Which program reads which format is to be
+/// chosen here, when there is another: the rest goes by the list, which says its `format`.
 fn read(source: &Path, out: &Path) -> Result<(Vec<PathBuf>, bool), String> {
     const TOOL: &str = "abstract-nonsense";
     let tool = std::env::var_os("ABSTRACT_NONSENSE").unwrap_or_else(|| TOOL.into());
@@ -94,7 +130,7 @@ fn read(source: &Path, out: &Path) -> Result<(Vec<PathBuf>, bool), String> {
 }
 
 /// Everything of one import, in the folder `new`.
-fn make(source: &Path, list: &Path, name: &str, new: &Path) -> Result<(), String> {
+fn make(source: &Path, list: &Path, name: &str, new: &Path, view: Option<String>) -> Result<(), String> {
     let text = |e: std::io::Error| e.to_string();
     std::fs::create_dir_all(new).map_err(text)?;
     std::fs::write(new.join(source.file_name().unwrap_or_default()), std::fs::read(source).map_err(text)?).map_err(text)?;
@@ -102,11 +138,33 @@ fn make(source: &Path, list: &Path, name: &str, new: &Path) -> Result<(), String
     let list = std::fs::read_to_string(list).map_err(text)?;
     std::fs::write(new.join(format!("{name}.list.jsonl")), &list).map_err(text)?;
 
-    let mut ui = map_of(&list)?;
+    if let Some(view) = &view {
+        std::fs::write(new.join(VIEW), view).map_err(text)?;
+    }
+    let mut ui = map_of(&list, view.as_deref())?;
+    let several = several(&list);
+    if several > 0 {
+        eprintln!("flagman: {}: note: {several} of its containers hold several nodes; the command `whole` marks each as one whole", source.display());
+    }
     if !ui.fit_all() {
         eprintln!("flagman: {}: some texts cover others", source.display());
     }
     render_svg(&mut ui, &new.join(format!("{name}.svg")), Page::Tight)
+}
+
+/// The view that was asked for when this was imported.
+fn asked_view(home: &Path) -> Option<String> {
+    std::fs::read_to_string(home.join(VIEW)).ok().map(|v| v.trim().to_string()).filter(|v| known_view(v).is_ok())
+}
+
+/// How many nodes of the list hold several.
+fn several(list: &str) -> usize {
+    let rows = list.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok());
+    let mut holds: HashMap<String, usize> = HashMap::new();
+    for r in rows.filter(|r| r["kind"] == json!("contain")) {
+        *holds.entry(r["from"].as_str().unwrap_or_default().into()).or_default() += 1;
+    }
+    holds.values().filter(|n| **n > 1).count()
 }
 
 /// The rows of an import, as a map that the window opens and the hub keeps. They are
@@ -127,10 +185,11 @@ pub fn open(args: &[String]) -> Result<PathBuf, String> {
     let list = std::fs::read_dir(&home).into_iter().flatten().flatten().map(|f| f.path())
         .find(|p| p.to_string_lossy().ends_with(".list.jsonl"))
         .ok_or_else(|| format!("no import is named {name}{}", names(&store)))?;
-    let (text, map) = store_of(&std::fs::read_to_string(list).map_err(|e| e.to_string())?)?;
-    // the rows last: they say that it is whole
-    std::fs::write(home.join(format!("{name}.map.json")), map).map_err(|e| e.to_string())?;
-    std::fs::write(&rows, text).map_err(|e| e.to_string())?;
+    let files = store_of(&std::fs::read_to_string(list).map_err(|e| e.to_string())?, asked_view(&home).as_deref())?;
+    // the rows of `map` last: they say that it is whole
+    for (what, text) in files {
+        std::fs::write(home.join(format!("{name}.{what}")), text).map_err(|e| e.to_string())?;
+    }
     Ok(rows)
 }
 
@@ -141,29 +200,51 @@ fn names(store: &Path) -> String {
     if names.is_empty() { "; there is none yet".into() } else { format!("; there are: {}", names.join(", ")) }
 }
 
-/// The list as the hub's two files: the rows, each node where the SVG has it, and the
-/// map's config.
-fn store_of(list: &str) -> Result<(String, String), String> {
-    let mut ui = map_of(list)?;
+/// The list as the hub's files, by the end of their names, in the order they are written:
+/// the plain map, which is the copy; over it each use with the columns that are its own
+/// (`uses.json`); the map's config; and `map`, each node where the SVG has it. A column of
+/// no use stays in the list.
+fn store_of(list: &str, view: Option<&str>) -> Result<Vec<(String, String)>, String> {
+    let mut ui = map_of(list, view)?;
     ui.fit_all();
-    let boxes = ui.parents();
-    let mut rows = String::new();
-    for line in list.lines().skip(1) {
-        let mut row: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
+    let regions = ui.parents();
+    let mut rows = rows_of(list)?;
+    let head = rows.remove(0);
+    for row in &mut rows {
         let id = row["id"].as_str().unwrap_or_default().to_string();
-        if row["from"] == row["id"] && row["to"] == row["id"] && !boxes.contains(&id) {
+        if row["from"] == row["id"] && row["to"] == row["id"] && !regions.contains(&id) {
             if let Some(at) = ui.eff_at(&id) {
                 row["at"] = json!(at);
             }
         }
-        rows += &format!("{row}\n");
     }
-    let map = json!({"name": ui.cfg.name, "lattice": "grid", "cell": ui.cfg.cell, "view": "map"});
-    Ok((rows, format!("{map}\n")))
+    let with = |columns: &[String]| -> String {
+        let of = |row: &Value| -> Value {
+            let own = row.as_object().into_iter().flatten();
+            own.filter(|(c, _)| ["id", "from", "to"].contains(&c.as_str()) || columns.contains(c)).map(|(c, v)| (c.clone(), v.clone())).collect()
+        };
+        rows.iter().map(|r| format!("{}\n", of(r))).collect()
+    };
+    let mut files = vec![("plain.jsonl".to_string(), with(&[]))];
+    let mut map = Vec::new();
+    for (name, columns) in crate::given_columns() {
+        if name == "map" {
+            map = columns;
+        } else if columns.iter().any(|c| rows.iter().any(|r| !r[c.as_str()].is_null())) {
+            files.push((format!("{name}.jsonl"), with(&columns)));
+        }
+    }
+    let view = view.unwrap_or_else(|| usual_view(head["format"].as_str().unwrap_or_default()));
+    let cfg = json!({"name": ui.cfg.name, "lattice": "grid", "cell": ui.cfg.cell, "view": view});
+    files.push(("map.json".into(), format!("{cfg}\n")));
+    files.push(("nodes.jsonl".into(), with(&map)));
+    Ok(files)
 }
 
 /// The file in an import that says what it was made from.
 const SOURCE: &str = "source";
+/// And the one that says in which view, if one was asked for.
+const VIEW: &str = "view";
 
 /// The import's folder: by the file's name, with a number if another file of that
 /// name is there already. The same file goes to the same folder again.
@@ -188,16 +269,29 @@ fn put(new: &Path, home: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The list as a map, every object seated.
-fn map_of(list: &str) -> Result<Ui, String> {
+/// The lines of a list, the first about the map. What an object is called (`label`) is its
+/// `name` too, which the uses on `name` draw.
+fn rows_of(list: &str) -> Result<Vec<Value>, String> {
     let mut rows = Vec::new();
     for line in list.lines() {
-        rows.push(serde_json::from_str::<Value>(line).map_err(|e| e.to_string())?);
+        let mut row: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
+        if row["name"].is_null() && !row["label"].is_null() {
+            row["name"] = row["label"].clone();
+        }
+        rows.push(row);
     }
-    // the first line has the map's name
-    let name = if rows.is_empty() { json!("map") } else { rows.remove(0)["map"].take() };
-    let (nodes, arcs) = crate::split_rows(rows)?;
-    let cfg = json!({ "name": name, "lattice": "grid", "cell": [64, 64] });
+    if rows.is_empty() { Err("an empty list".into()) } else { Ok(rows) }
+}
+
+/// The list as a map, every object seated, as the view has it. (`direct` and `flow` are made
+/// when it is opened: the picture is of the diagram.)
+fn map_of(list: &str, view: Option<&str>) -> Result<Ui, String> {
+    let mut rows = rows_of(list)?;
+    let head = rows.remove(0);
+    let view = view.unwrap_or_else(|| usual_view(head["format"].as_str().unwrap_or_default()));
+    let drawn: Vec<&str> = view.split('+').filter(|u| !["direct", "flow"].contains(u)).collect();
+    let (nodes, arcs) = crate::split_rows(rows, drawn.contains(&"contain"))?;
+    let cfg = json!({ "name": head["map"], "lattice": "grid", "cell": [64, 64], "view": if drawn.is_empty() { "map".into() } else { drawn.join("+") } });
     let mut cfg: MapConfig = serde_json::from_value(cfg).map_err(|e| e.to_string())?;
     cfg.arcs = arcs;
     let font = std::env::var("FLAGMAN_FONT").unwrap_or_else(|_| crate::FONT.to_string());
@@ -213,7 +307,7 @@ fn map_of(list: &str) -> Result<Ui, String> {
 mod tests {
     use super::*;
 
-    const LIST: &str = r#"{"map":"m"}
+    const LIST: &str = r#"{"map":"m","format":"mermaid"}
 {"id":"p","from":"p","to":"p","label":"Outer","box":true,"line":1}
 {"id":"a","from":"a","to":"a","label":"A","shape":"round","line":2}
 {"id":"q","from":"q","to":"q","label":"Inner","box":true,"line":3}
@@ -221,14 +315,14 @@ mod tests {
 {"id":"c","from":"c","to":"c","line":5}
 {"id":"f1","from":"a","to":"b","label":"text","dash":true,"both":true,"line":6}
 {"id":"f2","from":"c","to":"c","thick":true,"line":7}
-{"id":"f3","from":"p","to":"a","in":true,"line":2}
-{"id":"f4","from":"p","to":"q","in":true,"line":3}
-{"id":"f5","from":"q","to":"b","in":true,"line":4}
+{"id":"f3","from":"p","to":"a","kind":"contain","line":2}
+{"id":"f4","from":"p","to":"q","kind":"contain","line":3}
+{"id":"f5","from":"q","to":"b","kind":"contain","line":4}
 "#;
 
     #[test]
     fn a_list_becomes_a_map_with_every_part_drawn() {
-        let mut ui = map_of(LIST).unwrap();
+        let mut ui = map_of(LIST, None).unwrap();
         assert_eq!((ui.nodes.len(), ui.cfg.arcs.len(), ui.cfg.name.as_str()), (5, 2, "m"));
         assert!(ui.cfg.arcs[0].both && ui.cfg.arcs[1].thick);
         assert!(ui.fit_cell() && !ui.intruded());
@@ -257,19 +351,40 @@ mod tests {
 
     #[test]
     fn an_import_opens_as_a_map_where_its_svg_has_it() {
-        let (rows, map) = store_of(LIST).unwrap();
-        let rows: Vec<Value> = rows.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let files = store_of(LIST, None).unwrap();
+        // the plain map first, `map` last, and between them the uses that were given something
+        assert_eq!(files.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["plain.jsonl", "kind.jsonl", "name.jsonl", "map.json", "nodes.jsonl"]);
+        let of = |i: usize| -> Vec<Value> { files[i].1.lines().map(|l| serde_json::from_str(l).unwrap()).collect() };
+        let columns = |i: usize| of(i).iter().flat_map(|r| r.as_object().unwrap().keys().cloned().collect::<Vec<_>>()).collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(" ");
+        assert_eq!([columns(0), columns(1), columns(2)], ["from id to", "from id kind to", "from id name to"]);
+        assert_eq!(columns(4), "at both dash from id label thick to", "box, shape and line stay in the list");
+        let (rows, map) = (of(4), &files[3].1);
         assert_eq!(rows.len(), LIST.lines().count() - 1, "the name is no row");
-        let drawn = map_of(LIST).unwrap();
+        let drawn = map_of(LIST, None).unwrap();
         for r in &rows {
             let id = r["id"].as_str().unwrap();
             let seated = ["a", "b", "c"].contains(&id);
             assert_eq!(r["at"], if seated { json!(drawn.eff_at(id).unwrap()) } else { Value::Null }, "{id}");
         }
-        assert_eq!((&rows[1]["label"], &rows[1]["shape"], &rows[0]["box"]), (&json!("A"), &json!("round"), &json!(true)));
-        let map: MapConfig = serde_json::from_str(&map).unwrap();
-        assert_eq!((map.name.as_str(), map.view.as_str()), ("m", "map"));
+        assert_eq!((&rows[1]["label"], &of(2)[1]["name"], &of(1)[8]["kind"]), (&json!("A"), &json!("A"), &json!("contain")));
+        let map: MapConfig = serde_json::from_str(map).unwrap();
+        assert_eq!((map.name.as_str(), map.view.as_str()), ("m", "color+contain"));
+        assert_eq!(several(LIST), 1, "p holds a and q");
         assert!(open(&["../x".into()]).is_err() && open(&[]).is_err());
+    }
+
+    #[test]
+    fn it_is_drawn_and_opened_in_the_view_asked_for() {
+        // in `map` a container is a node, with a place, and what it says is an arrow
+        let ui = map_of(LIST, Some("map")).unwrap();
+        assert_eq!((ui.parents().len(), ui.cfg.arcs.len(), ui.cfg.view.as_str()), (0, 5, "map"));
+        let files = store_of(LIST, Some("map")).unwrap();
+        assert!(files.last().unwrap().1.lines().next().unwrap().contains("\"at\""));
+        // frames are set by the names, which are the labels
+        let ui = map_of(LIST, Some("text+contain")).unwrap();
+        assert!(ui.outline("a").half()[0] > 0.0 && ui.regions().len() == 2);
+        assert_eq!(map_of(LIST, Some("direct")).unwrap().cfg.view, "map");
+        assert!(known_view("icon+contain").is_ok() && known_view("icon+gone").is_err() && known_view("").is_err());
     }
 
     #[test]
@@ -281,7 +396,7 @@ mod tests {
         for (a, b) in (0..5).flat_map(|a| (0..5).map(move |b| (a, b))).filter(|(a, b)| a != b) {
             list += &format!("{{\"id\":\"f{a}{b}\",\"from\":\"n{a}\",\"to\":\"n{b}\",\"label\":\"from {a} to {b}\"}}\n");
         }
-        let mut ui = map_of(&list).unwrap();
+        let mut ui = map_of(&list, None).unwrap();
         ui.fit_cell();
         assert!(ui.arc_texts(&ui.routes()).1 > 0, "the nodes alone leave too little");
         assert!(ui.fit_all());

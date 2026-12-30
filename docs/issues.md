@@ -76,7 +76,7 @@ guard) and renders to SVG.
    - **Containment is a connection** (decided with Crux): a source node's `within: P` is emitted
      as a bare arc `P → child` (`d-containment-morphism`), kept
      unreified and unmerged. As one of `P`'s arcs it takes a ring slot, so `place` can seat the
-     children around `P` by the same ring-split-into-N. (The source is now an arrow's row marked `in`.) References are **validated** (a dangling `within` errors); a derived
+     children around `P` by the same ring-split-into-N. (The source is now an arrow's row of kind `contain`.) References are **validated** (a dangling `within` errors); a derived
      node **inherits** a parent only when its two neighbours agree, as a drawing hint (no arc).
 
 **(b) The table → SVG command**

@@ -46,16 +46,17 @@ defmodule FlagHub.Dictionary do
   defp arrow?(row), do: !(row["id"] == row["from"] and row["id"] == row["to"])
 
   # what may contain a node is none that it contains
-  defp for_arrow(model, %{"in" => in?, "to" => id}, "from") when in? in [true, "true", "True"] do
+  defp for_arrow(model, %{"id" => arrow, "to" => id}, column) when column in ["from", "to"] do
     {nodes, _} = FlagHub.Model.held(model)
-    inside = descendants(nodes, [id], MapSet.new())
+    contains = column == "from" and FlagHub.Model.kind(model, arrow) == "contain"
+    inside = if contains, do: descendants(nodes, [id], MapSet.new()), else: []
     {"nodes", for(n <- nodes, n["id"] not in inside, do: {n["id"], n["label"] || ""})}
   end
 
-  defp for_arrow(model, _row, column) when column in ["from", "to"],
-    do: {"nodes", for(n <- model.nodes, do: {n["id"], n["label"] || ""})}
+  defp for_arrow(model, _row, "kind"),
+    do: {"kinds", kinds(model, [{"contain", "its first end holds its second"}, {"iso", "its ends are one thing, written twice"}, {"", "an arrow, and no more"}], &(&1 != "whole"))}
 
-  defp for_arrow(_model, _row, column) when column in ["dash", "thick", "both", "in"],
+  defp for_arrow(_model, _row, column) when column in ["dash", "thick", "both"],
     do: {"looks", [{"true", ""}, {"", "no"}]}
 
   # (the colour of its node, in the view that makes it one)
@@ -65,6 +66,9 @@ defmodule FlagHub.Dictionary do
 
   defp candidates(_model, _id, column) when column in @closed, do: {"none", []}
   defp candidates(_model, _id, "color"), do: {"colours", Enum.map(@colours, &{&1, ""})}
+
+  defp candidates(model, _id, "kind"),
+    do: {"kinds", kinds(model, [{"whole", "what it holds is one whole"}, {"", "a node, and no more"}], &(&1 not in ["contain", "iso"]))}
 
   defp candidates(_model, _id, "icon") do
     files = Path.wildcard(Path.join([FlagHub.Model.data_dir(), "icons", "*.svg"]))
@@ -78,6 +82,12 @@ defmodule FlagHub.Dictionary do
   defp candidates(model, _id, column) do
     used = for n <- FlagHub.Model.view_rows(model, FlagHub.Model.view(model)), is_binary(n[column]), n[column] != "", do: {n[column], "used"}
     {"words", Enum.uniq_by(words() ++ used, &elem(&1, 0))}
+  end
+
+  # those that mean something, and a person's own words for others
+  defp kinds(model, known, fits?) do
+    used = for r <- FlagHub.Model.rows(model), k = FlagHub.Model.kind(model, r["id"]), fits?.(k), do: {k, "used"}
+    Enum.uniq_by(known ++ used, &elem(&1, 0))
   end
 
   @doc "An icon was picked: it is offered first from now on, and the last of the few goes."

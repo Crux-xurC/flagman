@@ -104,6 +104,6 @@ beside the rows:
 {"id":"f1","name":"sent","from":"n1","to":"n2","when":"","effects":[]}
 ```
 
-- The arrows have lines too, as in `direct`: effects are for them as well. What contains is no arrow in the picture, and has none.
+- The arrows have lines too, as in `direct`: effects are for them as well. What contains is an arrow too, but not in a view with `contain`; what is hidden has no line.
 - It is no view: nothing is drawn of it, the table does not open it, and it is not in the recipe. It is a person's file; the hub reads it only to keep what is in it.
 - `sort` gives rows other ids. The draft goes along; an `activity.json` and an SVG made before do not.

@@ -271,6 +271,42 @@ defmodule FlagHub.Server do
     end
   end
 
+  # The arrows of a kind are not drawn, or are again (docs/ptopmap.md#d-kind). It is only
+  # looked at so: no row and no place is another.
+  defp event(%{"on" => "run", "verb" => verb} = event, st) when verb in ["hide", "show"] do
+    kind = String.trim(get_in(event, ["args", "text"]) || "")
+    hidden = st.model.cfg["hidden"] || []
+    there = for a <- st.model.cfg["arcs"], k = FlagHub.Model.kind(st.model, a["id"]), uniq: true, do: k
+
+    case {verb, if(verb == "hide" and kind not in there, do: nil, else: kind)} do
+      {"hide", nil} ->
+        {:noreply, told(st, {:error, "hide: " <> if(there == [], do: "no arrow here has a kind", else: "say which kind of arrow: #{Enum.join(there, ", ")}")}, "")}
+
+      {"hide", _} ->
+        {:noreply, st |> configure("hidden", Enum.uniq(hidden ++ [kind])) |> told(:ok, "`show #{kind}` draws them again")}
+
+      {"show", ""} ->
+        {:noreply, st |> configure("hidden", []) |> told(:ok, "every kind of arrow is shown")}
+
+      {"show", _} ->
+        if kind in hidden,
+          do: {:noreply, st |> configure("hidden", List.delete(hidden, kind)) |> told(:ok, "shown: #{kind}")},
+          else: {:noreply, told(st, {:error, "show: #{kind} is not hidden"}, "")}
+    end
+  end
+
+  # what holds several others is one whole, says a person, for all that have no kind yet
+  defp event(%{"on" => "run", "verb" => "whole"}, st) do
+    case FlagHub.Model.unmarked(st.model) do
+      [] ->
+        {:noreply, told(st, {:error, "whole: nothing holds several others and has no kind"}, "")}
+
+      ids ->
+        model = Enum.reduce(ids, st.model, &FlagHub.Model.set_cell(&2, &1, "kind", "whole"))
+        {:noreply, st |> commit(model) |> told(:ok, "whole: #{few(ids)}")}
+    end
+  end
+
   # a draft for tezcatl's activity.json: a file to write in, nothing that is drawn
   defp event(%{"on" => "run", "verb" => "activity"}, st) do
     case FlagHub.Activity.draft(st.model) do
@@ -444,13 +480,14 @@ defmodule FlagHub.Server do
   # the table saved: every column of the view is there, each goes to its own
   defp take(st, view, current, rows) do
     model = begun(st.model, FlagHub.Model.put_rows(st.model, rows, view))
+    was = st.model
     save_beside(st.model, model)
     # what the hub completed (a name, an end, a renamed node) goes to the table
     same = not completed?(rows, model) and FlagHub.Model.same_columns?(model, rows, view)
     st = %{st | plain: keep_plain(st, model), rev: st.rev + 1} |> write_views(model, if(same, do: %{view => current}, else: %{}))
     st = broadcast(st)
     Logger.info("flag-hub: the file of #{view} changed outside -> broadcast (rev #{st.rev})")
-    st
+    twice(st, was)
   end
 
   # the model taken, and the file of each view written, but for those that say it already
@@ -505,10 +542,22 @@ defmodule FlagHub.Server do
   # take an edited model: write what changed, and show it to every pane
   defp commit(st, model) do
     model = begun(st.model, model)
+    was = st.model
     save_beside(st.model, model)
     st = %{st | plain: keep_plain(st, model), rev: st.rev + 1} |> write_views(model)
     st = broadcast(st)
     Logger.info("flag-hub: wrote rows, broadcast (rev #{st.rev})")
+    twice(st, was)
+  end
+
+  # a node said to be in a second container, just now: the row stays, and the map says why
+  # it holds nothing
+  defp twice(st, was) do
+    case FlagHub.Model.doubled(st.model) -- FlagHub.Model.doubled(was) do
+      [] -> :ok
+      [{id, why} | rest] -> say(st, "#{id}: #{short(why)}" <> if(rest == [], do: "", else: " (and #{length(rest)} more)"), [])
+    end
+
     st
   end
 

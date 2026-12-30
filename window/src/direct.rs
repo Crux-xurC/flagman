@@ -1,7 +1,7 @@
 //! The view `direct`: the rows of the map, drawn with each arrow as a node. The rows
 //! are not more than the map's (docs/ptopmap.md#d-views): what more is drawn is made
 //! here from them, each time. An arrow `f1` from A to B is `A -> f1 -> B`; where two
-//! or more arrive at B they meet in `B_merge` first; containment is a bare arrow.
+//! or more arrive at B they meet in `B_merge` first. What contains, and an isomorphism, are bare arrows.
 
 use crate::{ArcDef, Node};
 use serde_json::json;
@@ -33,6 +33,8 @@ pub fn directed(mut nodes: Vec<Node>, arrows: Vec<ArcDef>) -> (Vec<Node>, Vec<Ar
         name: None,
         icon: None,
         within,
+        kind: None,
+        hidden: false,
         derived: json!(true),
         merge: None,
         part: Some(part),
@@ -53,22 +55,26 @@ pub fn directed(mut nodes: Vec<Node>, arrows: Vec<ArcDef>) -> (Vec<Node>, Vec<Ar
 
     let mut arcs = Vec::new();
     for a in arrows {
+        if matches!(a.kind.as_deref(), Some("contain" | "iso")) {
+            arcs.push(a);
+            continue;
+        }
         let same = within.get(&a.from).zip(within.get(&a.to)).filter(|(p, q)| p == q);
         let part = Part { row: a.id.clone(), column: "node", by: a.node.unwrap_or_default() };
         let mut node = made(a.id.clone(), same.and_then(|(p, _)| p.clone()), part);
-        (node.color, node.label) = (a.color.clone().unwrap_or(node.color), a.label.clone());
+        (node.color, node.label, node.hidden) = (a.color.clone().unwrap_or(node.color), a.label.clone(), a.hidden);
         let to = into.get(&a.to).unwrap_or(&a.to).clone();
         // the arrow's look goes to both halves, its words to its node
         for (from, to) in [(a.from.clone(), a.id.clone()), (a.id.clone(), to)] {
             let id = fresh(format!("{from}_{to}"));
-            arcs.push(ArcDef { id, from, to, label: None, color: None, node: None, ..a });
+            arcs.push(ArcDef { id, from, to, label: None, kind: None, color: None, node: None, ..a });
         }
         nodes.push(node);
     }
     nodes.extend(merges);
     for (from, to) in bare {
         let id = fresh(format!("{from}_{to}"));
-        arcs.push(ArcDef { id, from, to, head: true, dash: false, thick: false, both: false, label: None, color: None, node: None });
+        arcs.push(ArcDef { id, from, to, head: true, dash: false, thick: false, both: false, label: None, kind: None, hidden: false, color: None, node: None });
     }
     (nodes, arcs)
 }

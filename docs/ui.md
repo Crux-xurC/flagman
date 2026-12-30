@@ -78,8 +78,9 @@ The dictionary is tezcatl's suggestion shell applied to the table (`tezcatl …#
 keys itself — the hub, which knows the layout, does.
 
 - **The source switches by the cell's column**: a `color` cell offers a colour palette;
-  an arrow's `from` and `to` offer the nodes, and for one marked `in` only those that may contain (not the
+  an arrow's `from` and `to` offer the nodes, and for one of kind `contain` only those that may contain (not the
   node itself nor what it holds);
+  `kind` offers `contain` and `iso` on an arrow, `whole` on a node, and what the column already has;
   `icon` offers the pictures that were imported, each beside its name (`ptopmap.md#uid`): 16 at hand, where a pick comes first and pushes the last out; typing searches all, 40 at once;
   any other column offers the dictionary's words, then those the column already has. `id`, `at`
   and `derived` offer nothing. One source is shown at a time, named.
@@ -152,7 +153,7 @@ selection** — not by a persistent, window-wide mode (`i` is the one that lasts
   `a`. Another arrow between the same two is drawn beside the first. In the views `map`, `name`, `text`, `uid`, `icon` and `color`, and with the hub;
 - `x` or `Delete` — **delete** the selected node with its arrows, or the selected arrow. The first shows in red what goes,
   the second does it (`row.delete {ids}`); any other key or a click leaves it. What a container held stays.
-  In the views `map`, `name`, `text`, `uid`, `icon` and `color`, and with the hub. A container is a region and cannot be selected: it goes in the table.
+  In the views `map`, `name`, `text`, `uid`, `icon` and `color`, also with `contain`, and with the hub. In `contain` a container is a region and cannot be selected: it goes in the table, or in `map`.
 
 In the **table** `d`, `x` and `Del` delete the row by the same event, at the first press and at once on the map; `gd`, `gx`
 and `gDel` the selected rows. (VisiData's own would leave the file as it was, or clear one cell.) While a cell is being typed the table does not reload, and

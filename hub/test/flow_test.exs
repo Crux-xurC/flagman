@@ -88,6 +88,46 @@ defmodule FlagHub.FlowTest do
     assert places(shown(s, "flow"))["place"] == [3.5, 1]
   end
 
+  test "a kind hidden and shown, wholes marked, a second container told of", %{dir: dir} do
+    s = hub(dir)
+    assert shown(s, "color")["hidden"] == %{}
+    run(s, "hide", %{"text" => "iso"})
+    assert told(s) =~ "say which kind of arrow: contain"
+    run(s, "hide", %{"text" => " contain "})
+    assert shown(s, "color")["hidden"] == %{"contain" => 1}
+    # `flow` counts as before
+    view(s, "flow")
+    assert places(shown(s, "flow")) == @flow
+    run(s, "show", %{"text" => "iso"})
+    assert told(s) =~ "iso is not hidden"
+    run(s, "show")
+    assert shown(s, "flow")["hidden"] == %{} and told(s) =~ "every kind"
+    view(s, "kind")
+    run(s, "whole")
+    assert told(s) =~ "nothing holds several"
+
+    # typed in the table: b is in svc too
+    done(s)
+    path = Model.view_path("kind")
+    rows = Model.read_rows(File.read!(path))
+    File.write!(path, Model.nodes_to_raw(rows ++ [%{"id" => "f9", "from" => "svc", "to" => "b", "kind" => "contain"}]))
+    shown(s, "kind")
+    run(s, "whole")
+    assert told(s) =~ "whole: svc"
+    done(s)
+    assert file("kind")["svc"]["kind"] == "whole"
+    File.write!(path, Model.nodes_to_raw(Model.read_rows(File.read!(path)) ++ [%{"id" => "f10", "from" => "acc", "to" => "ord", "kind" => "contain"}]))
+    assert told(s) =~ "f10: ord is in svc; if in acc too, let it be two nodes"
+
+    # one thing written twice has one rank, and what comes after is after both
+    done(s)
+    File.write!(path, Model.nodes_to_raw(for r <- Model.read_rows(File.read!(path)), r["id"] != "f10", do: if(r["id"] == "f1", do: Map.put(r, "kind", "iso"), else: r)))
+    shown(s, "kind")
+    view(s, "flow")
+    assert %{"b" => [_, 0], "acc" => [_, 1], "place" => [_, 1], "ord" => [_, 2]} = places(def_ = shown(s, "flow"))
+    assert Enum.find(def_["arcs"], &(&1["id"] == "f1"))["both"]
+  end
+
   test "a lane typed in the table, a row added, a loop", %{dir: dir} do
     s = hub(dir)
     view(s, "flow")

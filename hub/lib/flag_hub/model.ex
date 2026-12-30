@@ -38,7 +38,7 @@ defmodule FlagHub.Model do
     {former, stored} = Map.pop(Map.delete(map_config(), "places"), "arcs", [])
     # a store from before `color` was a use of its own had the colours in `map`: what
     # was seen is seen again
-    mixed = not File.exists?(view_path("color"))
+    mixed = not File.exists?(view_path("color")) and Enum.any?(parse_nodes(raw), &(not blank?(&1["color"])))
     was = Uses.view(stored["view"])
     view = if mixed, do: Uses.view("color+" <> (was || "map")), else: was || "color"
     # (a map with no id was never saved: nothing of it is begun)
@@ -164,7 +164,7 @@ defmodule FlagHub.Model do
 
       cfg = Map.merge(model.cfg, %{"arcs" => arcs ++ inclusions, "view" => Uses.view("color+direct")})
       # (grey is what an arrow's node was unless someone said another)
-      there = for r <- nodes ++ arcs, do: r["id"]
+      there = for r <- nodes ++ arcs ++ inclusions, do: r["id"]
       given = Map.reject(Map.take(model.given, there), fn {id, own} -> is_map_key(node, id) and own == %{"color" => "grey"} end)
       written(%{model | nodes: nodes, cfg: cfg, given: given})
     else
@@ -245,16 +245,16 @@ defmodule FlagHub.Model do
   def take_rows(model, rows) do
     rows = rows |> Enum.map(&names_as_text/1) |> rename() |> contain()
     rows = own_names(rows, last_used(model, for(r <- rows, do: r["id"])))
-    model = Map.put(model, :given, given(rows))
-    rows = Enum.map(rows, &Map.drop(&1, @upper))
     {nodes, arcs} = Enum.split_with(rows, &node?/1)
     # blanks: the table gives every row every column
     arcs = Enum.map(arcs, fn a -> Map.reject(a, fn {_, v} -> v == nil end) end)
     ids = for r <- rows, r["id"], into: MapSet.new(), do: r["id"]
-
-    nodes = Enum.map(nodes, &Map.drop(&1, ["from", "to"]))
     {arcs, last} = named(arcs, last_used(model, ids))
-    %{model | nodes: nodes, cfg: Map.merge(model.cfg, %{"arcs" => arcs, "last" => last})}
+    # (each has its id now, by which it is kept)
+    given = given(nodes ++ arcs)
+    nodes = Enum.map(nodes, &Map.drop(&1, ["from", "to" | @upper]))
+    arcs = Enum.map(arcs, &Map.drop(&1, @upper))
+    %{model | given: given, nodes: nodes, cfg: Map.merge(model.cfg, %{"arcs" => arcs, "last" => last})}
   end
 
   # a name of digits may be typed, and saved, as a number
@@ -400,36 +400,65 @@ defmodule FlagHub.Model do
     end
   end
 
-  # Containment is an arrow, marked `in`. One said in a `within` column becomes it.
+  # Containment is an arrow of kind `contain`. One said in a `within` column becomes it.
   defp contain(rows) do
     said = for %{"within" => p, "id" => id} = r <- rows, node?(r), not blank?(p), p != id, into: %{}, do: {id, p}
     rows = for r <- rows, do: Map.delete(r, "within")
 
     {rows, left} =
       Enum.map_reduce(rows, said, fn r, left ->
-        if yes?(r["in"]) and is_map_key(left, r["to"]),
+        if r["kind"] == "contain" and is_map_key(left, r["to"]),
           do: {Map.put(r, "from", left[r["to"]]), Map.delete(left, r["to"])},
           else: {r, left}
       end)
 
-    rows ++ for(r <- rows, p = left[r["id"]], do: %{"from" => p, "to" => r["id"], "in" => true})
+    rows ++ for(r <- rows, p = left[r["id"]], do: %{"from" => p, "to" => r["id"], "kind" => "contain"})
+  end
+
+  @doc "What a row stands for (docs/ptopmap.md#d-kind): `contain`, `iso`, `whole`, a word of a person's own, or nil."
+  def kind(model, id) do
+    with word when is_binary(word) <- model.given[id]["kind"], word when word != "" <- String.trim(word), do: word, else: (_ -> nil)
   end
 
   @doc """
   The nodes, each with the container it is in (`within`), and the arrows that are not
   containment. A node has one container and is in none that it holds: another arrow
-  that says so is an arrow like the others, so that it is seen.
+  that says so is an arrow like the others, so that it is seen (`doubled/1` says why).
   """
   def held(model) do
     {arcs, within} =
       Enum.flat_map_reduce(whole_arcs(model), %{}, fn %{"from" => p, "to" => id} = a, within ->
-        if yes?(a["in"]) and not is_map_key(within, id) and not above?(within, p, id),
+        if kind(model, a["id"]) == "contain" and not is_map_key(within, id) and not above?(within, p, id),
           do: {[], Map.put(within, id, p)},
-          else: {[Map.delete(a, "in")], within}
+          else: {[a], within}
       end)
 
     nodes = for n <- model.nodes, do: if(p = within[n["id"]], do: Map.put(n, "within", p), else: n)
     {nodes, arcs}
+  end
+
+  @doc """
+  The arrows that say a node is in a second container, `{id, why}`: one only follows from
+  the others (a composite, which no row says), or the node is to be two, joined by an `iso`.
+  """
+  def doubled(model) do
+    {nodes, arcs} = held(model)
+    within = for %{"id" => id, "within" => p} <- nodes, into: %{}, do: {id, p}
+
+    for %{"id" => id, "from" => p, "to" => x} <- arcs, kind(model, id) == "contain" do
+      cond do
+        above?(within, p, x) -> {id, "#{x} would be in itself"}
+        above?(within, within[x], p) -> {id, "#{x} is in #{p} already, by #{within[x]}"}
+        true -> {id, "#{x} is in #{within[x]}; if in #{p} too, let it be two nodes, one in each, with an `iso` between"}
+      end
+    end
+  end
+
+  @doc "The nodes that hold several others and have no kind: to be marked `whole`, if a person says so."
+  def unmarked(model) do
+    {nodes, _} = held(model)
+    holds = Enum.frequencies(for %{"within" => p} <- nodes, do: p)
+    for %{"id" => id} <- nodes, (holds[id] || 0) > 1, kind(model, id) == nil, do: id
   end
 
   # is `top` the node `id`, or a container it is in, near or far
@@ -540,7 +569,9 @@ defmodule FlagHub.Model do
     moves = Enum.filter(model.activity, &((&1["view"] || "map") in uses))
     arcs = for a <- shown.arcs, do: Map.new(a, &look/1)
     def_ = Map.merge(model.cfg, %{"view" => shown.view, "arcs" => arcs, "nodes" => shown.nodes, "activity" => moves})
-    def_ = Map.drop(def_, ["last", "seen", "branch"])
+    # (of the kinds that are hidden, how many arrows are)
+    hidden = Enum.frequencies(for a <- shown.arcs, a["hidden"], do: kind(model, a["id"]))
+    def_ = def_ |> Map.drop(["last", "seen", "branch"]) |> Map.put("hidden", hidden)
     # (`sorted` goes along: the window reads a former version by it)
     can = if Uses.rows?(shown.view), do: ["node.move", "node.add", "arc.add", "row.delete", "select"], else: ["node.move", "select"]
     # the table shows the file of what the map shows
@@ -721,15 +752,33 @@ defmodule FlagHub.Model do
   columns of its uses. In `direct` an arrow is drawn as a node, and has the column
   `node`; where two or more arrive they are merged, and that node has the column
   `merge`; both are empty until it is moved. The window draws the rest from these
-  (docs/ptopmap.md#d-views).
+  (docs/ptopmap.md#d-views). What holds others has a `within` on each of them where
+  `contain` is shown; elsewhere it is a node with its arrows. What is hidden (`hide`) is
+  there, marked `hidden`, for the places are found with it.
   """
   def shown(model) do
-    {nodes, arcs} = held(model)
     view = view(model)
+    {nodes, arcs} = if Uses.contain?(view), do: held(model), else: {model.nodes, whole_arcs(model)}
+    {nodes, arcs} = hide(model, nodes, arcs)
     more = extra(model, view)
     # (an empty shift says that there is something to move; an empty colour nothing)
     full = fn rows -> for r <- rows, do: Map.merge(r, Map.reject(more.(r["id"]), fn {c, v} -> v == nil and not Uses.shift?(c) end)) end
     %{view: view, nodes: put_placed(full.(nodes), model.placed), arcs: full.(arcs)}
+  end
+
+  # The arrows of a kind that is hidden, and what holds others and is left with no arrow in
+  # sight, unless it is marked `whole`. (An `iso` leads both ways.)
+  defp hide(model, nodes, arcs) do
+    kinds = model.cfg["hidden"] || []
+    arcs = for a <- arcs, k = {kind(model, a["id"])} do
+      a = if elem(k, 0) in kinds, do: Map.put(a, "hidden", true), else: a
+      if k == {"iso"}, do: Map.put(a, "both", true), else: a
+    end
+
+    seen = for a <- arcs, !a["hidden"], id <- [a["from"], a["to"]], into: MapSet.new(), do: id
+    holds = for a <- arcs, a["hidden"], kind(model, a["id"]) == "contain", into: MapSet.new(), do: a["from"]
+    nodes = for %{"id" => id} = n <- nodes, do: if(id in holds and id not in seen and kind(model, id) != "whole", do: Map.put(n, "hidden", true), else: n)
+    {nodes, arcs}
   end
 
   # by a row's id, the columns that the uses of a view have there, empty ones too
@@ -742,12 +791,12 @@ defmodule FlagHub.Model do
 
   # the ids of the rows that a column may be for (docs/ptopmap.md#d-adjoint)
   defp on(model) do
-    {nodes, relations} = held(model)
+    relations = for a <- whole_arcs(model), kind(model, a["id"]) not in ["contain", "iso"], do: a
     arrive = Enum.frequencies_by(relations, & &1["to"])
     ids = fn rows -> for r <- rows, into: MapSet.new(), do: r["id"] end
 
     %{
-      "node" => ids.(nodes),
+      "node" => ids.(model.nodes),
       "arrow" => ids.(model.cfg["arcs"]),
       "row" => ids.(rows(model)),
       "relation" => ids.(relations),
@@ -868,7 +917,7 @@ defmodule FlagHub.Model do
 
   # Keys in one order, whatever the row: the table takes its columns from the
   # rows, and they must not shift under the cursor when the hub writes.
-  @columns ["id", "from", "to", "name", "what_", "go_", "open_", "path", "file_", "state_", "left_", "can_", "why_", "here", "icon", "label", "color", "at", "at_", "lane", "rank_", "lane_", "size_", "uid_", "in", "node", "node_at_", "merge", "merge_at_", "derived", "use", "also", "branch"]
+  @columns ["id", "from", "to", "kind", "name", "what_", "go_", "open_", "path", "file_", "state_", "left_", "can_", "why_", "here", "icon", "label", "color", "at", "at_", "lane", "rank_", "lane_", "size_", "uid_", "node", "node_at_", "merge", "merge_at_", "derived", "use", "also", "branch"]
   defp row_to_raw(row) do
     rest = Enum.sort(Map.keys(row) -- @columns)
     keys = Enum.filter(@columns, &is_map_key(row, &1)) ++ rest

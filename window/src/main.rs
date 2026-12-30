@@ -17,7 +17,7 @@
 //! log). The table pane is VisiData under tmux on the same node file.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::f64::consts::{PI, TAU};
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -119,6 +119,9 @@ struct MapConfig {
     /// the map's own, by which its recipe is found; written in what is reflected
     #[serde(default)]
     map_id: String,
+    /// the kinds of arrow that are not drawn (`hide`), and how many arrows are of each
+    #[serde(default)]
+    hidden: BTreeMap<String, usize>,
     /// in the tree of what was made of the map: the point it is at
     #[serde(default)]
     here: Option<String>,
@@ -165,6 +168,12 @@ struct Node {
     icon: Option<String>,
     #[serde(default)]
     within: Option<String>,
+    /// what it stands for (docs/ptopmap.md#d-kind): `whole` marks what it holds as one
+    #[serde(default, deserialize_with = "typed_text")]
+    kind: Option<String>,
+    /// not drawn: it is left with no arrow in sight by `hide`
+    #[serde(default)]
+    hidden: bool,
     /// made by `direct` (a relation or a merge). As written: the table may hold
     /// a blank, and only `true` says yes.
     #[serde(default)]
@@ -180,10 +189,10 @@ struct Node {
 
 /// The rows as the map takes them, the nodes and the arcs. Every row is an arrow;
 /// one from itself to itself, `id`, `from` and `to` all the same, is a node, and so
-/// is one with neither end (docs/ptopmap.md#d-identity). An arrow marked `in` is
-/// containment: the node it goes to is `within` the one it comes from. An arrow that lacks one
-/// end is not drawn yet.
-fn split_rows(rows: Vec<serde_json::Value>) -> Result<(Vec<Node>, Vec<ArcDef>), String> {
+/// is one with neither end (docs/ptopmap.md#d-identity). Where `regions` are drawn, an arrow
+/// of kind `contain` is none: the node it goes to is `within` the one it comes from. An arrow
+/// that lacks one end is not drawn yet.
+fn split_rows(rows: Vec<serde_json::Value>, regions: bool) -> Result<(Vec<Node>, Vec<ArcDef>), String> {
     let (mut nodes, mut arcs) = (Vec::<Node>::new(), Vec::new());
     let mut within: HashMap<String, String> = HashMap::new();
     for mut row in rows {
@@ -193,7 +202,7 @@ fn split_rows(rows: Vec<serde_json::Value>) -> Result<(Vec<Node>, Vec<ArcDef>), 
             (_, [None, None]) => {}
             (Some(id), [Some(a), Some(b)]) if id == a && id == b => {}
             // the first thing said to contain it does
-            (_, [Some(a), Some(b)]) if row["in"] == json!(true) && a != b && !within.contains_key(b) => {
+            (_, [Some(a), Some(b)]) if regions && row["kind"] == json!("contain") && a != b && !within.contains_key(b) => {
                 within.insert(b.into(), a.into());
                 continue;
             }
@@ -223,6 +232,10 @@ impl Node {
         self.label.as_deref().filter(|l| !l.is_empty()).unwrap_or(&self.id)
     }
 
+    fn is_whole(&self) -> bool {
+        self.kind.as_deref() == Some("whole")
+    }
+
     /// What `text` frames: its name, else its id.
     fn words(&self) -> &str {
         self.name.as_deref().map(str::trim).filter(|n| !n.is_empty()).unwrap_or(&self.id)
@@ -246,6 +259,12 @@ struct ArcDef {
     both: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     label: Option<String>,
+    /// what it stands for: `contain` and `iso` have no node in `direct`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+    /// not drawn (`hide`); the places are found with it all the same
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    hidden: bool,
     /// in `direct`: the colour of its node, and how far that is from its own place
     #[serde(default, skip_serializing)]
     color: Option<String>,
@@ -290,6 +309,12 @@ struct HubDef {
 }
 
 impl MapConfig {
+    /// What is not drawn, to be said: hidden is not absent.
+    fn says_hidden(&self) -> Option<String> {
+        let kinds: Vec<String> = self.hidden.iter().map(|(kind, n)| format!("{kind} {n}")).collect();
+        (!kinds.is_empty()).then(|| format!("hidden: {}", kinds.join(", ")))
+    }
+
     /// Is `direct` one of the uses shown? Then more is drawn than there are rows.
     fn directed(&self) -> bool {
         self.view.split('+').any(|u| u == "direct")
@@ -665,8 +690,11 @@ impl Ui {
         let arcs = &self.cfg.arcs;
         let row = |id: &String| self.part(id).filter(|p| p.column == "merge").map_or(id, |p| &p.row).clone();
         let parts = self.nodes.iter().filter(|n| n.part.as_ref().is_some_and(|p| p.column == "node"));
+        // (of some kinds they have no node, and are as they were)
+        let bare = arcs.iter().filter(|a| a.kind.is_some() && self.part(&a.from).is_none() && self.part(&a.to).is_none());
         parts
             .filter_map(|n| Some((arcs.iter().find(|a| a.to == n.id)?.from.clone(), row(&arcs.iter().find(|a| a.from == n.id)?.to))))
+            .chain(bare.map(|a| (a.from.clone(), a.to.clone())))
             .collect()
     }
 
@@ -913,9 +941,11 @@ impl Ui {
         out
     }
 
-    /// The way of each arc between its nodes' centres (none if one is not there).
+    /// The way of each arc between its nodes' centres (none if one is not there, or it is hidden).
     fn routes(&self) -> Vec<Option<route::Route>> {
-        self.routes_of(self.cfg.arcs.iter().map(|a| (a.from.as_str(), a.to.as_str())).collect())
+        let drawn = self.cfg.arcs.iter().filter(|a| !a.hidden).map(|a| (a.from.as_str(), a.to.as_str()));
+        let mut ways = self.routes_of(drawn.collect()).into_iter();
+        self.cfg.arcs.iter().map(|a| if a.hidden { None } else { ways.next().flatten() }).collect()
     }
 
     fn routes_of(&self, arcs: Vec<(&str, &str)>) -> Vec<Option<route::Route>> {
@@ -961,7 +991,7 @@ impl Ui {
         }
         let parents = self.parents();
         let far = |id: &str| self.center(id).map_or(f64::MAX, |(cx, cy)| (cx - x).hypot(cy - y));
-        let others = self.nodes.iter().map(|n| &n.id).filter(|id| *id != from && !parents.contains(*id));
+        let others = self.nodes.iter().filter(|n| !n.hidden).map(|n| &n.id).filter(|id| *id != from && !parents.contains(*id));
         others.min_by(|a, b| far(a).total_cmp(&far(b))).cloned()
     }
 
@@ -1338,7 +1368,7 @@ impl Ui {
     fn hit(&self, x: f64, y: f64) -> Option<String> {
         let parents = self.parents();
         self.nodes.iter().rev().find_map(|n| {
-            if parents.contains(&n.id) {
+            if n.hidden || parents.contains(&n.id) {
                 return None;
             }
             let (cx, cy) = self.center(&n.id)?;
@@ -1398,6 +1428,16 @@ impl Ui {
             eprint!("flagman-window: event {line}");
         }
     }
+}
+
+/// The uses and the columns that each gives to the rows (`uses.json`), in its order.
+fn given_columns() -> Vec<(String, Vec<String>)> {
+    let uses: Vec<serde_json::Value> = serde_json::from_str(USES).expect("uses.json is ours");
+    let own = |u: &serde_json::Value| {
+        let all = u["columns"].as_object().into_iter().flatten();
+        all.filter(|(_, c)| c["for"] != json!("map")).map(|(name, _)| name.clone()).collect()
+    };
+    uses.iter().map(|u| (u["name"].as_str().unwrap_or_default().to_string(), own(u))).collect()
 }
 
 /// The shown columns of a view and of those it stands on: name, function and what of.
@@ -1601,9 +1641,11 @@ fn draw_notes(ui: &Ui, cr: &Context, h: f64) {
         let _ = cr.show_text("no hub: commands do nothing, and moves are not saved");
     }
     cr.set_source_rgb(0.890, 0.698, 0.290);
-    if ui.cfg.view != USUAL && !ui.alone {
+    let view = (ui.cfg.view != USUAL).then(|| format!("view: {}", ui.cfg.view.replace('+', " + ")));
+    let looked: Vec<String> = view.into_iter().chain(ui.cfg.says_hidden()).collect();
+    if !looked.is_empty() && !ui.alone {
         cr.move_to(10.0, h - 12.0);
-        let _ = cr.show_text(&format!("view: {}", ui.cfg.view.replace('+', " + ")));
+        let _ = cr.show_text(&looked.join("    "));
     }
     if let Some(text) = ui
         .notice
@@ -1756,14 +1798,18 @@ fn draw_regions(ui: &Ui, cr: &Context) {
         let _ = cr.fill_preserve();
         cr.set_source_rgb(EDGE.0, EDGE.1, EDGE.2);
         cr.set_line_width(1.0);
-        cr.set_dash(&[2.0, 4.0], 0.0);
+        let node = ui.nodes.iter().find(|n| n.id == p);
+        // (one that is marked `whole` has a line that is whole)
+        if !node.is_some_and(Node::is_whole) {
+            cr.set_dash(&[2.0, 4.0], 0.0);
+        }
         let _ = cr.stroke();
         cr.set_dash(&[], 0.0);
         cr.select_font_face(&ui.font, FontSlant::Normal, FontWeight::Normal);
         cr.set_font_size(11.0);
         cr.set_source_rgb(0.34, 0.85, 0.55);
         cr.move_to(x0 + 6.0, y0 + 14.0);
-        let title = ui.nodes.iter().find(|n| n.id == p).map_or(p.as_str(), |n| ui.title(n));
+        let title = node.map_or(p.as_str(), |n| ui.title(n));
         marks::words(cr, &format!("{p}.label"), title, (&ui.font, false), None);
         marks::close(cr);
     }
@@ -1795,7 +1841,7 @@ fn draw_graph(ui: &Ui, cr: &Context) {
 
     // nodes (a container is drawn as its region above, not as a circle)
     for n in &ui.nodes {
-        if parents.contains(&n.id) {
+        if n.hidden || parents.contains(&n.id) {
             continue;
         }
         let Some(c) = ui.center(&n.id) else { continue };
@@ -1809,6 +1855,14 @@ fn draw_graph(ui: &Ui, cr: &Context) {
 /// A node about its centre, as the view has it.
 fn draw_one(ui: &Ui, cr: &Context, ruler: &Context, n: &Node, c: (f64, f64)) {
     let sel = ui.selected.as_deref() == Some(n.id.as_str());
+    if n.is_whole() {
+        // a second line round it; the picture says no more than that it is one whole
+        let (r, g, b) = rgb(&n.color);
+        cr.set_source_rgb(r, g, b);
+        cr.set_line_width(1.0);
+        ui.outline(&n.id).trace(cr, c, 3.5);
+        let _ = cr.stroke();
+    }
     if let Outline::Box(half) = ui.outline(&n.id) {
         return draw_frame(cr, ruler, c, half, n, &ui.font, sel);
     }
@@ -3253,8 +3307,13 @@ fn snapshot_json(ui: &Ui) -> String {
             if let Some(w) = &n.within {
                 o.insert("within".into(), json!(w));
             }
-            if n.derived == json!(true) {
-                o.insert("derived".into(), json!(true));
+            if let Some(kind) = &n.kind {
+                o.insert("kind".into(), json!(kind));
+            }
+            for (word, said) in [("derived", n.derived == json!(true)), ("hidden", n.hidden)] {
+                if said {
+                    o.insert(word.into(), json!(true));
+                }
             }
             serde_json::Value::Object(o)
         })
@@ -3508,7 +3567,7 @@ fn load_ui(nodes_path: &Path) -> (Ui, Option<BufReader<UnixStream>>) {
         }
     }
 
-    let (nodes, arcs) = split_rows(rows).unwrap_or_else(|e| {
+    let (nodes, arcs) = split_rows(rows, false).unwrap_or_else(|e| {
         eprintln!("flagman-window: bad row: {e}");
         std::process::exit(2);
     });
@@ -3608,7 +3667,7 @@ mod tests {
 
     #[test]
     fn rows_are_arrows_and_a_node_goes_from_itself_to_itself() {
-        let rows = |text: &str| split_rows(text.lines().map(|l| serde_json::from_str(l).unwrap()).collect());
+        let rows = |text: &str| split_rows(text.lines().map(|l| serde_json::from_str(l).unwrap()).collect(), true);
         let (nodes, arcs) = rows(EMBEDDED_NODES).unwrap();
         assert_eq!((nodes.len(), arcs.len()), (5, 3));
         // as the table saves them: blanks, a node with no ends, an arrow with one
@@ -3616,7 +3675,7 @@ mod tests {
 {"id":"n1","from":null,"to":null}
 {"id":"f1","from":"a","to":"a","dash":null,"label":null,"head":null}
 {"id":"f2","from":"a","to":null}
-{"id":"f3","from":"a","to":"n1","in":true}"#).unwrap();
+{"id":"f3","from":"a","to":"n1","kind":"contain"}"#).unwrap();
         assert_eq!((nodes[0].within.as_deref(), nodes[1].within.as_deref()), (None, Some("a")));
         assert_eq!(nodes.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(), ["a", "n1"]);
         assert_eq!(arcs.iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["f1"]);
@@ -3972,7 +4031,7 @@ mod tests {
     fn commands_are_in_groups_and_the_one_typed_whole_is_first() {
         let catalog = commands();
         let groups = groups(&catalog);
-        assert_eq!(groups.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["view", "flow", "layout", "rows", "versions", "tree"]);
+        assert_eq!(groups.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["view", "flow", "kind", "layout", "rows", "versions", "tree"]);
         assert_eq!(groups.iter().map(|(_, of)| of.len()).sum::<usize>(), catalog.len());
         assert!(groups.iter().all(|(_, of)| of.len() <= 9));
         let first = |q: &str| {
@@ -4116,6 +4175,62 @@ mod tests {
         let def = json!({"name": "t", "view": "direct", "cell": [64, 64], "nodes": rows, "arcs": arcs});
         let def = serde_json::from_value::<HubDef>(def).unwrap().drawn();
         Ui::new(def.cfg, def.nodes, FONT.into(), None)
+    }
+
+    #[test]
+    fn what_is_hidden_keeps_its_place_and_is_not_drawn() {
+        let def = |hidden: bool| {
+            let def = json!({"name": "t", "cell": [64, 64], "hidden": if hidden { json!({"contain": 1}) } else { json!({}) },
+                "nodes": [{"id": "p", "at": [0, 0], "hidden": hidden}, {"id": "x", "at": [2, 0]}, {"id": "y"}],
+                "arcs": [{"id": "f1", "from": "p", "to": "x", "kind": "contain", "hidden": hidden}, {"id": "f2", "from": "x", "to": "y", "label": "go"}]});
+            let def = serde_json::from_value::<HubDef>(def).unwrap();
+            Ui::new(def.cfg, def.nodes, FONT.into(), None)
+        };
+        let (ui, dark) = (def(false), def(true));
+        assert_eq!(ui.routes().iter().map(Option::is_some).collect::<Vec<_>>(), [true, true]);
+        assert_eq!(dark.routes().iter().map(Option::is_some).collect::<Vec<_>>(), [false, true]);
+        for id in ["p", "x", "y"] {
+            assert_eq!(ui.eff_at(id), dark.eff_at(id), "{id}");
+        }
+        let (x, y) = ui.center("p").unwrap();
+        assert_eq!((ui.hit(x, y).as_deref(), dark.hit(x, y)), (Some("p"), None));
+        assert_eq!((ui.cfg.says_hidden(), dark.cfg.says_hidden().as_deref()), (None, Some("hidden: contain 1")));
+        // in the SVG there is no such object, and the version says why
+        let path = std::env::temp_dir().join(format!("flagman-hidden-{}.svg", std::process::id()));
+        let mut drawn = |mut ui: Ui| {
+            render_svg(&mut ui, &path, Page::Tight).unwrap();
+            let svg = std::fs::read_to_string(&path).unwrap();
+            (["p", "x", "f1", "f2"].map(|id| svg.contains(&format!("id=\"{id}\""))), snapshot_json(&ui).contains("\"hidden\": true"))
+        };
+        assert_eq!((drawn(ui), drawn(dark)), (([true; 4], false), ([false, true, false, true], true)));
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn some_kinds_have_no_node_in_direct() {
+        let ui = direct_ui(
+            json!([{"id": "a", "at": [0, 0]}, {"id": "b", "at": [2, 0]}, {"id": "c", "at": [2, 2]}, {"id": "p"}]),
+            json!([{"id": "f1", "from": "a", "to": "b"}, {"id": "f2", "from": "b", "to": "c", "kind": "iso", "both": true}, {"id": "f3", "from": "p", "to": "a", "kind": "contain"}]),
+        );
+        assert_eq!(ui.nodes.iter().filter(|n| n.part.is_some()).map(|n| n.id.as_str()).collect::<Vec<_>>(), ["f1"]);
+        assert!(["f2", "f3"].iter().all(|id| ui.cfg.arcs.iter().any(|a| a.id == *id)));
+        // a node without a place is by what it is joined to, by such an arrow too
+        let [x, y] = ui.eff_at("p").unwrap();
+        assert!(x.hypot(y) < 1.5, "{x} {y}");
+    }
+
+    #[test]
+    fn a_whole_has_a_second_line() {
+        let size = |kind: &str| {
+            let def = json!({"name": "t", "cell": [64, 64], "nodes": [{"id": "a", "at": [0, 0], "kind": kind}], "arcs": []});
+            let def = serde_json::from_value::<HubDef>(def).unwrap();
+            let path = std::env::temp_dir().join(format!("flagman-whole-{kind}-{}.svg", std::process::id()));
+            render_svg(&mut Ui::new(def.cfg, def.nodes, FONT.into(), None), &path, Page::Tight).unwrap();
+            let svg = std::fs::read_to_string(&path).unwrap();
+            std::fs::remove_file(path).unwrap();
+            svg.matches("<path").count()
+        };
+        assert_eq!(size("whole"), size("other") + 1);
     }
 
     fn converging() -> Ui {

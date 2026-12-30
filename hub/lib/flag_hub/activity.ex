@@ -41,13 +41,15 @@ defmodule FlagHub.Activity do
   end
 
   defp said(d, path) do
-    gone = if d["gone"] == [], do: "", else: "; not in the map any more: #{Enum.join(d["gone"], " ")}"
+    gone = if d["gone"] == [], do: "", else: "; not in the picture now: #{Enum.join(d["gone"], " ")}"
     "activity: #{d["lines"]} lines, #{d["new"]} new, #{d["written"]} written in#{gone}: #{path}"
   end
 
-  # what holds what is no arrow in the picture, and has no line
+  # what is drawn, for only that has its id in the SVG: nothing that is hidden, and no arrow
+  # for what a region says
   defp text(model) do
-    {nodes, arrows} = Model.held(model)
+    %{nodes: nodes, arcs: arrows} = Model.shown(model)
+    [nodes, arrows] = for rows <- [nodes, arrows], do: Enum.reject(rows, & &1["hidden"])
     named = &Map.merge(&1, Map.take(model.given[&1["id"]] || %{}, ["name"]))
     points = for %{"id" => id} = n <- nodes, do: n |> named.() |> Map.take(["id", "name", "label"]) |> Map.merge(%{"from" => id, "to" => id})
     Enum.map_join(points ++ for(a <- arrows, do: a |> named.() |> Map.take(["id", "name", "label", "from", "to"])), &(JSON.encode!(&1) <> "\n"))
